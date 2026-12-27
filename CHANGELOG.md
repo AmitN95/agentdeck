@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.13.1
+## Unreleased
 
 - **Atomic Chat as an agent:** a session, a queued task or the supervisor runs Atomic Chat's own coding agent (inside
   the app) on a model you downloaded there, with lessons and knowledge tools, metrics, search and handoff. Nothing to
@@ -10,6 +10,9 @@
 - **Fix:** team servers refused Ollama sessions, so teammates did not see them.
 - **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
   your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
+
+## 0.13.1
+
 - **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or
   secret is missing), `checks` (tests or CI are failing) or `dependency` (waiting for other work). Update the team
   server to keep them; an older server drops them.
