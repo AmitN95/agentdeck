@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Easier-to-read tickets:** the description in Tickets is formatted (headings, lists, checkboxes, tables, code, links)
+  in a wider pane, with the title and **Start session** always in view.
+
 ## 0.13.1
 
 - **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or

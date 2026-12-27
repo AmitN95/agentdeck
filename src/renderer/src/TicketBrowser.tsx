@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ticketsOf, type Ticket, type TicketHolder, type TicketScope, type Session } from '../../shared/types'
 import { Icon } from './Icon'
+import { Markdown } from './Markdown'
 import { QueueTickets } from './QueueTickets'
 import { arrange, NO_FILTERS, NO_PROJECT, PRIORITY, STATUSES, type TicketFilters, type TicketGroup, type TicketSort, type TicketSource } from './tickets'
 
@@ -248,8 +249,18 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
               />
             ) : current ? (
               <>
-                <div className="muted small"><span className="mono">{current.identifier}</span> · {current.state}{current.updatedAt && ` · updated ${ago(current.updatedAt)}`}</div>
-                <h3>{current.title}</h3>
+                <div className="ticket-kicker muted small">
+                  <span className={`ticket-state ${current.stateType}`} />
+                  <span className="mono">{current.identifier}</span>
+                  <span>{current.state}</span>
+                  {current.updatedAt && <span className="ticket-when">updated {ago(current.updatedAt)}</span>}
+                </div>
+                <h3 dir="auto">{current.title}</h3>
+                <div className="ticket-facts">
+                  {current.priority > 0 && <span className={`ticket-priority p${current.priority}`}>{PRIORITY[current.priority]}</span>}
+                  <span>{current.mine ? 'Assigned to you' : current.assignee || 'Unassigned'}</span>
+                  {[current.team, current.project, ...(current.labels ?? [])].filter(Boolean).map((v, n) => <span key={n}>{v}</span>)}
+                </div>
                 {holderOf(current) && (
                   <div className="warn" role="status">
                     {holderOf(current)} is already on this ticket. Check with them before you start.
@@ -259,9 +270,10 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
                     )}
                   </div>
                 )}
-                <div className="muted small">{[current.team, current.project, current.priority ? `${PRIORITY[current.priority]} priority` : '', current.mine ? 'Assigned to you' : current.assignee || 'Unassigned'].filter(Boolean).join(' · ')}</div>
-                <pre>{current.description.trim() || 'No description.'}</pre>
-                <div className="row end">
+                <div className="ticket-body">
+                  {current.description.trim() ? <Markdown text={current.description} /> : <p className="muted">No description.</p>}
+                </div>
+                <div className="row end ticket-actions">
                   {current.url && <a href={current.url} target="_blank" rel="noreferrer">Open {source === 'github' ? 'on GitHub' : 'in Linear'}</a>}
                   <button type="button" className="primary" onClick={() => start(current)}>{sessionFor(current) ? 'Open its session' : 'Start session'}</button>
                 </div>
