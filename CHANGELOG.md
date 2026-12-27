@@ -4,6 +4,8 @@
 
 - **Manage queued work by batch:** tasks added together are one card in the queue, like a swarm, with its own pause/resume
   and delete. Proposals are approved with ✓ or declined with ✕.
+- **Fix:** a very long repository address or team tool could keep the team server from answering anyone for seconds or
+  minutes. Update the team server.
 - **Run the team server inside your own service:** its rules no longer depend on Node's HTTP server or on Postgres, so a
   web service can host them under its own address, sign people in its own way, and keep the data in Cloudflare D1 (experimental).
   It can also choose to list only sessions on a ticket, without their titles and branch names.
