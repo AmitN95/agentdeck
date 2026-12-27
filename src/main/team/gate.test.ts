@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -132,5 +132,30 @@ describe('hook settings', () => {
 
   it('gives Codex its hooks as launch config', () => {
     expect(codexFlags(runner)).toContain('hooks.Stop=[{hooks=[{type="command",command=')
+  })
+})
+
+describe('what could slip past', () => {
+  it.skipIf(process.platform === 'win32')('keeps a linked, private settings file linked and private', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentdeck-link-'))
+    const real = join(dir, 'dotfiles.json')
+    const link = join(dir, 'settings.json')
+    writeFileSync(real, '{"env":{"A":"1"}}', { mode: 0o600 })
+    symlinkSync(real, link)
+    expect(editHooks(link, claudeHooks({ node: 'node', script: '/x/lessons-hook.js', home: '/x' }, true))).toBe(true)
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(statSync(real).mode & 0o777).toBe(0o600)
+    expect(readFileSync(real, 'utf8')).toContain('lessons-hook.js')
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('still asks when the change is too large to read whole', () => {
+    writeFileSync(join(repo, 'big.txt'), 'a\n')
+    git('add', 'big.txt')
+    commit()
+    startGate(repo + '.gate', 'big', repo)
+    writeFileSync(join(repo, 'big.txt'), 'x'.repeat(17 * 1024 * 1024))
+    expect(stopGate(repo + '.gate', 'big', repo)).toBe(true)
+    rmSync(repo + '.gate', { recursive: true, force: true })
   })
 })

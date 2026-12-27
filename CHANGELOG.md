@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix:** the lessons switch for outside agents replaced a linked settings file and could make a private one readable
+  by others. A very large change also skipped the lesson rule.
 - **Fix:** an agent that split a queued task was marked done while its workers were still running, resuming a swarm left
   queued workers paused, and Clear finished could drop the reports its lead was still to read.
 - **Manage queued work by batch:** tasks added together are one card in the queue, like a swarm, with its own pause/resume

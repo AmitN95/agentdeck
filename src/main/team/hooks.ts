@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { AgentId } from '../../shared/types'
@@ -102,7 +102,11 @@ export function editHooks(file: string, add?: Groups): boolean {
   else delete cfg.hooks
   if (JSON.stringify(cfg) === before) return true
   mkdirSync(dirname(file), { recursive: true })
-  writeWhole(file, `${JSON.stringify(cfg, null, 2)}\n`)
+  // Your file, not ours: a link (dotfiles) is written through, and who may read it stays as it was. It can hold keys.
+  const target = had ? realpathSync(file) : file
+  const mode = had ? statSync(target).mode & 0o777 : undefined
+  writeWhole(target, `${JSON.stringify(cfg, null, 2)}\n`, mode)
+  if (mode !== undefined) chmodSync(target, mode)
   return true
 }
 

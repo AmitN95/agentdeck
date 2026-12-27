@@ -42,7 +42,15 @@ export function snapshot(cwd: string): Snapshot | null {
       /* no commit yet */
     }
     // The diff too: editing a file that was already changed leaves its status line as it was.
-    const diff = head ? git('diff', 'HEAD') : ''
+    const changes = () => {
+      try {
+        return git('diff', '--no-ext-diff', '--no-textconv', 'HEAD')
+      } catch {
+        // Too large to read whole: the line counts still tell that something changed.
+        return git('diff', '--no-ext-diff', '--numstat', 'HEAD')
+      }
+    }
+    const diff = head ? changes() : ''
     return { head, all: createHash('sha256').update(`${head}\n${status}\n${diff}`).digest('hex') }
   } catch {
     return null
