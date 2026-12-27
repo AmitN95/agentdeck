@@ -35,6 +35,18 @@ it('shows a queued task that is waiting for you as needing you, not as running',
   expect(await screen.findByRole('img', { name: 'Needs you' })).toBeTruthy()
 })
 
+it('keeps a running task running when its session has only finished a turn', async () => {
+  const task = { id: 'a', title: 'Task a', prompt: 'a', status: 'running', sessionId: 's1', repo: '/r' }
+  stubApi({ settings: vi.fn(() => Promise.resolve({ settings: {} })), queue: vi.fn(() => Promise.resolve({ tasks: [task], paused: false, spentTokens: 0 })) })
+  render(<Queue compact sessions={[{ id: 's1', title: 'Task a', status: 'waiting', attention: 'done' } as never]} onOpen={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Task queue/ }))
+  expect(await screen.findByRole('img', { name: 'running' })).toBeTruthy()
+})
+
+it('never wraps the queue bar onto a second line', () => {
+  expect(css).not.toContain('.queue-bar { display: flex; flex-wrap: wrap;')
+})
+
 // jsdom does no layout: these two are checked on the stylesheet itself.
 const css = readFileSync(join(import.meta.dirname, 'styles.css'), 'utf8')
 
@@ -45,4 +57,8 @@ it('keeps the session title on the first line of its row and the state on the se
 
 it('keeps a dialog’s buttons in view while the dialog scrolls', () => {
   expect(css).toMatch(/\.modal > form > \.row\.end:last-child \{ position: sticky;/)
+})
+
+it('gives a short window’s height to the session list', () => {
+  expect(css).toMatch(/@media \(max-height: 640px\) \{[^@]*\.sidebar \.github-profile \{ display: none; \}/)
 })

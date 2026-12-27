@@ -412,11 +412,12 @@ export function App() {
                                   className="session teammate"
                                   title={`${m.user} · ${m.machine}${m.tickets?.length ? ` · ${m.tickets.join(', ')}` : ''}${m.branch ? ` · ${m.branch}` : ''}${m.agent in AGENTS ? ` · ${AGENTS[m.agent].label}` : ''}${m.model ? ` · ${m.model}` : ''}${m.reason && WAIT_REASON[m.reason] ? ` · ${WAIT_REASON[m.reason]}` : ''}`}
                                 >
-                                  <span className={`dot ${m.status}`} />
+                                  <span className={`dot ${m.status}`} aria-hidden="true" />
                                   <span className="session-title">{m.title}</span>
-                                  <span className="agent who">
-                                    {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
-                                    {m.user}
+                                  {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
+                                  <span className="session-sub">
+                                    {m.status === 'running' ? 'Working' : m.status === 'waiting' ? 'Waiting' : 'Stopped'}
+                                    <span className="agent who"> · {m.user}</span>
                                   </span>
                                 </div>
                               ))}

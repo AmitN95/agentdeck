@@ -12,7 +12,8 @@ const DOT: Record<string, string> = { running: 'working', done: 'done', failed: 
 
 /** A running task shows what its session is doing, so one that needs you never looks busy. */
 function QueueDot({ task, session }: { task: QueueState['tasks'][number]; session?: Session }) {
-  const live = task.status === 'running' && session ? sessionState(session) : null
+  // Only "needs you" overrides: a session that finished a turn may still have its task running.
+  const live = task.status === 'running' && session && sessionState(session) === 'needs-you' ? 'needs-you' : null
   const label = live ? STATE_LABEL[live] : task.status
   return <span className={`dot ${live ?? DOT[task.status] ?? ''}`} role="img" aria-label={label} title={label} />
 }

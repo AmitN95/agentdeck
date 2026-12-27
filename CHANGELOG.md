@@ -9,6 +9,8 @@
   project.
 - **Fix:** in a short window, New session's and other dialogs' buttons scrolled out of view.
 - **Fix:** the Task queue showed a task as running while its session was waiting for you.
+- **Teammates' sessions** say Working or Waiting in words, like your own.
+- **Short windows** give the sidebar's height back to the session list, and the Task queue bar stays on one line.
 - The session's time line says what each figure is; Tools keeps its tab names on one line and its pages one width.
 
 ## 0.14.0

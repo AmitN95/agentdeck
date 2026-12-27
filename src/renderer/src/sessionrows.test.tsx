@@ -19,7 +19,7 @@ it('says in words what each session is doing, and how many need you', async () =
     settings: vi.fn(async () => ({ settings: {} })),
     listSessions: vi.fn(async () => [session]),
     teams: vi.fn(async () => ({ teams: [{ id: 'personal', name: 'Personal', ok: true, pending: 0 }] })),
-    teamPresence: vi.fn(async () => []),
+    teamPresence: vi.fn(async () => [{ id: 'm1', user: 'Omer', machine: 'omer-laptop', title: 'Retry webhooks', repo: 'r', agent: 'claude', status: 'running', teamId: 'personal' }]),
     queue: vi.fn(async () => ({ tasks: [], paused: false, spentTokens: 0 })),
     overviewWindowOpen: vi.fn(async () => false),
     notices: vi.fn(async () => []),
@@ -34,4 +34,5 @@ it('says in words what each session is doing, and how many need you', async () =
   expect(await screen.findByText('1 needs you')).toBeTruthy()
   expect(container.querySelector('.session .session-sub')?.textContent).toBe('Needs you · Codex')
   expect(screen.getByText('Add a team')).toBeTruthy()
+  await vi.waitFor(() => expect(container.querySelector('.session.teammate .session-sub')?.textContent).toBe('Working · Omer'))
 })

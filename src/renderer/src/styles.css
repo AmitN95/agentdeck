@@ -503,7 +503,7 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .conflict .versions span { font-size: 11.5px; }
 .conflict .tabs { align-self: flex-start; }
 .modal { max-height: calc(100vh - 48px); overflow-y: auto; }
-.modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: var(--panel); margin: 8px -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
+.modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: var(--glass-strong); backdrop-filter: blur(20px); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-weight: 500; }
 .check-row input { margin-top: 3px; }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */
@@ -985,8 +985,10 @@ html[data-platform='darwin'] .popout { padding-top: 10px; }
 .warnings-pop.rightward { right: auto; left: 0; }
 /* The queue under the session list: folded to one line until you open it. */
 .queue.compact { margin: 0; padding: 0; }
-.queue-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; width: 100%; padding: 8px 10px; border-radius: 10px; text-align: start; font-size: 12.5px; }
-.queue-bar-name { flex: 1 0 auto; font-weight: 600; }
+.queue-bar { display: flex; align-items: center; gap: 4px 6px; width: 100%; padding: 8px 10px; border-radius: 10px; text-align: start; font-size: 12.5px; }
+.queue-bar-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.queue-bar > :not(.queue-bar-name) { flex: none; white-space: nowrap; }
+legend .optional { margin-inline-start: 6px; }
 .queue-bar .badge { margin: 0; white-space: nowrap; }
 .queue-bar .chev { display: inline-block; color: var(--muted); transform: rotate(-90deg); }
 .queue-bar[aria-expanded='true'] .chev { transform: rotate(90deg); }
@@ -1254,3 +1256,12 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .queue button.queue-icon { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 7px; }
 .queue button.queue-icon.approve { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .queue button.queue-icon.danger { color: #e5534b; border-color: color-mix(in srgb, #e5534b 40%, transparent); }
+
+/* A short window: give the height back to the session list. */
+@media (max-height: 640px) {
+  .sidebar .brand img { width: 28px; height: 28px; }
+  .sidebar .github-profile { display: none; }
+  .view-switch { margin: 4px 0 0; }
+  .view-switch button > .icon { display: none; }
+  .view-switch .tab-badge { top: -5px; left: auto; right: -2px; translate: none; }
+}
