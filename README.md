@@ -124,6 +124,9 @@ Everyone has their own code, so **Remove** locks out one person without touching
 
 Releases also publish the server as a container image, `ghcr.io/amitnakash95/agentdeck-server` (tagged with the release version), if you would rather pull than build.
 
+**Inside a service you already run.** The server's rules are separate from Node and Postgres, so a web service can host
+them itself, with its own sign-in and on Cloudflare D1 if it has no Postgres. [How](docs/hosting.md). Nothing above needs it.
+
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
 **Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it).
@@ -305,10 +308,12 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | Website (landing page, published to GitHub Pages when `site/` changes on main) | `site/index.html`, `.github/workflows/pages.yml` |
 | Releases (sign, attest, draft) | `.github/workflows/release.yml`, [docs/RELEASING.md](docs/RELEASING.md) |
 | Team tools: transcript reader, detectors, delivery, sharing and trust | `src/main/tools/`, `src/renderer/src/TeamTools.tsx` |
-| Token savers: the scripts, per-project and per-team switches, delivery | `src/main/savers/`, `src/main/tools/index.ts`, `src/renderer/src/Savers.tsx`, `/v1/savers` in `server/index.mjs` |
+| Token savers: the scripts, per-project and per-team switches, delivery | `src/main/savers/`, `src/main/tools/index.ts`, `src/renderer/src/Savers.tsx`, `/v1/savers` in `server/core.mjs` |
 | Linear: tickets, encrypted key, the agent's first message | `src/main/linear.ts`, `src/renderer/src/TicketBrowser.tsx`, `src/renderer/src/tickets.ts` |
 | OS differences (shells, links, lookups) | `src/main/platform.ts` |
-| Team server (Node + Postgres) and its MCP endpoint | `server/index.mjs`, `server/mcp.mjs` |
+| Team server: its rules and routes, and its MCP endpoint | `server/core.mjs`, `server/mcp.mjs` |
+| Team server: running it on Node and Postgres | `server/index.mjs`, `server/http.mjs`, `server/postgres.mjs`, `server/schema.sql` |
+| Team server: storage on Cloudflare D1, for other hosts | `server/d1.mjs`, `server/migrations/d1/`; [`docs/hosting.md`](docs/hosting.md) |
 | Supabase schema | `supabase/schema.sql` |
 | Cloud deploys (Railway, GCP and AWS via Terraform) | `deploy/` |
 | UI (React + xterm.js); the Overview; the icon set | `src/renderer/src/`, `src/renderer/src/Dashboard.tsx`, `src/renderer/src/Icon.tsx` |

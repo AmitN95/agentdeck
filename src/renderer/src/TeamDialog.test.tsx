@@ -112,6 +112,18 @@ describe('team screen: who sees what', () => {
     expect(calls.members).not.toHaveBeenCalled()
   })
 
+  it('a team whose host has its own members lists them, and offers nothing the server would refuse', async () => {
+    open({ info: { ...info('admin', true), hostMembers: true }, members: [member('Dana'), member('Rita', 'admin')] })
+    await screen.findByText('Dana')
+    expect([...buttonsIn(row('Dana')), ...buttonsIn(row('Rita'))]).toEqual([])
+    expect(screen.queryByText('Invite someone')).toBeNull()
+    expect(screen.getByText(/service that hosts this team/)).toBeTruthy()
+    cleanup()
+    open({ info: { ...info('member'), hostMembers: true } })
+    expect(await screen.findByText(/service that hosts this team/)).toBeTruthy()
+    expect(screen.queryByText(/Ask your team admin/)).toBeNull()
+  })
+
   it('does not list people who were removed, and says when nobody is left', async () => {
     open({ info: info('admin', true), members: [member('Gone', 'member', true)] })
     expect(await screen.findByText(/Nobody yet/)).toBeTruthy()

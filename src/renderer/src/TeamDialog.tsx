@@ -471,6 +471,8 @@ function Board({ teamId }: { teamId: string }) {
   )
 }
 
+const HOST_MEMBERS = 'People are added and removed in the service that hosts this team, not here.'
+
 function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }) {
   const [info, setInfo] = useState<TeamInfo | null>(null)
   const [members, setMembers] = useState<Member[]>([])
@@ -512,7 +514,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
         {!!team.pending && ` · ${team.pending} lesson(s) waiting to upload${team.pendingReason ? ` (${team.pendingReason})` : ''}`}
       </p>
 
-      {info?.role === 'admin' && (
+      {info?.role === 'admin' && !info.hostMembers && (
         <>
           <h3>
             <Icon name="invite" size={15} />
@@ -535,11 +537,17 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
             </div>
           )}
           {error && <div className="error">{error}</div>}
+        </>
+      )}
+
+      {info?.role === 'admin' && (
+        <>
           <h3>
             <Icon name="users" size={15} />
             Members
           </h3>
-          {members.every((m) => m.revoked) && <p className="muted">Nobody yet. Invite your first teammate above.</p>}
+          {info.hostMembers && <p className="muted">{HOST_MEMBERS}</p>}
+          {!info.hostMembers && members.every((m) => m.revoked) && <p className="muted">Nobody yet. Invite your first teammate above.</p>}
           {members.filter((m) => !m.revoked).map((m) => (
             <div key={m.id} className="member">
               <span>
@@ -547,7 +555,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
                 {m.role === 'admin' && <span className="badge">Admin</span>}
               </span>
               <span className="muted">since {m.createdAt.slice(0, 10)}</span>
-              {info.owner && (
+              {info.owner && !info.hostMembers && (
                 <button
                   title={m.role === 'admin' ? `${m.name} goes back to being a member` : `${m.name} can then invite and remove members and approve what the team shares`}
                   onClick={() => setAsking({ kind: 'role', m })}
@@ -555,7 +563,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
                   {m.role === 'admin' ? 'Remove admin' : 'Make admin'}
                 </button>
               )}
-              {(info.owner || m.role !== 'admin') && (
+              {(info.owner || m.role !== 'admin') && !info.hostMembers && (
                 <button
                   className="danger"
                   onClick={() => setAsking({ kind: 'remove', m })}
@@ -579,7 +587,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
         </>
       )}
 
-      {info?.role === 'member' && <p className="muted">Ask your team admin to invite more people.</p>}
+      {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
 
       {info?.features?.includes('board') && <Board teamId={team.id} />}
       {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}

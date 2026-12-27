@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 // Team storage tests: repo identity, local backend, the self-hosted server and the Supabase (PostgREST) backend,
 // two "machines" sharing learnings and presence, bad credentials, and the offline outbox.
-// Run with `npm run test:team` (needs Docker). Remote backends are skipped with SKIP_DOCKER=1.
+// Run with `npm run test:team` (needs Docker). Remote backends are skipped with SKIP_DOCKER=1. The same tests run on other
+// team servers with TEAM_TEST_SERVER (see stacks.ts); what only Docker can start is then left out.
 import { createServer, request } from 'node:http'
 import { createHmac } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
@@ -10,6 +11,7 @@ import { join } from 'node:path'
 import type { Learning, Session, TeamConfig } from '../../src/shared/types'
 import { normalizeRemote } from '../../src/main/git'
 import { Team } from '../../src/main/team'
+import { startStack } from './stacks'
 
 let failed = 0
 function check(cond: unknown, msg: string) {
@@ -99,12 +101,11 @@ if (process.env.SKIP_DOCKER) {
   console.log('\nremote backends skipped (SKIP_DOCKER)')
 } else {
   const { execFileSync } = await import('node:child_process')
-  const compose = (...args: string[]) =>
-    execFileSync('docker', ['compose', '-f', join(import.meta.dirname, 'docker-compose.yml'), ...args], { stdio: 'pipe' })
-  compose('up', '-d', '--build', '--wait')
+  const stack = await startStack()
+  const { sql, compose } = stack
   try {
     // Self-hosted server ------------------------------------------------------
-    const server = 'http://127.0.0.1:18787'
+    const server = stack.url
     await sharedBehaviour(
       'selfhosted',
       { backend: 'selfhosted', user: '', url: server, token: 'test-team-token-0123456789' },
@@ -280,20 +281,11 @@ if (process.env.SKIP_DOCKER) {
         check(edit?.before === 'Agent wrote this' && edit.text === 'A person fixed this' && edit.agent === 'claude', 'review: an edit keeps the text before and after')
         check((await dana.decisions(proj)).length === log.length, 'review: every member reads the same history')
         // Never editable.
-        let refusedSql = ''
-        try {
-          compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-c', "update decisions set text = 'forged'")
-        } catch (e) {
-          refusedSql = String((e as { stderr?: Buffer }).stderr ?? e)
+        if (sql) {
+          const refusal = (query: string) => sql(query).then(() => '', String)
+          check(/append-only/.test(await refusal("update decisions set text = 'forged'")), 'review: the database refuses to change the history')
+          check(/append-only/.test(await refusal('delete from decisions')), 'review: nor delete from it')
         }
-        check(/append-only/.test(refusedSql), 'review: the database refuses to change the history')
-        refusedSql = ''
-        try {
-          compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-c', 'delete from decisions')
-        } catch (e) {
-          refusedSql = String((e as { stderr?: Buffer }).stderr ?? e)
-        }
-        check(/append-only/.test(refusedSql), 'review: nor delete from it')
         check((await danaS.whoami()).reviewBy === 'admin', 'review: by default only admins and the creator approve')
         check((await as(OWNER, '/v1/settings/review', { method: 'POST', body: JSON.stringify({ reviewBy: 'everyone' }) })).status === 400, 'review: an unknown choice is 400')
         // The creator opens approving to every member: they can decide (under their own name), and it can be closed again.
@@ -358,7 +350,8 @@ if (process.env.SKIP_DOCKER) {
         const usage = { 'claude-x': { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 } }
         const work = (n: number, pr: unknown = null) => ({ id: `${repo}-${n}`, repo, user: 'forged', agent: 'claude', tickets: [`BRD-${n}`], pr, tokens: usage })
         for (let n = 0; n < 4; n++) await req(people[n % 2].token, '/v1/work', 'PUT', [work(n)])
-        await req(people[0].token, '/v1/work', 'PUT', [work(0, { number: 7, state: 'merged', checks: 'pass' })])
+        // The app reports every few seconds, changed or not.
+        for (let i = 0; i < 3; i++) await req(people[0].token, '/v1/work', 'PUT', [work(0, { number: 7, state: 'merged', checks: 'pass' })])
         let b = await boardOf(people[0].token)
         const first = b.tickets.find((t) => t.ticket === 'BRD-0')
         check(first?.column === 'merged' && first.myTokens === 110 && !b.tickets.find((t) => t.ticket === 'BRD-1')?.myTokens, 'board: a ticket shows its pull request, and your own tokens only')
@@ -370,7 +363,9 @@ if (process.env.SKIP_DOCKER) {
         check(!(await boardOf(owner)).tickets.some((t) => t.ticket === 'BRD-99'), "board: nobody can change another member's work")
         check((await req(people[0].token, '/v1/work', 'PUT', [{ ...work(9), tokens: { 'a b': usage['claude-x'] } }])).status === 400, 'board: bad token counts are refused')
         const events = (await (await req(owner, '/v1/events?ticket=BRD-0')).json()) as { events: { type: string; user: string; pr?: { number: number } }[] }
-        check(events.events.some((e) => e.type === 'pr.updated' && e.pr?.number === 7 && e.user === 'Board One'), 'board: the history records the pull request under the member’s own name')
+        const pulls = events.events.filter((e) => e.type === 'pr.updated')
+        check(pulls[0]?.pr?.number === 7 && pulls[0].user === 'Board One', 'board: the history records the pull request under the member’s own name')
+        check(pulls.length === 1, `board: and once, however often it is reported unchanged (${pulls.length})`)
         const newLink = async () => ((await (await req(people[0].token, '/v1/board/link', 'POST', {})).json()) as { code: string }).code
         check((await req(await newLink(), '/v1/board')).status === 403, 'board: a link code only signs in')
         const link = await newLink()
@@ -419,9 +414,11 @@ if (process.env.SKIP_DOCKER) {
         await req(owner, '/v1/presence', 'PUT', [row('a1')])
         check((await claimsFor(member))[0]?.user === 'Amit', 'tickets: once released, the next to work on it holds it')
         check(((await (await req(member, '/v1/claims/release', 'POST', { ticket })).json()) as { released: number }).released === 0, "tickets: a member cannot release someone else's")
-        compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-c', `update ticket_claims set renewed_at = now() - interval '25 hours' where ticket = '${ticket}'`)
-        await req(member, '/v1/presence', 'PUT', [row('d2')])
-        check((await claimsFor(owner))[0].user === 'Dana', 'tickets: an idle claim is taken over after a day')
+        if (sql) {
+          await sql(`update ticket_claims set renewed_at = '${new Date(Date.now() - 25 * 3_600_000).toISOString()}' where ticket = '${ticket}'`)
+          await req(member, '/v1/presence', 'PUT', [row('d2')])
+          check((await claimsFor(owner))[0].user === 'Dana', 'tickets: an idle claim is taken over after a day')
+        }
         check((await req(owner, '/v1/presence', 'PUT', [row('a2', 'running', ['not a ticket'])])).status === 400, 'tickets: only ticket ids are accepted')
         await req(owner, '/v1/claims/release', 'POST', { ticket })
         await req(owner, '/v1/presence', 'DELETE', ['a1', 'd2'])
@@ -461,7 +458,8 @@ if (process.env.SKIP_DOCKER) {
         const owner = 'test-team-token-0123456789'
         const post = (path: string, body: string, method = 'POST') => fetch(`${server}${path}`, { method, body, headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' } })
         const first = await new Promise<string>((resolve, reject) => {
-          const socket = connect(18787, '127.0.0.1', () => socket.end('GET //[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'))
+          const at = new URL(server)
+          const socket = connect(Number(at.port), at.hostname, () => socket.end('GET //[ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'))
           let got = ''
           socket.on('data', (d) => (got += d))
           socket.on('close', () => resolve(got.split('\r\n')[0]))
@@ -522,25 +520,26 @@ if (process.env.SKIP_DOCKER) {
         check(proposals.filter((s) => s === 429).length >= 1 && proposals[0] === 200, 'hostile: proposals waiting for review are limited per member')
         await as(owner, '/v1/members/revoke', { id: invited.id })
         check((await as(agent, '/v1/claims', undefined, 'GET')).status !== 200, "hostile: a removed member's agent token stops working")
-        compose('restart', 'db')
-        let back = false
-        for (let i = 0; i < 60 && !back; i++) {
-          await new Promise((r) => setTimeout(r, 500))
-          back = await fetch(`${server}/v1/whoami`, { headers: { authorization: `Bearer ${owner}` } }).then((r) => r.ok, () => false)
+        if (stack.restartDatabase) {
+          await stack.restartDatabase()
+          let back = false
+          for (let i = 0; i < 60 && !back; i++) {
+            await new Promise((r) => setTimeout(r, 500))
+            back = await fetch(`${server}/v1/whoami`, { headers: { authorization: `Bearer ${owner}` } }).then((r) => r.ok, () => false)
+          }
+          check(back, 'hostile: the server survives its database restarting')
         }
-        check(back, 'hostile: the server survives its database restarting')
-        check(!String(compose('logs', 'server')).includes('Node.js v'), 'hostile: it never crashed')
+        if (stack.crashed) check(!stack.crashed(), 'hostile: it never crashed')
       }
 
-      // Disaster recovery: the database is destroyed, and a backup brings it back.
-      {
+      // Disaster recovery: the database is destroyed, and a backup brings it back. The scripts drive Docker Compose.
+      if (compose && sql) {
         const { mkdtempSync, writeFileSync, statSync } = await import('node:fs')
         const owner = 'test-team-token-0123456789'
         const dir = mkdtempSync(join((await import('node:os')).tmpdir(), 'adk-server-backup-'))
         const env = { ...process.env, COMPOSE_FILE: join(import.meta.dirname, 'docker-compose.yml'), AGENTDECK_PROJECT: String(JSON.parse(String(compose('config', '--format', 'json'))).name) }
         const script = (name: string, file: string) => execFileSync(join(import.meta.dirname, '../../server', name), [file], { env, stdio: 'pipe' })
-        const count = () => String(compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-Atc', 'select (select count(*) from learnings) || \',\' || (select count(*) from members) || \',\' || (select count(*) from decisions)')).trim()
-        const sql = (q: string) => compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-c', q)
+        const count = () => sql("select (select count(*) from learnings) || ',' || (select count(*) from members) || ',' || (select count(*) from decisions)")
         const up = async () => {
           for (let i = 0; i < 60; i++) {
             if (await fetch(`${server}/v1/whoami`, { headers: { authorization: `Bearer ${owner}` } }).then((r) => r.ok, () => false)) return true
@@ -548,20 +547,20 @@ if (process.env.SKIP_DOCKER) {
           }
           return false
         }
-        const before = count()
+        const before = await count()
         const file = join(dir, 'team.sql')
         script('backup.sh', file)
         check(before !== '0,0,0' && (statSync(file).mode & 0o077) === 0, `disaster: the team database is saved to a private file (${before})`)
-        sql('drop schema public cascade; create schema public')
+        await sql('drop schema public cascade; create schema public')
         script('restore.sh', file)
-        check((await up()) && count() === before, `disaster: a destroyed database comes back whole (${count()})`)
+        check((await up()) && (await count()) === before, `disaster: a destroyed database comes back whole (${await count()})`)
         const half = join(dir, 'half.sql')
         const text = String(await (await import('node:fs/promises')).readFile(file, 'utf8'))
         writeFileSync(half, text.slice(0, text.length / 2))
         const bad = join(dir, 'bad.sql')
         writeFileSync(bad, `${text}\nnot sql;\n`)
         const refused = [half, bad].map((f) => { try { script('restore.sh', f); return false } catch { return true } })
-        check(refused.every(Boolean) && (await up()) && count() === before, 'disaster: a cut-off or broken backup changes nothing')
+        check(refused.every(Boolean) && (await up()) && (await count()) === before, 'disaster: a cut-off or broken backup changes nothing')
       }
 
       // Skills: a member's share waits for the admin; approving replaces the old version; members cannot approve.
@@ -580,8 +579,10 @@ if (process.env.SKIP_DOCKER) {
         const v2 = await adminS.shareSkill({ name, description: 'v2', files: files('v2') })
         const now = (await danaS.listSkills()).filter((s) => s.name === name)
         check(v2.status === 'approved' && now.length === 1 && now[0].description === 'v2', "skills: the admin's update replaces the approved version")
-        const kept = String(compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-Atc', "select status || ':' || description from skills where name = '" + name + "' order by created_at"))
-        check(kept.trim() === 'superseded:v1\napproved:v2', `skills: the version it replaced is kept, and not listed (${kept.trim()})`)
+        if (sql) {
+          const kept = await sql(`select status || ':' || description from skills where name = '${name}' order by created_at`)
+          check(kept === 'superseded:v1\napproved:v2', `skills: the version it replaced is kept, and not listed (${kept})`)
+        }
         const older = (await adminS.listVersions()).find((v) => v.id === r.id)
         check(older?.kind === 'skill' && older.preview.includes('v1'), 'versions: the admin can read what was replaced')
         check(/403|admin/.test(await danaS.listVersions().then(() => '', (e: Error) => e.message)), 'versions: a member cannot')
@@ -725,12 +726,12 @@ if (process.env.SKIP_DOCKER) {
         await admin.revoke(await id('Rita'))
       }
       // Upgrade: a server database from before roles existed (no members.role column) keeps its members after the new server starts.
-      {
+      if (stack.upgradesItself && stack.restartServer && sql) {
         const old = machine('upgrade-mac')
         await old.join(await admin.invite('Olga'), 'Olga')
         check((await old.info())?.role === 'member', 'upgrade: the member joins')
-        compose('exec', '-T', 'db', 'psql', '-U', 'agentdeck', '-d', 'agentdeck', '-v', 'ON_ERROR_STOP=1', '-c', 'alter table members drop column role')
-        compose('restart', 'server')
+        await sql('alter table members drop column role')
+        await stack.restartServer()
         let up = false
         for (let i = 0; i < 40 && !up; i++) {
           up = await fetch(`${server}/health`).then((r) => r.ok, () => false)
@@ -742,7 +743,9 @@ if (process.env.SKIP_DOCKER) {
         check((await admin.members()).some((m) => m.name === 'Olga' && m.role === 'member'), 'upgrade: the admin lists the member with a role')
         await admin.setRole((await admin.members()).find((m) => m.name === 'Olga')!.id, 'admin')
         check((await old.info())?.role === 'admin', 'upgrade: roles work on the upgraded database')
-      }
+      } else if (stack.restartServer) await stack.restartServer()
+      // The wrong tokens sent above are counted for a minute, and more follow. A restart (as above) forgets them.
+      else await new Promise((r) => setTimeout(r, 61_000))
       // Role and API rules in detail: who may change roles, what a bad request gets, and that nothing answers 500 to bad input.
       {
         const OWNER = 'test-team-token-0123456789'
@@ -919,6 +922,74 @@ if (process.env.SKIP_DOCKER) {
       check((await dana.listQueues()).queues.length === 0, 'queues: removed for everyone')
     }
 
+    // Initial context, repository rules and complete backups, asked for the way any client would.
+    {
+      const OWNER = 'test-team-token-0123456789'
+      const ask = async <T>(token: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+        const r = await fetch(`${server}${path}`, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } })
+        return { status: r.status, body: (await r.json()) as T }
+      }
+      type Set = { id: string; scope: string; prompt: string; status: string; author: string; mine: boolean; files: { name: string }[] }
+      const member = (await ask<{ id: string; token: string }>(OWNER, '/v1/members', { name: 'Cora' })).body
+      const scope = `github.com/acme/ctx-${Date.now()}`
+      const sets = async (token: string) => (await ask<Set[]>(token, '/v1/context')).body.filter((s) => s.scope === scope)
+      const put = async (token: string, prompt: string) => (await ask<{ id: string; status: string }>(token, '/v1/context', { scope, prompt, files: [{ name: 'NOTES.md', content: 'x' }] })).body
+      await put(member.token, 'first try')
+      const proposed = await put(member.token, 'second try')
+      const [waiting, ...more] = await sets(OWNER)
+      check(proposed.status === 'proposed' && waiting?.prompt === 'second try' && waiting.author === 'Cora' && !waiting.mine && !more.length, 'context: a member proposes one set per project, and the admin sees it')
+      check((await ask(member.token, '/v1/context/decide', { id: proposed.id, approve: true })).status === 403, 'context: a member cannot approve it')
+      await ask(OWNER, '/v1/context/decide', { id: proposed.id, approve: true })
+      const newer = await put(OWNER, 'from the admin')
+      const inForce = await sets(member.token)
+      check(inForce.length === 1 && inForce[0].id === newer.id && inForce[0].files[0].name === 'NOTES.md', "context: the admin's set replaces the approved one")
+      const old = (await ask<{ id: string; kind: string; preview: string }[]>(OWNER, '/v1/versions')).body.find((v) => v.id === proposed.id)
+      check(old?.kind === 'context' && old.preview === 'second try', 'context: what it replaced can be read')
+      await ask(OWNER, '/v1/context/decide', { id: (await put(member.token, 'no')).id, approve: false })
+      await ask(member.token, '/v1/context/remove', { id: (await put(member.token, 'withdrawn')).id })
+      await ask(member.token, '/v1/context/remove', { id: newer.id })
+      check((await sets(OWNER)).map((s) => s.id).join() === newer.id, 'context: a proposal can be refused or withdrawn, and a member cannot remove the approved set')
+      await ask(OWNER, '/v1/context/remove', { id: newer.id })
+      check(!(await sets(OWNER)).length, 'context: the admin removes it')
+
+      const tool = { type: 'command', name: 'hello', description: 'd', content: 'echo hello', repoKey: scope, repoName: 'ctx' }
+      await ask(member.token, '/v1/tools', tool)
+      const seen = (await ask<{ name: string; repoKey: string; status: string }[]>(OWNER, '/v1/tools')).body.filter((t) => t.repoKey === scope)
+      check(seen.length === 1 && seen[0].status === 'proposed', 'tools: the admin sees what waits')
+
+      // A lesson with details, on a team that takes only some repositories.
+      const lesson = (id: string, repo: string) => ({ id, repo, text: `Lesson of ${repo}`, author: 'x', session: 's', agent: 'claude', createdAt: new Date().toISOString(), status: 'suggested' })
+      const [mine, other]: string[] = [randomUUID(), randomUUID()]
+      const elsewhere = `github.com/my_org/a-${Date.now()}`
+      for (const l of [lesson(mine, scope), lesson(other, elsewhere)]) await ask(member.token, '/v1/learnings', l)
+      await ask(OWNER, '/v1/learnings/decide', { id: mine, action: 'approve', meta: { title: 'With details' } })
+      const approved = (await ask<{ id: string; title?: string; status?: string }[]>(member.token, `/v1/learnings?repo=${scope}`)).body
+      check(approved.length === 1 && approved[0].title === 'With details' && !approved[0].status, 'lessons: details sent with an approval are kept')
+      const backup = async (what: string) => {
+        const all: { id: string; repo: string }[] = []
+        for (let after = ''; ; after = all.at(-1)!.id) {
+          const page = (await ask<{ id: string; repo: string }[]>(OWNER, `/v1/${what}?all=1&review=1&after=${after}`)).body
+          if (!page.length) return all
+          all.push(...page)
+        }
+      }
+      check((await backup('learnings')).filter((l) => [mine, other].includes(l.id)).length === 2, 'backup: every lesson, whatever waits')
+      for (const pattern of [scope, 'github.com/my_org/*']) await ask(OWNER, '/v1/repos', { pattern })
+      const only = [...(await backup('learnings')), ...(await backup('decisions'))]
+      check(only.length >= 5 && only.every((l) => l.repo === scope || l.repo.startsWith('github.com/my_org/')), 'backup: only the repositories the team accepts')
+      await ask(OWNER, '/v1/repos/remove', { pattern: 'github.com/my_org/*' })
+      await ask(OWNER, '/v1/repos', { pattern: 'github.com/my-org/*' })
+      check((await backup('learnings')).every((l) => l.repo === scope), 'backup: and _ in an owner matches only itself')
+      check((await ask(member.token, '/v1/learnings', lesson(randomUUID(), elsewhere))).status === 403, 'repositories: a lesson of another one is refused')
+      for (const pattern of [scope, 'github.com/my-org/*']) await ask(OWNER, '/v1/repos/remove', { pattern })
+      check(!(await ask<{ rules: string[] }>(OWNER, '/v1/repos')).body.rules.length, 'repositories: without rules the team accepts any')
+
+      const mcp = async (name: string) => (await ask<{ result: { structuredContent: Record<string, unknown[]> } }>(OWNER, '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } })).body.result.structuredContent
+      check((await mcp('team_info')).members.some((m) => (m as { name: string }).name === 'Cora'), 'mcp: the admin reads who is in the team')
+      check(Array.isArray((await mcp('list_sessions')).sessions), 'mcp: sessions of every project')
+      await ask(OWNER, '/v1/members/revoke', { id: member.id })
+    }
+
     // MCP: remote agents work with the team like a person: sessions, lessons, members.
     {
       const admin = machine('mcp-admin', { backend: 'selfhosted', user: 'Amit', url: server, token: 'test-team-token-0123456789' })
@@ -1049,7 +1120,8 @@ if (process.env.SKIP_DOCKER) {
       )
       req.pipe(up)
     }).listen(18789)
-    try {
+    // Only Docker brings a Supabase.
+    if (compose) try {
       await sharedBehaviour(
         'cloud',
         { backend: 'cloud', user: '', url: 'http://127.0.0.1:18789', token: jwt('test-jwt-secret-at-least-32-characters-long') },
@@ -1166,26 +1238,26 @@ if (process.env.SKIP_DOCKER) {
         await teams.publish([])
         await acmeMate.publish([])
       }
-
-      // Last, because it uses up this address's allowance of wrong tokens for a minute.
-      {
-        const codes: number[] = []
-        for (let i = 0; i < 35; i++) codes.push((await fetch('http://127.0.0.1:18787/v1/whoami', { headers: { authorization: `Bearer wrong-${i}` } })).status)
-        check(codes.includes(429), 'sign-in: repeated wrong tokens are refused')
-        check((await fetch('http://127.0.0.1:18787/v1/whoami', { headers: { authorization: 'Bearer test-team-token-0123456789' } })).status === 200, 'sign-in: a valid token is not locked out')
-      }
     } finally {
       proxy.close()
     }
+
+    // Last, because it uses up this address's allowance of wrong tokens for a minute.
+    {
+      const codes: number[] = []
+      for (let i = 0; i < 35; i++) codes.push((await fetch(`${server}/v1/whoami`, { headers: { authorization: `Bearer wrong-${i}` } })).status)
+      check(codes.includes(429), 'sign-in: repeated wrong tokens are refused')
+      check((await fetch(`${server}/v1/whoami`, { headers: { authorization: 'Bearer test-team-token-0123456789' } })).status === 200, 'sign-in: a valid token is not locked out')
+    }
   } finally {
-    compose('down', '-v')
+    await stack.stop()
   }
 }
 
 // A team server on a remote computer, reached over SSH -------------------------
 // An sshd container stands in for the remote computer; a tiny HTTP server inside it stands in for the team server
 // (listening on its 127.0.0.1 only, like the real one). Proves the tunnel, the reconnect and the error messages.
-if (process.env.SKIP_DOCKER !== '1') {
+if (process.env.SKIP_DOCKER !== '1' && (process.env.TEAM_TEST_SERVER || 'docker') === 'docker') {
   const { execFileSync } = await import('node:child_process')
   const { makeBackend } = await import('../../src/main/team')
   const { remote } = await import('../../src/main/team/ssh')

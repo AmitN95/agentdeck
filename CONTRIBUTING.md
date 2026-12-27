@@ -22,6 +22,7 @@ npm run smoke:app   # launches the built app: Settings tabs, the look setting, n
 npm run coverage:badge # same, and refreshes the README badge (commit docs/coverage-badge.svg)
 npm run test:coverage  # unit tests with coverage; fails below 98% lines, statements and functions
 npm run test:team   # team storage, invites, MCP, multiple teams (needs Docker)
+npm run test:team:d1 # the same tests on Cloudflare D1's storage (no Docker)
 ```
 
 - Keep pull requests focused; one change per PR.

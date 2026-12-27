@@ -27,6 +27,7 @@ npm run test:coverage   # CI fails below 98% lines, statements and functions
 npm run build           # also checks that the bundled MCP servers start
 npm run smoke           # real git worktrees and terminals
 npm run test:team       # team storage and MCP; needs Docker
+npm run test:team:d1    # the same tests on Cloudflare D1's storage; no Docker
 ```
 
 Run `npm run test:coverage` before opening a pull request: `npm test` passing does not mean CI will.
@@ -42,7 +43,10 @@ Run `npm run test:coverage` before opening a pull request: `npm test` passing do
 - **Keep the docs true.** A change in behaviour updates `README.md`, `docs/` and `CHANGELOG.md` (under `Unreleased`) in
   the same pull request.
 - A schema or protocol change updates both team backends (`server/` and `supabase/schema.sql`), and older servers and
-  apps must keep working.
+  apps must keep working. In `server/` the tables are in `schema.sql` (Postgres) and in a new numbered file in
+  `migrations/d1/` (D1); never change a D1 file that has been released.
+- **The server's rules know no host.** `server/core.mjs` and what it imports read no environment, open no port and start
+  no timer, and their SQL runs on Postgres and D1. Docker with Postgres is the default, and nothing may need another host.
 - Every bug fix comes with a test that fails without it.
 - Pin new dependencies to an exact version and say why they are needed.
 - UI text is short, plain and specific: what will happen, not what the code does.

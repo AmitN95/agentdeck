@@ -173,7 +173,9 @@ const minutes = (v) => Math.min(240, Math.max(1, Math.round(Number(v)) || 30))
 const day = (d) => new Date(d).toISOString().slice(0, 10)
 
 /** Builds the /mcp handler. Returns (body, who, headers) => [status, body | undefined]. */
-export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted` }) {
+export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false }) {
+  // Where the host decides who is in the team, there is nobody to invite or remove here.
+  const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   /** A repository this team accepts, or a tool error saying it does not. */
   const accepted = async (key) => {
     if (!(await acceptRepo(key))) throw new ToolError(`Refused: ${repoRefusal(key)}.`)
@@ -199,7 +201,8 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     branch: row.branch
   })
   // A remote session stays listed by stamping updated_at so it is "fresh" (within LIVE_MS) for ttl minutes.
-  const stamp = 'now() + make_interval(mins => $1) - interval \'60 seconds\''
+  const stamp = "now() + $1 * interval '1 second'"
+  const listedFor = (mins) => (mins - LIVE_MS / 60_000) * 60
 
   async function owned(id, who) {
     const { rows } = await pool.query('select * from presence where id = $1', [need(id, 'session_id', 64)])
@@ -263,7 +266,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       await pool.query(
         `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason, model)
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
-        [mins, id, key, who.name, `remote · ${oneLine(client)}`, line(a.title, 'title'), optionalLine(a.branch, 'branch') ?? '', agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
+        [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, line(a.title, 'title'), optionalLine(a.branch, 'branch') ?? '', agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' })
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []
@@ -287,7 +290,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       const why = reasonOf(status, a.reason ?? row.reason)
       const uses = modelOf(a.model) ?? row.model ?? null
       await pool.query(`update presence set status = $2, title = $3, branch = $4, reason = $6, model = $7, updated_at = ${stamp} where id = $5`, [
-        mins,
+        listedFor(mins),
         status,
         optionalLine(a.title, 'title') ?? row.title,
         a.branch === undefined ? row.branch : (optionalLine(a.branch, 'branch') ?? ''),
@@ -364,8 +367,8 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
 
     async remove_member(a, who) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can remove members.')
-      const target = need(a.member_id, 'member_id', 64)
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) return ok('No active member with that id.')
+      const target = need(a.member_id, 'member_id', 64).toLowerCase()
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(target)) return ok('No active member with that id.')
       const found = await pool.query('select role from members where id = $1 and revoked_at is null', [target])
       if (found.rows[0]?.role === 'admin' && !who.owner) throw new ToolError("Only the team's creator can remove an admin.")
       const { rowCount } = await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [target])
@@ -397,9 +400,9 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       case 'ping':
         return reply({})
       case 'tools/list':
-        return reply({ tools: TOOLS })
+        return reply({ tools: offered })
       case 'tools/call': {
-        const tool = typeof params?.name === 'string' && Object.hasOwn(tools, params.name) ? tools[params.name] : undefined
+        const tool = offered.some((t) => t.name === params?.name) ? tools[params.name] : undefined
         if (!tool) return fail(-32602, `Unknown tool: ${params.name}`)
         try {
           return reply(await tool(params.arguments ?? {}, who, state.client, headers))

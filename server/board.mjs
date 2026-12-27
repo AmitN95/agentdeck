@@ -47,7 +47,7 @@ export function column({ pr, sessions, held }) {
   return held || pr?.state === 'draft' ? 'working' : 'idle'
 }
 
-export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens }) {
+export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens }) {
   const { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
@@ -71,7 +71,7 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const raw = prefix + randomBytes(32).toString('base64url')
     await pool.query('delete from board_keys where expires_at < now()')
     await pool.query(
-      'insert into board_keys (hash, member_id, admin_hash, name, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))',
+      "insert into board_keys (hash, member_id, admin_hash, name, expires_at) values ($1, $2, $3, $4, now() + $5 * interval '1 second')",
       [sha256(raw), who.id ?? null, who.id ? null : who.adminHash, who.name, seconds]
     )
     return raw
@@ -100,9 +100,9 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const since = `now() - interval '${DAYS} days'`
     const [claims, live, reported, events] = await Promise.all([
       log.claims(mine),
-      pool.query(`select * from presence where updated_at >= now() - interval '1 minute' and tickets <> '{}' limit 5000`).then((r) => r.rows),
+      pool.query(`select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $1 limit 5000`, [[]]).then((r) => r.rows),
       pool.query(`select * from session_work where updated_at >= ${since} order by updated_at limit 20000`).then((r) => r.rows),
-      pool.query(`select repo, tickets, at from work_events where at >= ${since} and tickets <> '{}' order by seq desc limit 5000`).then((r) => r.rows)
+      pool.query(`select repo, tickets, at from work_events where at >= ${since} and tickets <> $1 order by seq desc limit 5000`, [[]]).then((r) => r.rows)
     ])
 
     const found = new Map()
@@ -137,7 +137,7 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const counted = await acceptedOnly(reported.filter((r) => r.tokens), (r) => r.repo)
     return {
       you: who.name,
-      team: process.env.TEAM_NAME ?? 'AgentDeck team',
+      team: teamName,
       days: DAYS,
       tickets: list.sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 500),
       totals: {
@@ -179,7 +179,8 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
            where session_work.member = $3`,
           [w.session, w.repo, member, w.user, w.agent, w.tickets, w.pr && JSON.stringify(w.pr), w.tokens && JSON.stringify(w.tokens)]
         )
-        if (w.pr && JSON.stringify(before?.pr ?? null) !== JSON.stringify(w.pr)) await log.record('pr.updated', { ...w, pr: w.pr })
+        // Field by field: a database may hand an object back with its keys in another order.
+        if (w.pr && Object.entries(w.pr).some(([k, v]) => before?.pr?.[k] !== v)) await log.record('pr.updated', { ...w, pr: w.pr })
       }
       return { ok: true }
     },
