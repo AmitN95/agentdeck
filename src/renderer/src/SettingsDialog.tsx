@@ -11,17 +11,18 @@ import { LinearSection } from './Linear'
 const isMac = window.api.platform === 'darwin'
 const MOD = isMac ? '⌘' : 'Ctrl+'
 
-type TabId = 'general' | 'notifications' | 'connections' | 'data' | 'appearance' | 'accessibility'
-const TABS: { id: TabId; label: string; icon: 'gear' | 'bell' | 'link' | 'archive' | 'appearance' | 'accessibility' }[] = [
+type TabId = 'general' | 'notifications' | 'connections' | 'data' | 'appearance' | 'accessibility' | 'updates'
+const TABS: { id: TabId; label: string; icon: 'gear' | 'bell' | 'link' | 'archive' | 'appearance' | 'accessibility' | 'download' }[] = [
   { id: 'general', label: 'General', icon: 'gear' },
   { id: 'notifications', label: 'Notifications', icon: 'bell' },
   { id: 'connections', label: 'Connections', icon: 'link' },
   { id: 'data', label: 'Backup & recovery', icon: 'archive' },
   { id: 'appearance', label: 'Appearance', icon: 'appearance' },
-  { id: 'accessibility', label: 'Accessibility', icon: 'accessibility' }
+  { id: 'accessibility', label: 'Accessibility', icon: 'accessibility' },
+  { id: 'updates', label: 'Updates', icon: 'download' }
 ]
 
-/** Settings: General (login, menu bar / tray), Appearance (theme, text size) and Accessibility, each its own tab. Changes apply at once. */
+/** Settings: General (login, menu bar / tray), Appearance (theme, text size), Accessibility and Updates, each its own tab. Changes apply at once. */
 export function SettingsDialog({ settings, initialTab, onClose }: { settings: Settings; initialTab?: TabId; onClose: () => void }) {
   const [login, setLogin] = useState<LoginSupport | null>(null)
   const [importing, setImporting] = useState<ImportPreview | null>(null)
@@ -125,10 +126,10 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         <input className="setting-number" aria-label="Swarm token limit" type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} />
                       </label>
                     </section>
-                    <UpdatesSection settings={settings} set={set} />
                   </>
                 )}
 
+                {tab === 'updates' && <UpdatesSection settings={settings} set={set} />}
                 {tab === 'notifications' && (
                   <section aria-label="Notifications">
                     <p className="setting-hint section-hint">Sent while AgentDeck is in the background. Click one to jump to it. Focus and Do Not Disturb still apply.</p>
@@ -269,7 +270,7 @@ function Choice<T extends string>(props: { label: string; hint?: string; value: 
   )
 }
 
-/** Settings → Updates: the version, whether it updates itself, and the one button that fits. */
+/** The Updates tab: the version, whether it updates itself, and the one button that fits. */
 function UpdatesSection({ settings, set }: { settings: Settings; set: (p: Partial<Settings>) => void }) {
   const [u, setU] = useState<UpdateStatus | null>(null)
   useEffect(() => {

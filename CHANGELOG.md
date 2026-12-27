@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.
+  Copy diagnostics moved with it.
 - **Fix:** a proposed or failed task also showed as an empty batch in the queue.
 - **Fix:** the lessons switch for outside agents replaced a linked settings file and could make a private one readable
   by others. A very large change also skipped the lesson rule.

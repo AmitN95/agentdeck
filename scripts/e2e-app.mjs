@@ -32,7 +32,7 @@ const driver = `(async () => {
   console.log('E2E-OK import-needs-picker')
   $('button[aria-label="Settings"]').click()
   await until(() => $('[role=dialog][aria-labelledby=settings-title]'), 'Settings did not open')
-  const tabs = ['General', 'Notifications', 'Connections', 'Backup & recovery', 'Appearance', 'Accessibility']
+  const tabs = ['General', 'Notifications', 'Connections', 'Backup & recovery', 'Appearance', 'Accessibility', 'Updates']
   const seen = []
   for (const t of tabs) {
     const b = await until(() => byText('[role=tab]', t), 'settings tab ' + t + ' is missing')
@@ -40,8 +40,8 @@ const driver = `(async () => {
     await until(() => b.getAttribute('aria-selected') === 'true' && $('#settings-pane').textContent.length > 20, 'tab ' + t + ' shows nothing')
     seen.push(t)
   }
-  byText('[role=tab]', 'General').click()
-  await until(() => byText('[role=tab]', 'General').getAttribute('aria-selected') === 'true', 'General did not select again: ' + [...document.querySelectorAll('[role=tab]')].map((t) => t.textContent + ':' + t.getAttribute('aria-selected')).join(' '))
+  byText('[role=tab]', 'Updates').click()
+  await until(() => byText('[role=tab]', 'Updates').getAttribute('aria-selected') === 'true', 'Updates did not select again: ' + [...document.querySelectorAll('[role=tab]')].map((t) => t.textContent + ':' + t.getAttribute('aria-selected')).join(' '))
   const diag = await until(() => byText('button', 'Copy diagnostics'), 'Copy diagnostics is missing: ' + $('#settings-pane').textContent.slice(0, 300), 300) // the Updates row waits for the main process, which can take several seconds right after launch
   diag.click()
   await until(() => $('#settings-pane').textContent.includes('Copied. Paste it into your issue'), 'Copy diagnostics did not copy')
@@ -92,7 +92,7 @@ const log = out.join('')
 check(code === 0, `the app starts and exits cleanly after the screenshot (exit ${code})`)
 const image = existsSync(shot) ? readFileSync(shot) : Buffer.alloc(0)
 check(image.length > 10_000 && image.subarray(1, 4).toString() === 'PNG', 'the window rendered a screenshot')
-check(/E2E-OK tabs=General,Notifications,Connections,Backup & recovery,Appearance,Accessibility look=sage/.test(log), 'Settings opens, shows all six tabs and applies the Sage style')
+check(/E2E-OK tabs=General,Notifications,Connections,Backup & recovery,Appearance,Accessibility,Updates look=sage/.test(log), 'Settings opens, shows all seven tabs and applies the Sage style')
 check(/E2E-OK closed/.test(log), 'Escape closes Settings')
 check(/E2E-OK diagnostics/.test(log), 'Settings copies diagnostics (the whole path through the main process)')
 check(/E2E-OK new-session-dialog/.test(log) && /E2E-OK new-session-closed/.test(log), 'New session opens its dialog and closes again')
