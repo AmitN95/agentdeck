@@ -112,6 +112,9 @@ function fail(message) {
   $('live').lastElementChild.textContent = message ? 'Not updating' : 'Live'
 }
 
+/** Why a session waits, when its agent said. */
+const WAITS = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error' }
+
 function person(name, detail, status) {
   const a = el('span', avatarClass(name), initials(name))
   a.setAttribute('aria-hidden', 'true')
@@ -132,7 +135,7 @@ function prChip(pr) {
 }
 
 function card(t) {
-  const people = t.sessions.map((s) => person(s.user, `${s.agent} · ${s.status === 'running' ? 'working' : 'waiting'}`, s.status))
+  const people = t.sessions.map((s) => person(s.user, `${s.agent}${s.model ? ` · ${s.model}` : ''} · ${s.status === 'running' ? 'working' : (WAITS[s.reason] ?? 'waiting')}`, s.status))
   if (!people.length && t.holder) people.push(person(t.holder.user, t.holder.mine ? 'yours' : 'on it', ''))
   const time = el('time', '', ago(t.lastAt))
   time.dateTime = t.lastAt
@@ -155,7 +158,7 @@ const EVENT = {
 
 function eventRow(e) {
   let [name, tone, text] = EVENT[e.type] || ['ticket', 'gray', e.type]
-  if (e.type === 'session.status') [name, tone, text] = e.status === 'running' ? ['bolt', 'green', 'is working'] : ['clock', 'amber', 'is waiting for a person']
+  if (e.type === 'session.status') [name, tone, text] = e.status === 'running' ? ['bolt', 'green', 'is working'] : ['clock', 'amber', e.reason in WAITS ? `${e.reason === 'error' ? '' : 'is '}${WAITS[e.reason]}` : 'is waiting for a person']
   if (e.type === 'pr.updated' && e.pr) text = `pull request #${Number(e.pr.number)} is ${e.pr.state}${e.pr.checks === 'none' ? '' : `, checks ${e.pr.checks}`}`
   const time = el('small', '', when(e.at))
   return el('li', '', el('span', `mark ${tone}`, icon(name, 14)), el('span', '', el('span', '', el('strong', '', e.user), ` ${text}`), time))

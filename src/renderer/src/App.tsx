@@ -10,7 +10,7 @@ import { warningCount, WorkNotices } from './WorkNotices'
 import { SetupCheck } from './Setup'
 import { SubAgents } from './SubAgents'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AGENTS, STATE_LABEL, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
+import { AGENTS, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
 import { disposeTerminal, getTerminal, setTerminalTheme } from './terminals'
 import { Dashboard } from './Dashboard'
 import { StoppedNotice } from './StoppedNotice'
@@ -407,7 +407,7 @@ export function App() {
                                 <div
                                   key={m.id}
                                   className="session teammate"
-                                  title={`${m.user} · ${m.machine}${m.tickets?.length ? ` · ${m.tickets.join(', ')}` : ''}${m.branch ? ` · ${m.branch}` : ''}${m.agent in AGENTS ? ` · ${AGENTS[m.agent].label}` : ''}`}
+                                  title={`${m.user} · ${m.machine}${m.tickets?.length ? ` · ${m.tickets.join(', ')}` : ''}${m.branch ? ` · ${m.branch}` : ''}${m.agent in AGENTS ? ` · ${AGENTS[m.agent].label}` : ''}${m.model ? ` · ${m.model}` : ''}${m.reason ? ` · ${WAIT_REASON[m.reason]}` : ''}`}
                                 >
                                   <span className={`dot ${m.status}`} />
                                   <span className="session-title">{m.title}</span>

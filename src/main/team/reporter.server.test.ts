@@ -32,6 +32,47 @@ describe('the hook reporter', () => {
     expect(sent().map((c) => c.body[0].status)).toEqual(['running', 'waiting', 'running'])
   })
 
+  it('says why it waits only where the event says so, and drops it when the session runs again', async () => {
+    const { deps, sent } = setup()
+    const run = event('UserPromptSubmit')
+    for (const e of [
+      { ...event('PermissionRequest'), tool_name: 'Bash' },
+      run,
+      { ...event('PreToolUse'), tool_name: 'AskUserQuestion' },
+      { ...event('PermissionRequest'), tool_name: 'AskUserQuestion' },
+      run,
+      event('Elicitation'),
+      run,
+      event('StopFailure'),
+      run,
+      event('Stop')
+    ]) await report(e, env, deps)
+    expect(sent().map((c) => [c.body[0].status, c.body[0].reason])).toEqual([
+      ['waiting', 'approval'], ['running', undefined], ['waiting', 'question'], ['running', undefined], ['waiting', 'question'],
+      ['running', undefined], ['waiting', 'error'], ['running', undefined], ['waiting', undefined]
+    ])
+  })
+
+  it('reports the model the events name, through a switch, and not a subagent’s', async () => {
+    const { deps, sent } = setup()
+    for (const e of [
+      event('UserPromptSubmit'),
+      { ...event('SessionStart'), model: 'claude-opus-5-6' },
+      event('UserPromptSubmit'),
+      { ...event('PostToolUse'), model: 'claude-haiku-5-5', agent_id: 'sub' },
+      { ...event('PostModelSwitch'), to_model: 'claude-sonnet-5-6' },
+      event('PostToolUse'),
+      { ...event('Stop'), model: 'not a model; rm -rf' }
+    ]) await report(e, env, deps)
+    expect(sent().filter((c) => c.path === '/v1/presence').map((c) => c.body[0].model)).toEqual([undefined, 'claude-opus-5-6', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-sonnet-5-6'])
+  })
+
+  it('says nothing when another tool is about to run', async () => {
+    const { deps, request } = setup()
+    await report({ ...event('PreToolUse'), tool_name: 'Bash' }, env, deps)
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('removes the session when it ends', async () => {
     const { deps, sent } = setup()
     await report(event('SessionEnd'), env, deps)
