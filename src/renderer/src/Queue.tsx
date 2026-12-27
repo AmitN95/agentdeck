@@ -139,8 +139,10 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const keyOf = (t: QueueState['tasks'][number]) => t.batch ?? `${t.teamId}:${t.repo}`
   const grouped = [...new Set(loose.map(keyOf))].map((key) => ({ key, tasks: loose.filter((t) => keyOf(t) === key) }))
   const batches = grouped.filter((b) => b.tasks.some((t) => t.status !== 'done'))
-  // Every finished task, also those still counted in a group above.
-  const done = queue.tasks.filter((t) => t.status === 'done')
+  // Every finished task, also those still counted in a group above. A swarm's finished parts stay until the whole job
+  // is over: the report its lead reads is written from them.
+  const openSwarms = new Set(queue.tasks.flatMap((t) => (t.parent && t.status !== 'done' && t.status !== 'failed' ? [t.parent] : [])))
+  const done = queue.tasks.filter((t) => t.status === 'done' && !(t.parent && openSwarms.has(t.parent)))
   const several = groups.length + batches.length > 1
   const team = (id?: string) => teams.find((t) => t.teamId === id)?.teamName ?? ''
   const rank = (g: (typeof groups)[number]) => (g.view?.use?.paused || g.view?.stuck ? 0 : g.tasks.some((t) => t.status === 'running') ? 1 : g.tasks.every((t) => t.status === 'done') ? 3 : 2)

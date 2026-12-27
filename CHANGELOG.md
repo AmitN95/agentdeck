@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fix:** an agent that split a queued task was marked done while its workers were still running, resuming a swarm left
+  queued workers paused, and Clear finished could drop the reports its lead was still to read.
 - **Manage queued work by batch:** tasks added together are one card in the queue, like a swarm, with its own pause/resume
   and delete. Proposals are approved with ✓ or declined with ✕.
 - **Fix:** a very long repository address or team tool could keep the team server from answering anyone for seconds or

@@ -234,6 +234,7 @@ export class Orchestrator {
   allowMore(leadId: string): void {
     if (!this.state.swarms?.[leadId]?.paused) return
     this.state.swarms[leadId] = { startedAt: Date.now(), base: {}, used: {} }
+    for (const t of this.state.tasks) if (t.parent === leadId) delete t.held
     this.nudged.clear()
     this.muster()
     this.save()
@@ -445,6 +446,11 @@ export class Orchestrator {
     this.host.changed()
   }
 
+  /** A session that split its job is not done while the parts are open, or while it has not heard how they went. */
+  private awaitingSubtasks(sessionId: string): boolean {
+    return this.news.has(sessionId) || this.state.tasks.some((t) => t.parent === sessionId && (t.status === 'proposed' || t.status === 'queued' || t.status === 'running'))
+  }
+
   private finished(s: Session): boolean {
     if (s.status === 'exited') return true
     if (s.status !== 'waiting' || s.attention !== 'done') return false
@@ -459,6 +465,7 @@ export class Orchestrator {
     for (const t of this.state.tasks) {
       if (t.status !== 'running') continue
       const s = sessions.find((x) => x.id === t.sessionId)
+      if (s && s.status !== 'exited' && this.awaitingSubtasks(s.id)) continue
       // Just started: give the agent time to begin before "quiet" can mean "finished".
       if (s && (Date.now() - (t.startedAt ?? 0) < 30_000 || !this.finished(s) || this.inConversation(s, t))) continue
       const commit = s ? await this.commitState(s, t) : 'ok'
@@ -480,7 +487,8 @@ export class Orchestrator {
     }
     const { maxParallel, queueTokenBudget } = this.settings()
     const overBudget = queueTokenBudget > 0 && this.state.spentTokens >= queueTokenBudget
-    let running = this.state.tasks.filter((t) => t.status === 'running').length
+    // A lead waiting for its workers gives up its slot to them, or they could never start.
+    let running = this.state.tasks.filter((t) => t.status === 'running' && !(t.sessionId && this.awaitingSubtasks(t.sessionId))).length
     for (const t of this.state.tasks) {
       if (this.state.paused || overBudget || running >= maxParallel) break
       if (t.status !== 'queued' || t.held || (t.parent && this.state.swarms?.[t.parent]?.paused)) continue

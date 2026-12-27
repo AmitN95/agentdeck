@@ -34,3 +34,13 @@ it('pauses or deletes one group and leaves the others, and approves or declines 
   expect(api.queueRemove).toHaveBeenCalledWith('b')
   expect(api.queueRemove).not.toHaveBeenCalledWith('a')
 })
+
+it('keeps the finished parts of a swarm when the finished tasks are cleared', async () => {
+  const task = (id: string, status: string, parent?: string) => ({ id, title: `Task ${id}`, prompt: id, status, parent, repo: '/r' })
+  const api = stubApi({ settings: vi.fn(() => Promise.resolve({ settings: {} })), queue: vi.fn(() => Promise.resolve({ tasks: [task('part', 'done', 'lead'), task('other', 'running', 'lead'), task('loose', 'done')], paused: false, spentTokens: 0 })) })
+  render(<Queue compact sessions={[]} onOpen={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Task queue/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Clear finished' }))
+  expect(api.queueRemove).toHaveBeenCalledWith('loose')
+  expect(api.queueRemove).not.toHaveBeenCalledWith('part')
+})
