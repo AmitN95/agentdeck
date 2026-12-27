@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - **Why a session is waiting:** remote agents and sessions listed by the hook reporter can say `approval`, `question`
   or `error`. It shows on teammates' sessions and the board, and as `reason` in the event feed.
