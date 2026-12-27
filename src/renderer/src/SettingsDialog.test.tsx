@@ -217,4 +217,11 @@ describe('Remote control setting', () => {
     await userEvent.click(screen.getByRole('switch', { name: /Lessons in agents started outside AgentDeck/ }))
     expect(calls.setSettings).toHaveBeenCalledWith({ lessonsEverywhere: true })
   })
+
+  it('shows the folder to add to Atomic Chat once the switch is on', async () => {
+    const showAtomicPackage = vi.fn()
+    open({ lessonsEverywhere: true }, { showAtomicPackage })
+    await userEvent.click(screen.getByRole('button', { name: 'Show the folder' }))
+    expect(showAtomicPackage).toHaveBeenCalled()
+  })
 })

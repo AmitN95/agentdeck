@@ -100,6 +100,14 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         checked={settings.lessonsEverywhere}
                         onChange={(v) => set({ lessonsEverywhere: v })}
                       />
+                      {settings.lessonsEverywhere && (
+                        <p className="setting-hint">
+                          For agent tasks inside the Atomic Chat app, add this folder there once: Agent packages → Add package. Not used in Plan Mode or secure projects.{' '}
+                          <button type="button" onClick={() => window.api.showAtomicPackage()}>
+                            Show the folder
+                          </button>
+                        </p>
+                      )}
                     </section>
                     <section aria-label="Swarm limits">
                       <p className="setting-hint section-hint">A swarm (an agent and the workers it split a job between) pauses and asks you at either limit. 0 means no limit.</p>

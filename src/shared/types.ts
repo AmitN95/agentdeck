@@ -956,6 +956,8 @@ export interface Api {
   /** Writes a window error to the log file. */
   reportError(text: string): void
   openLogs(): void
+  /** Shows the folder to import into Atomic Chat, so its own agent chats follow the lesson rule. */
+  showAtomicPackage(): void
   settings(): Promise<{ settings: Settings; login: LoginSupport }>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   onSettings(cb: (s: Settings) => void): () => void
