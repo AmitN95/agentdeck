@@ -1,10 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentCommand } from './commands'
 import { parsePiUsage, piRecap } from './metrics'
-import { piBinaries, preparePi } from './pi'
+import { askPi, hasPiConversation, piBinaries, piDir, piFiles, preparePi } from './pi'
 import { parsePi } from './tools/reader'
 
 let dir: string
@@ -32,7 +32,38 @@ const transcript = [
 
 describe('Atomic Chat’s own agent', () => {
   it('is the one inside the app', () => {
-    expect(piBinaries({}, 'darwin', '/Users/a')[0]).toBe('/Applications/Atomic Chat.app/Contents/Resources/resources/pi/pi')
+    expect(piBinaries({}, 'darwin', '/Users/a')[0]).toBe(join('/Applications', 'Atomic Chat.app/Contents/Resources/resources/pi/pi'))
+  })
+
+  it('is looked for where each system installs the app, or where you say', () => {
+    expect(piBinaries({ AGENTDECK_PI: '/x/pi' })).toEqual(['/x/pi'])
+    expect(piBinaries({ LOCALAPPDATA: '/l' }, 'win32', '/h')[0]).toContain('pi.exe')
+    expect(piBinaries({}, 'win32', '/h')[0]).toContain('AppData')
+    expect(piBinaries({}, 'linux', '/h')[0]).toContain('/usr/lib/Atomic Chat')
+  })
+
+  it('has its saved conversations found, per worktree', () => {
+    expect(hasPiConversation('/w/fix')).toBe(false)
+    const at = join(piDir('/w/fix'), 'sessions', '--w-fix--')
+    mkdirSync(at, { recursive: true })
+    writeFileSync(join(at, 'a.jsonl'), transcript)
+    writeFileSync(join(at, 'notes.txt'), '')
+    expect(piFiles('/w/fix')).toEqual([join(at, 'a.jsonl')])
+    expect(hasPiConversation('/w/fix')).toBe(true)
+  })
+
+  it('reports an agent that could not answer the supervisor', async () => {
+    await expect(askPi(join(dir, 'missing'), 'qwen', served, 'hi')).rejects.toThrow()
+  })
+
+  // A shell script stands in for the agent.
+  it.skipIf(process.platform === 'win32')('answers the supervisor with no tools, the prompt on stdin', async () => {
+    const pi = join(dir, 'pi')
+    writeFileSync(pi, '#!/bin/sh\necho "$@"\ncat\n')
+    chmodSync(pi, 0o755)
+    const out = await askPi(pi, 'qwen', served, 'what now?')
+    expect(out).toContain('--no-tools')
+    expect(out).toContain('what now?')
   })
 
   it('is told where Atomic serves, which model, its window and the notes servers, in a folder of its own', async () => {

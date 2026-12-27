@@ -114,10 +114,21 @@ function loadedInAtomic(data = atomicDataDir()): string | undefined {
   }
 }
 
-const core = (bin: string, args: string[], timeout: number): Promise<string> =>
-  new Promise((done, fail) => {
-    execFile(bin, [...args, '--data-folder', ownDir()], { timeout, windowsHide: true, maxBuffer: 1 << 20 }, (e, out, err) => (e ? fail(new Error((err || e.message).trim().split('\n').slice(-3).join(' '))) : done(out)))
-  })
+/** How the engine's command line is run; tests stand in for it. */
+export const runner = {
+  run: (bin: string, args: string[], timeout: number): Promise<string> =>
+    new Promise((done, fail) => {
+      execFile(bin, args, { timeout, windowsHide: true, maxBuffer: 1 << 20 }, (e, out, err) => (e ? fail(new Error((err || e.message).trim().split('\n').slice(-3).join(' '))) : done(out)))
+    }),
+  /** Detached: it has to finish even when AgentDeck is quitting. */
+  leave: (bin: string, args: string[]): void => {
+    spawn(bin, args, { detached: true, stdio: 'ignore', windowsHide: true })
+      .on('error', () => undefined)
+      .unref()
+  }
+}
+
+const core = (bin: string, args: string[], timeout: number): Promise<string> => runner.run(bin, [...args, '--data-folder', ownDir()], timeout)
 
 /** AgentDeck's own engine, when it is up. */
 async function ours(bin: string, fetchFn: typeof fetch): Promise<Endpoint | null> {
@@ -185,10 +196,7 @@ export function stopEngine(): void {
   clearTimeout(stopping)
   const c = coreBinary()
   if (!c || !existsSync(ownDir())) return
-  // Detached: it has to finish even when AgentDeck is quitting.
-  spawn(c.bin, ['shutdown', '--data-folder', ownDir()], { detached: true, stdio: 'ignore', windowsHide: true })
-    .on('error', () => undefined)
-    .unref()
+  runner.leave(c.bin, ['shutdown', '--data-folder', ownDir()])
 }
 
 /** Stops the engine a little after it was last needed, so a restart or a handoff does not load the model again. */
