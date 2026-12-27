@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Manage queued work by batch:** tasks added together are one card in the queue, like a swarm, with its own pause/resume
+  and delete. Proposals are approved with ✓ or declined with ✕.
+
 - **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
   lessons, and one that changed the repository is sent back once until it saves a lesson or says there is none
   (`save_lesson` / the new `no_lesson`). Claude Code, Ollama, Codex, Gemini CLI and Atomic Chat. A Settings switch does the same for

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SharedQueueView, TeamQueues } from '../../shared/sharedqueue'
 import type { Project, QueueState, Session, Settings, SwarmView } from '../../shared/types'
+import { ConfirmDialog } from './Confirm'
 import { AddTasks, type Prefill } from './AddTasks'
 import { Icon } from './Icon'
 import { SharedQueues, waitingForYou } from './SharedQueues'
@@ -34,6 +35,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const [viewing, setViewing] = useState('')
   // Which folds and long prompts you have opened.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [deleting, setDeleting] = useState<{ name: string; ids: string[] } | null>(null)
   const toggle = (key: string) => setExpanded((was) => new Set(was.has(key) ? [...was].filter((k) => k !== key) : [...was, key]))
   const load = () => void window.api.queue().then(setQueue)
   const loadSwarms = () => void window.api.swarms?.().then((v) => setSwarms(v ?? []))
@@ -87,7 +89,6 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const next = queue.tasks.filter((t) => t.status === 'queued').length
   const proposals = queue.tasks.filter((t) => t.status === 'proposed').length
   const overBudget = !!settings?.queueTokenBudget && queue.spentTokens >= settings.queueTokenBudget
-  const finished = queue.tasks.filter((t) => t.status === 'done')
   const stopped = swarms.filter((w) => w.use?.paused || w.stuck).length
   const viewed = swarms.find((w) => w.leadId === viewing)
   // A split job reads as one thing: the agent that split it, with its workers under it.
@@ -113,8 +114,13 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
           <span className="queue-title" title={t.title}>{t.title}</span>
         )}
         {where && <span className="queue-meta queue-where" title={where}>{where}</span>}
-        {waiting(t) && <button className="queue-act" onClick={() => then(window.api.queueApprove(t.id))}>{t.status === 'failed' ? 'Retry' : 'Approve'}</button>}
-        <button className="queue-remove" aria-label={`Remove ${t.title}`} title={t.status === 'proposed' ? 'Reject: take it off the queue' : 'Take it off the queue'} onClick={() => then(window.api.queueRemove(t.id))}>
+        {t.status === 'failed' && <button className="queue-act" onClick={() => then(window.api.queueApprove(t.id))}>Retry</button>}
+        {t.status === 'proposed' && (
+          <button className="queue-icon approve" aria-label={`Approve ${t.title}`} title="Approve" onClick={() => then(window.api.queueApprove(t.id))}>
+            <Icon name="check" size={12} />
+          </button>
+        )}
+        <button className={t.status === 'proposed' ? 'queue-icon danger' : 'queue-remove'} aria-label={`${t.status === 'proposed' ? 'Reject' : 'Remove'} ${t.title}`} title={t.status === 'proposed' ? 'Reject: take it off the queue' : 'Take it off the queue'} onClick={() => then(window.api.queueRemove(t.id))}>
           <Icon name="close" size={11} />
         </button>
       </div>
@@ -129,11 +135,38 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
     const g = groups.find((x) => x.leadId === t.parent)
     return [manyProjects ? project(t.repo) : '', g ? shortTitle(g.title) : ''].filter(Boolean).join(' · ')
   }
-  const running_ = loose.filter((t) => t.status === 'running')
-  const queued = loose.filter((t) => t.status === 'queued')
-  const listed = expanded.has('next') ? queued : queued.slice(0, 5)
-  const done = loose.filter((t) => t.status === 'done')
+  // Tasks added together are one group, managed apart from the others.
+  const keyOf = (t: QueueState['tasks'][number]) => t.batch ?? `${t.teamId}:${t.repo}`
+  const grouped = [...new Set(loose.map(keyOf))].map((key) => ({ key, tasks: loose.filter((t) => keyOf(t) === key) }))
+  const batches = grouped.filter((b) => b.tasks.some((t) => t.status !== 'done'))
+  // Every finished task, also those still counted in a group above.
+  const done = queue.tasks.filter((t) => t.status === 'done')
+  const several = groups.length + batches.length > 1
+  const team = (id?: string) => teams.find((t) => t.teamId === id)?.teamName ?? ''
   const rank = (g: (typeof groups)[number]) => (g.view?.use?.paused || g.view?.stuck ? 0 : g.tasks.some((t) => t.status === 'running') ? 1 : g.tasks.every((t) => t.status === 'done') ? 3 : 2)
+  const ORDER = { running: 0, queued: 1, done: 2, proposed: 3, failed: 3 }
+  // Pause holds what has not started; delete takes the group off the queue and leaves its sessions.
+  const controlsFor = (name: string, tasks: QueueState['tasks'], leadId?: string) => {
+    const open_ = tasks.filter((t) => t.status !== 'done')
+    const paused = open_.some((t) => t.held) || !!(leadId && swarms.find((w) => w.leadId === leadId)?.use?.paused)
+    const pause = () => {
+      const ids = open_.map((t) => t.id)
+      const also = leadId ? (paused ? window.api.swarmAllow(leadId) : window.api.swarmPause(leadId)) : undefined
+      then(Promise.all([window.api.queueHold(ids, !paused), also]))
+    }
+    return (
+      <>
+        {open_.length > 0 && (
+          <button className="queue-icon" aria-label={`${paused ? 'Resume' : 'Pause'} ${name}`} title={paused ? 'Resume' : 'Pause: start nothing more from this group'} onClick={pause}>
+            <Icon name={paused ? 'play' : 'pause'} size={12} />
+          </button>
+        )}
+        <button className="queue-icon danger" aria-label={`Delete ${name}`} title="Delete this group from the queue" onClick={() => setDeleting({ name, ids: tasks.map((t) => t.id) })}>
+          <Icon name="trash" size={12} />
+        </button>
+      </>
+    )
+  }
   const section = (name: string, count: number, act?: React.ReactNode) => (
     <div className="queue-section"><h3>{name}</h3><span className="queue-meta">{count}</span>{act}</div>
   )
@@ -171,13 +204,14 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
               const finishedHere = g.tasks.filter((t) => t.status === 'done').length
               const at = g.tasks.filter((t) => t.status === 'running').length
               // One swarm shows its workers; with several, each is one line until you open it.
-              const isOpen = groups.length === 1 ? !expanded.has(g.leadId) : expanded.has(g.leadId)
+              const isOpen = several ? expanded.has(g.leadId) : !expanded.has(g.leadId)
               return (
                 <li className="swarm-group" key={g.leadId}>
                   <div className="queue-row">
                     <button className="queue-chev" aria-expanded={isOpen} aria-label={`Workers of ${shortTitle(g.title)}`} onClick={() => toggle(g.leadId)}>›</button>
                     <button className="queue-title" title={g.title} onClick={() => go(g.leadId)}>{shortTitle(g.title)}</button>
                     {g.view && <button className="queue-act" onClick={() => setViewing(g.leadId)}>Open swarm</button>}
+                    {controlsFor(shortTitle(g.title), g.tasks, g.leadId)}
                   </div>
                   <p className={g.view?.use?.paused || g.view?.stuck ? 'swarm-sub warn' : 'swarm-sub queue-meta'}>
                     {[manyProjects ? project(g.tasks[0].repo) : '', `${finishedHere} of ${g.tasks.length} done`, g.view?.use?.paused ? 'paused' : g.view?.stuck ? 'everyone is waiting' : at ? `${at} running` : ''].filter(Boolean).join(' · ')}
@@ -190,20 +224,48 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
           </ul>
         </>
       )}
-      {running_.length > 0 && <>{section('Running', running_.length)}<ul>{running_.map((t) => row(t, manyProjects ? project(t.repo) : ''))}</ul></>}
-      {queued.length > 0 && (
+      {batches.length > 0 && (
         <>
-          {section('Up next', queued.length)}
-          <ul>{listed.map((t) => row(t, manyProjects ? project(t.repo) : ''))}</ul>
-          {queued.length > 5 && <button type="button" className="link queue-clear" onClick={() => toggle('next')}>{expanded.has('next') ? 'Show fewer' : `Show ${queued.length - 5} more`}</button>}
+          {section(batches.length > 1 ? 'Batches' : 'Batch', batches.length)}
+          <ul>
+            {batches.map((b) => {
+              const [first] = b.tasks
+              const name = `${shortTitle(first.title)}${b.tasks.length > 1 ? ` +${b.tasks.length - 1}` : ''}`
+              const isOpen = several ? expanded.has(b.key) : !expanded.has(b.key)
+              const at = b.tasks.filter((t) => t.status === 'running').length
+              const finishedHere = b.tasks.filter((t) => t.status === 'done').length
+              const inside = b.tasks.filter((t) => !waiting(t)).sort((x, y) => ORDER[x.status] - ORDER[y.status])
+              const shownRows = expanded.has(`${b.key}:all`) ? inside : inside.slice(0, 5)
+              return (
+                <li className="swarm-group" key={b.key}>
+                  <div className="queue-row">
+                    <button className="queue-chev" aria-expanded={isOpen} aria-label={`Tasks of ${name}`} onClick={() => toggle(b.key)}>›</button>
+                    <button className="queue-title" title={b.tasks.map((t) => t.title).join('\n')} onClick={() => toggle(b.key)}>{name}</button>
+                    {controlsFor(name, b.tasks)}
+                  </div>
+                  <p className="swarm-sub queue-meta">
+                    {[project(first.repo), team(first.teamId), `${finishedHere} of ${b.tasks.length} done`, b.tasks.some((t) => t.held) ? 'paused' : at ? `${at} running` : ''].filter(Boolean).join(' · ')}
+                  </p>
+                  <progress className="swarm-progress" max={b.tasks.length} value={finishedHere} />
+                  {isOpen && <ul>{shownRows.map((t) => row(t))}</ul>}
+                  {isOpen && inside.length > 5 && <button type="button" className="link queue-clear" onClick={() => toggle(`${b.key}:all`)}>{expanded.has(`${b.key}:all`) ? 'Show fewer' : `Show ${inside.length - 5} more`}</button>}
+                </li>
+              )
+            })}
+          </ul>
         </>
       )}
-      {finished.length > 0 && (
+      {deleting && (
+        <ConfirmDialog title={`Delete ${deleting.name} from the queue?`} confirmLabel="Delete" danger onCancel={() => setDeleting(null)} onConfirm={() => Promise.all(deleting.ids.map((id) => window.api.queueRemove(id))).then(() => (setDeleting(null), load()))}>
+          <p>{deleting.ids.length === 1 ? 'The task leaves' : `All ${deleting.ids.length} tasks leave`} the queue. Sessions already started keep running and are not removed.</p>
+        </ConfirmDialog>
+      )}
+      {done.length > 0 && (
         <>
           <div className="queue-section">
-            {done.length > 0 ? <button className="queue-chev wide" aria-expanded={expanded.has('done')} onClick={() => toggle('done')}>› Finished</button> : <h3>Finished</h3>}
-            <span className="queue-meta">{finished.length}</span>
-            <button type="button" className="link queue-act-link" title="Takes finished tasks off this list. Their sessions stay." onClick={() => then(Promise.all(finished.map((t) => window.api.queueRemove(t.id))))}>Clear finished</button>
+            <button className="queue-chev wide" aria-expanded={expanded.has('done')} onClick={() => toggle('done')}>› Finished</button>
+            <span className="queue-meta">{done.length}</span>
+            <button type="button" className="link queue-act-link" title="Takes finished tasks off this list. Their sessions stay." onClick={() => then(Promise.all(done.map((t) => window.api.queueRemove(t.id))))}>Clear finished</button>
           </div>
           {expanded.has('done') && <ul>{done.map((t) => row(t, manyProjects ? project(t.repo) : ''))}</ul>}
         </>

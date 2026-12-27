@@ -1241,3 +1241,6 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .swarm-progress::-webkit-progress-bar { background: transparent; }
 .swarm-progress::-webkit-progress-value { background: var(--green, #5ec46b); }
 .queue-section .queue-act-link { margin-inline-start: auto; font-size: 12px; }
+.queue button.queue-icon { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 7px; }
+.queue button.queue-icon.approve { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
+.queue button.queue-icon.danger { color: #e5534b; border-color: color-mix(in srgb, #e5534b 40%, transparent); }
