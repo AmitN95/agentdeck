@@ -289,7 +289,7 @@ export function App() {
           <img className="for-dark" src={mark} alt="" />
           <img className="for-light" src={markLight} alt="" />
           AgentDeck
-          {waiting > 0 && <span className="badge" title="Sessions that need you">{waiting}</span>}
+          {waiting > 0 && <span className="badge" title="Sessions that need you">{waiting} need{waiting === 1 ? 's' : ''} you</span>}
         </div>
         <button className="primary" onClick={() => setShowNew(true)}>
           <Icon name="plus" size={15} /> New session <kbd>{MOD}N</kbd>
@@ -385,7 +385,7 @@ export function App() {
                                   }}
                                   title="Right-click or Shift+F10 for actions, F2 to rename"
                                 >
-                                  <span className={`dot ${sessionState(s)}`} title={STATE_LABEL[sessionState(s)]} />
+                                  <span className={`dot ${sessionState(s)}`} aria-hidden="true" />
                                   <span className="session-title">{s.title}</span>
                                   {warningCount(s) > 0 && <span className="warn-mark" title="Has warnings: open the session for details"><Icon name="alert" size={12} /></span>}
                                   {!!s.subagents?.running && (
@@ -400,7 +400,10 @@ export function App() {
                                       {s.news.length}
                                     </span>
                                   )}
-                                  <span className="agent">{AGENTS[s.agent].label}</span>
+                                  <span className="session-sub">
+                                    <span className={`state-word ${sessionState(s)}`}>{STATE_LABEL[sessionState(s)]}</span>
+                                    <span className="agent"> · {AGENTS[s.agent].label}</span>
+                                  </span>
                                 </button>
                               ))}
                               {p.teammates.map((m) => (
@@ -441,7 +444,7 @@ export function App() {
         <button className="team-status" onClick={() => setShowTeam(true)} title={offline.map((t) => `${t.name}: ${t.error}`).join('\n') || 'Your teams'}>
           <span className={`dot ${offline.length ? 'waiting' : 'running static'}`} />
           <span className="team-text">
-            {multiTeam ? `${teams!.teams.length - 1} team${teams!.teams.length > 2 ? 's' : ''}` : 'Local only · add a team'}
+            {multiTeam ? `${teams!.teams.length - 1} team${teams!.teams.length > 2 ? 's' : ''}` : <><span>Local only</span><small className="muted">Add a team</small></>}
             {(offline.length > 0 || pending > 0) && (
               <small>
                 {offline.length > 0 && <span className="warn">{offline.length} offline</span>}

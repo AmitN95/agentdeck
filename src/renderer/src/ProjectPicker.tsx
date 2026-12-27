@@ -59,11 +59,14 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
   return (
     <div className="project-picker">
       <div className="row field-row">
-        <select id={id} value={value} title={value} onChange={(e) => (setMode(''), setError(''), onChange(e.target.value))}>
-          {!value && <option value="">Choose…</option>}
-          {paths.map((p) => <option key={p} value={p}>{`${p.split(/[\\/]/).pop()} · ${p}`}</option>)}
-        </select>
-        <button type="button" disabled={busy} title="Any git repository on this computer" onClick={() => void browse()}>Browse…</button>
+        {paths.length > 0 && (
+          <select id={id} value={value} title={value} onChange={(e) => (setMode(''), setError(''), onChange(e.target.value))}>
+            {!value && <option value="">Choose…</option>}
+            {paths.map((p) => <option key={p} value={p}>{`${p.split(/[\\/]/).pop()} · ${p}`}</option>)}
+          </select>
+        )}
+        {/* With no projects yet there is nothing to pick from: choosing a folder is the way in. */}
+        <button type="button" id={paths.length ? undefined : id} className={paths.length ? undefined : 'primary'} disabled={busy} title="Any git repository on this computer" onClick={() => void browse()}>{paths.length ? 'Browse…' : 'Choose a folder…'}</button>
         <button type="button" aria-expanded={mode === 'new'} onClick={() => setMode(mode === 'new' ? '' : 'new')}>New…</button>
         <button type="button" aria-expanded={mode === 'clone'} title="A repository from GitHub" onClick={() => setMode(mode === 'clone' ? '' : 'clone')}>Clone…</button>
       </div>

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Session rows say their state in words** (Working, Needs you, Done, Stopped) under the title, which now has the whole
+  width. The count beside the logo says how many need you.
+- **Overview looks like what it is**, a panel you show or hide, so it no longer seems selected alongside Sessions or Tools.
+- **First run:** the setup list says which tools are optional, and New session offers **Choose a folder…** until you have a
+  project.
+- **Fix:** in a short window, New session's and other dialogs' buttons scrolled out of view.
+- **Fix:** the Task queue showed a task as running while its session was waiting for you.
+- The session's time line says what each figure is; Tools keeps its tab names on one line and its pages one width.
+
 ## 0.14.0
 
 - **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.

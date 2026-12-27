@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import { fireEvent, render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, it, vi } from 'vitest'
+import { ProjectPicker } from './ProjectPicker'
+import { Queue } from './Queue'
+import { SetupCheck } from './Setup'
+import { stubApi } from './test/dom'
+
+it('leads with choosing a folder when there are no projects to pick from', async () => {
+  const api = stubApi({ pickRepo: vi.fn(() => Promise.resolve('/work/shop')) })
+  const onChange = vi.fn()
+  render(<ProjectPicker id="p" value="" projects={[]} onChange={onChange} onProjects={vi.fn()} />)
+  expect(screen.queryByRole('combobox')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Choose a folder…' }))
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalledWith('/work/shop'))
+  expect(api.pickRepo).toHaveBeenCalled()
+})
+
+it('says which tools are optional, and asks for an agent when there is none', async () => {
+  const check = (id: string, ok: boolean, required = false) => ({ id, label: id, ok, required })
+  stubApi({ environment: vi.fn(() => Promise.resolve([check('claude', false), check('gemini', false), check('git', true, true), check('gh', false)])) })
+  render(<SetupCheck />)
+  expect(await screen.findByText('Install and sign in to one agent to start your first session.')).toBeTruthy()
+  expect(screen.getAllByText('· optional')).toHaveLength(2)
+})
+
+it('shows a queued task that is waiting for you as needing you, not as running', async () => {
+  const task = { id: 'a', title: 'Task a', prompt: 'a', status: 'running', sessionId: 's1', repo: '/r' }
+  stubApi({ settings: vi.fn(() => Promise.resolve({ settings: {} })), queue: vi.fn(() => Promise.resolve({ tasks: [task], paused: false, spentTokens: 0 })) })
+  const session = { id: 's1', title: 'Task a', status: 'waiting', attention: 'input' }
+  render(<Queue compact sessions={[session as never]} onOpen={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Task queue/ }))
+  expect(await screen.findByRole('img', { name: 'Needs you' })).toBeTruthy()
+})
+
+// jsdom does no layout: these two are checked on the stylesheet itself.
+const css = readFileSync(join(import.meta.dirname, 'styles.css'), 'utf8')
+
+it('keeps the session title on the first line of its row and the state on the second', () => {
+  expect(css).toContain('.session > * { grid-row: 1; }')
+  expect(css).toContain('.session > .session-sub { grid-row: 2;')
+})
+
+it('keeps a dialog’s buttons in view while the dialog scrolls', () => {
+  expect(css).toMatch(/\.modal > form > \.row\.end:last-child \{ position: sticky;/)
+})
