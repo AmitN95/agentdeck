@@ -227,6 +227,7 @@ ipcMain.handle('github:issues', (_e, scope: string) => github.issues(scopeOf(sco
 ipcMain.handle('github:search-issues', (_e, query: string) => github.searchIssues(String(query ?? '').slice(0, 200)))
 ipcMain.handle('queue:approve', (_e, id: string) => orchestrator.approve(id))
 ipcMain.handle('queue:remove', (_e, id: string) => orchestrator.remove(id))
+ipcMain.handle('queue:hold', (_e, ids: unknown, held: unknown) => orchestrator.hold(Array.isArray(ids) ? ids.map(String) : [], held === true))
 ipcMain.handle('queue:swarm-allow', (_e, id: string) => orchestrator.allowMore(id))
 ipcMain.handle('swarm:list', () => orchestrator.views())
 ipcMain.handle('swarm:send', (_e, id: string, to: string, text: string) => orchestrator.say(id, String(to), String(text ?? '')))

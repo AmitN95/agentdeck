@@ -73,6 +73,7 @@ const api: Api = {
   sharedQueueSuggest: (tasks, people) => ipcRenderer.invoke('queues:suggest', tasks, people),
   queueApprove: (id) => ipcRenderer.invoke('queue:approve', id),
   queueRemove: (id) => ipcRenderer.invoke('queue:remove', id),
+  queueHold: (ids, held) => ipcRenderer.invoke('queue:hold', ids, held),
   queuePause: (paused) => ipcRenderer.invoke('queue:pause', paused),
   swarmAllow: (leadId) => ipcRenderer.invoke('queue:swarm-allow', leadId),
   swarms: () => ipcRenderer.invoke('swarm:list'),

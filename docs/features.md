@@ -28,6 +28,9 @@ Everything the app does, in detail. New here? Start with the [README](../README.
 
 **Parallel work**
 - **Task queue** (a bar under the session list that opens a panel, and in the Overview): **Add tasks** takes a project, an agent, a model and one task per line. Each task runs in its own worktree; tick **Run in parallel** to run several at once, and set an optional token limit after which no more start. A queued agent that asks for permission waits for you like any other. New session has an optional **Queue work** section for follow-up tasks on the same project. A queued task's text stays yours: teammates see it as **Queued task** with a short id, and its branch is `agent/task-<id>` (tasks from tickets keep the ticket's title).
+- **Batches**: tasks added together are one card in the queue, like a swarm. Pause or resume one without touching the
+  others (agents already running carry on), or delete it from the queue (its sessions stay). ✓ approves a proposed task and
+  ✕ declines it.
 - **Sidebar width**: drag the sidebar's edge (or focus it and use the arrow keys); double-click resets it.
 - **Any project**: pick one you use, **Browse…** to any git repository, or **New…** to create one (a `main` branch with a first commit). A project with no remote can be published later: to GitHub through the GitHub CLI (`gh`), private by default, or to Bitbucket, GitLab and others by pasting the address of an empty repository. New session has the same choices.
 - **GitHub**: once you are signed in with the GitHub CLI (`gh auth login`), **Clone…** in the project picker lists your repositories (the 100 most recently pushed, or type any owner/name) and clones the one you pick. Your GitHub name and avatar show in the sidebar, and the name is offered when you join a team. It is a label, not a verified identity: team access still rests on invite tokens. AgentDeck stores no GitHub token. **Settings → Connections → GitHub** shows who you are signed in as.

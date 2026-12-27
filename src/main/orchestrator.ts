@@ -115,9 +115,10 @@ export class Orchestrator {
   }
 
   add(tasks: Omit<QueueTask, 'id' | 'status' | 'createdAt'>[], status: 'queued' | 'proposed' = 'queued'): void {
+    const batch = randomBytes(4).toString('hex')
     for (const t of tasks) {
       if (!t.repo || !t.prompt.trim() || t.agent === 'shell') continue
-      this.state.tasks.push({ ...t, id: randomBytes(4).toString('hex'), status, createdAt: Date.now() })
+      this.state.tasks.push({ ...t, batch, id: randomBytes(4).toString('hex'), status, createdAt: Date.now() })
     }
     this.save()
   }
@@ -133,6 +134,12 @@ export class Orchestrator {
 
   remove(id: string): void {
     this.state.tasks = this.state.tasks.filter((t) => t.id !== id)
+    this.save()
+  }
+
+  /** Holds or releases some tasks; the rest of the queue carries on. */
+  hold(ids: string[], held: boolean): void {
+    for (const t of this.state.tasks) if (ids.includes(t.id)) t.held = held || undefined
     this.save()
   }
 
@@ -476,7 +483,7 @@ export class Orchestrator {
     let running = this.state.tasks.filter((t) => t.status === 'running').length
     for (const t of this.state.tasks) {
       if (this.state.paused || overBudget || running >= maxParallel) break
-      if (t.status !== 'queued' || (t.parent && this.state.swarms?.[t.parent]?.paused)) continue
+      if (t.status !== 'queued' || t.held || (t.parent && this.state.swarms?.[t.parent]?.paused)) continue
       try {
         const s = await this.host.create(
           { repo: t.repo, agent: t.agent, title: t.title, ...(!t.ticket && { privateTitle: true }), model: t.model, profile: t.profile, teamId: t.teamId, baseBranch: t.baseBranch, setup: this.settings().repoSetup[t.repo], ...(t.ticket && { ticket: t.ticket, startTicket: t.startTicket, moreTickets: t.moreTickets }) },

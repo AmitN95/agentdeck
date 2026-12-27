@@ -231,3 +231,20 @@ describe('a swarm', () => {
     expect(paused).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a held group', () => {
+  it('is not started while the others are, until it is resumed', async () => {
+    const { o, create } = setup([], { maxParallel: 4 })
+    o.add([task('one'), task('two')])
+    o.add([task('three')])
+    const [one, two, three] = o.queue().tasks
+    expect(one.batch).toBe(two.batch)
+    expect(three.batch).not.toBe(one.batch)
+    o.hold([one.id, two.id], true)
+    await o.tick()
+    expect(create).toHaveBeenCalledTimes(1)
+    o.hold([one.id, two.id], false)
+    await o.tick()
+    expect(create).toHaveBeenCalledTimes(3)
+  })
+})

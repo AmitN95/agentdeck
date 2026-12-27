@@ -549,6 +549,10 @@ export interface QueueTask extends TaskProposal {
   moreTickets?: string[]
   /** The session that proposed it (its swarm's lead), told when it finishes. */
   parent?: string
+  /** Tasks added together, shown and managed as one group. */
+  batch?: string
+  /** A person paused its group: it is not started until resumed. */
+  held?: boolean
   /** When a swarm worker was asked to commit work it had left uncommitted. */
   reminded?: number
   /** It came from a queue shared with your team, and you approved it. */
@@ -937,6 +941,8 @@ export interface Api {
   sharedQueueSuggest(tasks: string[], people: Person[]): Promise<{ assignees: string[]; by: 'claude' | 'split' }>
   queueApprove(id: string): Promise<void>
   queueRemove(id: string): Promise<void>
+  /** Pauses or resumes these tasks only. Agents already running are not stopped. */
+  queueHold(ids: string[], held: boolean): Promise<void>
   queuePause(paused: boolean): Promise<void>
   /** Gives a paused swarm another full time and token allowance. */
   swarmAllow(leadId: string): Promise<void>
