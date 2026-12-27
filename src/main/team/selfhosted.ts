@@ -2,7 +2,7 @@ import type { AgentDef } from '../../shared/agents'
 import type { ProfileDef } from '../../shared/profiles'
 import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails } from '../../shared/types'
 import type { Person, QueueReply, SharedQueue, SharedQueueDraft } from '../../shared/sharedqueue'
-import { http, type AddResult, type Claim, type TeamBackend } from './backend'
+import { acceptingOllama, http, type AddResult, type Claim, type TeamBackend } from './backend'
 
 /**
  * Talks to the AgentDeck team server (`server/`), wherever it runs: an office machine with Docker Compose,
@@ -198,7 +198,9 @@ export class SelfHostedBackend implements TeamBackend {
   async addLearning(learning: Learning, replace = false): Promise<AddResult | void> {
     if (learning.status && !(await this.reviewReady()))
       throw new Error('this team server is too old to hold suggested lessons back; update it (re-run its setup or deploy script)')
-    const r = await this.call<{ skipped?: AddResult['skipped'] } | undefined>('/v1/learnings', 'POST', replace ? { ...learning, replace: true } : learning)
+    const r = await acceptingOllama([learning], ([l]) =>
+      this.call<{ skipped?: AddResult['skipped'] } | undefined>('/v1/learnings', 'POST', replace ? { ...l, replace: true } : l)
+    )
     return r?.skipped ? { skipped: r.skipped } : undefined
   }
 
@@ -274,7 +276,7 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   async reportWork(rows: WorkReport[]): Promise<void> {
-    if (rows.length) await this.call('/v1/work', 'PUT', rows)
+    if (rows.length) await acceptingOllama(rows, (r) => this.call('/v1/work', 'PUT', r))
   }
 
   async stopSharingTokens(): Promise<void> {
@@ -287,7 +289,7 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   async upsertPresence(rows: Presence[]): Promise<void> {
-    if (rows.length) await this.call('/v1/presence', 'PUT', rows)
+    if (rows.length) await acceptingOllama(rows, (r) => this.call('/v1/presence', 'PUT', r))
   }
 
   async removePresence(ids: string[]): Promise<void> {

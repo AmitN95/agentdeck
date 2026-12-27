@@ -1,5 +1,5 @@
 import type { Decision, Learning, Presence, LessonDetails } from '../../shared/types'
-import { http, type Claim, type TeamBackend } from './backend'
+import { acceptingOllama, http, type Claim, type TeamBackend } from './backend'
 
 /** A claim nobody has renewed for this long is anyone's (the schema's rule). */
 const CLAIM_MS = 24 * 3_600_000
@@ -50,7 +50,7 @@ export class CloudBackend implements TeamBackend {
 
   async addLearning(l: Learning, replace = false): Promise<void> {
     // Re-uploading a queued learning is harmless: the id is the primary key.
-    await this.call('learnings?on_conflict=id', 'POST', toDbLearning(l), 'resolution=ignore-duplicates')
+    await acceptingOllama([l], ([row]) => this.call('learnings?on_conflict=id', 'POST', toDbLearning(row!), 'resolution=ignore-duplicates'))
     // A restore that replaces changes what the project key may change: the text and the review status, never who wrote it.
     if (replace) await this.call(`learnings?id=eq.${encodeURIComponent(l.id)}`, 'PATCH', { text: l.text, status: l.status ?? null })
   }
@@ -85,12 +85,14 @@ export class CloudBackend implements TeamBackend {
   async upsertPresence(rows: Presence[]): Promise<void> {
     if (!rows.length) return
     const send = (body: unknown) => this.call('presence?on_conflict=id', 'POST', body, 'resolution=merge-duplicates')
-    // Every row has the same keys, as PostgREST requires.
-    const full = rows.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [] }))
-    await send(full).catch((e: Error) => {
-      // A project whose schema.sql predates tickets: share everything else.
-      if (!/tickets/.test(e.message)) throw e
-      return send(rows.map(({ tickets: _, ...r }) => toDbPresence(r)))
+    await acceptingOllama(rows, async (accepted) => {
+      // Every row has the same keys, as PostgREST requires.
+      const full = accepted.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [] }))
+      await send(full).catch((e: Error) => {
+        // A project whose schema.sql predates tickets: share everything else.
+        if (!/tickets/.test(e.message)) throw e
+        return send(accepted.map(({ tickets: _, ...r }) => toDbPresence(r)))
+      })
     })
   }
 
