@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fix:** the task queue's bar left the sidebar on Tools and on the full-window Overview. It now stays on every view.
+
 ## 0.14.0
 
 - **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.

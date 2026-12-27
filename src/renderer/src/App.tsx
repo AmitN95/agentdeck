@@ -436,7 +436,7 @@ export function App() {
             <span>{github.name}</span>
           </div>
         )}
-        {view === 'sessions' && <Queue compact sessions={sessions} onOpen={openSession} prefill={plan} onPrefilled={() => setPlan(null)} openPlan={openPlan} onPlanOpened={() => setOpenPlan('')} />}
+        <Queue compact sessions={sessions} onOpen={openSession} prefill={plan} onPrefilled={() => setPlan(null)} openPlan={openPlan} onPlanOpened={() => setOpenPlan('')} />
         <div className="footer">
         <button className="team-status" onClick={() => setShowTeam(true)} title={offline.map((t) => `${t.name}: ${t.error}`).join('\n') || 'Your teams'}>
           <span className={`dot ${offline.length ? 'waiting' : 'running static'}`} />
