@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.1
 
 - **Atomic Chat as an agent:** a session, a queued task or the supervisor runs Atomic Chat's own coding agent (inside
   the app) on a model you downloaded there, with lessons and knowledge tools, metrics, search and handoff. Nothing to
