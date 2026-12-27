@@ -10,7 +10,8 @@ One card per ticket with activity in the last 30 days, in a column: **Needs a pe
 **Working**, **In review** (pull request open), **Merged**, and **No one on it** when there is something there. A card shows the repository, who holds the ticket, live
 sessions, the pull request and its checks, and your own tokens. Click it for the ticket's history.
 
-A waiting session says why, when its agent does: for approval, for an answer, or stopped on an error. Sessions running
+A waiting session says why, when its agent does: for approval, for an answer, stopped on an error, missing access,
+blocked by failing checks, or waiting for other work. Sessions running
 inside AgentDeck do not say yet.
 
 A live session also shows its model, when known.
