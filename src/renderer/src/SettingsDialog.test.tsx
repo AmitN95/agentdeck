@@ -38,7 +38,7 @@ describe('Settings dialog', () => {
   it('saves the swarm limits, never below zero', () => {
     const settingsSet = vi.fn(() => Promise.resolve())
     open({}, { setSettings: settingsSet, saveSettings: settingsSet })
-    for (const name of ['Minutes', 'Tokens']) {
+    for (const name of ['Swarm time limit (minutes)', 'Swarm token limit']) {
       const box = screen.getByLabelText(name, { selector: 'input' })
       fireEvent.change(box, { target: { value: '-5' } })
       fireEvent.blur(box)

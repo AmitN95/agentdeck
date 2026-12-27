@@ -102,9 +102,20 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                       />
                     </section>
                     <section aria-label="Swarm limits">
-                      <p className="setting-hint section-hint">A swarm (an agent and the workers it split a job between) pauses and asks you at either limit. 0 means no limit.</p>
-                      <label className="inline">Minutes <input type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} /></label>
-                      <label className="inline">Tokens <input type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                      <label className="setting">
+                        <span className="setting-text">
+                          <span className="setting-label">Swarm time limit (minutes)</span>
+                          <span className="setting-hint">A swarm, an agent and the workers it split a job between, pauses and asks you after this long. 0 means no limit.</span>
+                        </span>
+                        <input className="setting-number" aria-label="Swarm time limit (minutes)" type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
+                      <label className="setting">
+                        <span className="setting-text">
+                          <span className="setting-label">Swarm token limit</span>
+                          <span className="setting-hint">It also pauses after this many tokens, counted for Claude Code and Codex. 0 means no limit.</span>
+                        </span>
+                        <input className="setting-number" aria-label="Swarm token limit" type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
                     </section>
                     <UpdatesSection settings={settings} set={set} />
                   </>
