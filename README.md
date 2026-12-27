@@ -137,7 +137,7 @@ Each deploy script checks your tools and sign-in, asks before creating anything,
 
 ### Connect remote agents over MCP
 
-Every team server also speaks [MCP](https://modelcontextprotocol.io) at `/mcp`, so agents outside AgentDeck (a cloud session, a CI job, a teammate's other machine) share the same memory. **Team → your team → Connect a remote agent** gives you the command, e.g.:
+Every team server also speaks [MCP](https://modelcontextprotocol.io) at `/mcp`, so agents outside AgentDeck (a cloud session, a CI job, a teammate's other machine) share the same memory. **Team → your team → Connect agents outside AgentDeck** gives you the command, e.g.:
 
 ```bash
 claude mcp add --transport http agentdeck https://your-team.example.com/mcp --header "Authorization: Bearer <token>"
@@ -158,7 +158,7 @@ An agent can only change its own sessions. Give a shared or CI agent its own inv
 
 ### Claude in the browser
 
-Claude Code on the web and claude.ai chats can join the team too. **Team → your team → Connect a remote agent** adds the setup files to a project for the web, and gives you the address and token for a claude.ai custom connector. Your server has to be on a public HTTPS address. [How, and what each can do](docs/browser.md).
+Claude Code on the web and claude.ai chats can join the team too. **Team → your team → Connect agents outside AgentDeck** walks you through each: it adds the setup files to a project for the web, and gives you the address and token for a claude.ai custom connector. Your server has to be on a public HTTPS address. [How, and what each can do](docs/browser.md).
 
 ### Every agent reads lessons and writes them
 
@@ -264,7 +264,7 @@ sees each other's live sessions and shares lessons; each agent works in its own 
      show me what it will create and wait for my yes. The script ends by printing my admin invite code.
    Then offer to lock the team to its repositories: Team → my team → Repositories.
 5. Optional: connect this assistant to the team over MCP so it shares lessons and shows its work in my teammates'
-   sidebars: in AgentDeck open Team → my team → Connect a remote agent and run the command shown there.
+   sidebars: in AgentDeck open Team → my team → Connect agents outside AgentDeck and run the command shown there.
 
 Keep secrets (invite codes, tokens, server/.env) out of chats, commits and logs. If a step fails, read the error,
 fix the cause and retry; every script is safe to run again.

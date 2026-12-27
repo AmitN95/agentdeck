@@ -66,19 +66,19 @@ describe('team screen: old versions and old servers', () => {
   it("gives a remote agent its own token, and says when an older server cannot", async () => {
     const mcpEndpoint = vi.fn(() => Promise.resolve({ url: 'http://team.test/mcp', token: 'mine-123' }))
     open({ info: info('admin'), api: { mcpEndpoint, agentToken: vi.fn(() => Promise.resolve('agent_abc')) } })
-    await userEvent.click(await screen.findByRole('button', { name: 'Show connection commands' }))
-    // The two commands, then the web environment's variables and the claude.ai connector's token.
+    await userEvent.click(await screen.findByRole('button', { name: 'Show how to connect' }))
+    // The web environment's variables, the claude.ai connector's token and the two terminal commands.
     expect(await screen.findAllByText(/agent_abc/)).toHaveLength(4)
     expect(screen.queryByText(/mine-123/)).toBeNull()
     cleanup()
     open({ info: info('admin'), api: { mcpEndpoint, agentToken: vi.fn(() => Promise.resolve(null)) } })
-    await userEvent.click(await screen.findByRole('button', { name: 'Show connection commands' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Show how to connect' }))
     expect(await screen.findByText(/older than the app, so the command contains your own token/)).toBeTruthy()
     // Your own token never goes to a cloud environment or claude.ai.
-    expect(screen.queryByText('Claude in the browser')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'claude.ai chat' })).toBeNull()
     cleanup()
     open({ info: info('admin'), api: { mcpEndpoint, agentToken: vi.fn(() => Promise.reject(new Error('server is down'))) } })
-    await userEvent.click(await screen.findByRole('button', { name: 'Show connection commands' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Show how to connect' }))
     expect((await screen.findByRole('alert')).textContent).toContain('server is down')
   })
 

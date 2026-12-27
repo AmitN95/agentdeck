@@ -8,13 +8,13 @@ your own network do not work, and claude.ai connects to port 443 only. AgentDeck
 you do, know that the whole team API is then on the internet, protected by its tokens. The [cloud deploys](../README.md#start-a-team-about-two-minutes)
 give you HTTPS.
 
-In AgentDeck, open **Team → your team → Connect a remote agent → Show connection commands**. Under **Claude in the
-browser** are the values for both. They use an agent token: it shows under your name, can only suggest lessons, and has
+In AgentDeck, open **Team → your team → Connect agents outside AgentDeck → Show how to connect**, then pick **Claude Code on the web**
+or **claude.ai chat**. Both use an agent token: it shows under your name, can only suggest lessons, and has
 none of your rights.
 
 ## Claude Code on the web
 
-1. Press **Add to a project…** and pick the project's top folder. AgentDeck writes three files into it:
+1. Press **Choose a project…** and pick the project's top folder. AgentDeck writes three files into it:
    - `.claude/agentdeck-reporter.mjs`: the [hook reporter](events.md#agents-outside-agentdeck).
    - `.claude/settings.json`: hooks that run it, added beside any you have. They do nothing outside a cloud session.
    - `.mcp.json`: the team server as `agentdeck-team`, added beside any you have.
@@ -34,7 +34,7 @@ Good to know:
 - Only sessions started with one repository read the project's settings and `.mcp.json`
   ([Claude Code docs](https://code.claude.com/docs/en/cloud-environments)).
 - A reclaimed environment may not say the session ended. It drops off the list after four hours at most.
-- Run **Add to a project…** again after an AgentDeck update to get the newer reporter.
+- Add the setup to the project again after an AgentDeck update to get the newer reporter.
 - The hooks send the repository, branch, state, model and ticket id, never prompts, replies or code. What the agent saves
   with `save_lesson` is what it writes.
 

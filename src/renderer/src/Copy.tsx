@@ -5,7 +5,7 @@ export function Copy({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="copy">
-      <code className={text.includes('\n') ? 'lines' : undefined}>{text}</code>
+      <code>{text}</code>
       <button
         type="button"
         onClick={() => {

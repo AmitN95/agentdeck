@@ -2,7 +2,7 @@ import { useDialog } from './dialog'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useState } from 'react'
 import { teamSetupPrompt } from './prompts'
-import { BrowserChats } from './BrowserChats'
+import { ConnectAgent } from './ConnectAgent'
 import { Copy } from './Copy'
 import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
@@ -789,46 +789,6 @@ function ReviewPolicy({ teamId, owner, current, second }: { teamId: string; owne
         </label>
       )}
       {error && <div className="error">{error}</div>}
-    </>
-  )
-}
-
-function ConnectAgent({ teamId }: { teamId: string }) {
-  const [ep, setEp] = useState<{ url: string; token: string } | null>(null)
-  const [shown, setShown] = useState<{ token: string; own: boolean } | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => void window.api.mcpEndpoint(teamId).then(setEp), [teamId])
-  if (!ep) return null
-  // An older server makes no agent tokens: the command then carries your own, and says so.
-  const show = () => (setError(''), void window.api.agentToken(teamId).then((t) => setShown({ token: t ?? ep.token, own: !t }), (e) => setError(cleanError(e))))
-  const auth = `Authorization: Bearer ${shown?.token}`
-  const claude = `claude mcp add --transport http agentdeck ${ep.url} --header "${auth}"`
-  const json = JSON.stringify({ mcpServers: { agentdeck: { type: 'http', url: ep.url, headers: { Authorization: `Bearer ${shown?.token}` } } } })
-  return (
-    <>
-      <h3>
-        <Icon name="link" size={15} />
-        Connect a remote agent (MCP)
-      </h3>
-      <p className="muted">
-        Agents outside AgentDeck (a cloud session, a CI job, another machine) can read and save team lessons and show what they
-        are working on. The command carries a token of its own: the agent shows under your name, can only suggest lessons, and
-        has none of your rights.
-      </p>
-      {shown ? (
-        <>
-          {shown.own && <p className="error">This team server is older than the app, so the command contains your own token. Update the server first.</p>}
-          <label>Claude Code</label>
-          <Copy text={claude} />
-          <label>Other MCP clients (JSON config)</label>
-          <Copy text={json} />
-          {/* Never your own token: these go to a cloud environment and to claude.ai. */}
-          {!shown.own && <BrowserChats url={ep.url} token={shown.token} />}
-        </>
-      ) : (
-        <button type="button" className="fit" onClick={show}>Show connection commands</button>
-      )}
-      {error && <div className="error" role="alert">{error}</div>}
     </>
   )
 }

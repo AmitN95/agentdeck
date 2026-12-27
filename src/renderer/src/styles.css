@@ -1246,7 +1246,15 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .queue button.queue-icon.approve { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .queue button.queue-icon.danger { color: #e5534b; border-color: color-mix(in srgb, #e5534b 40%, transparent); }
 
-/* Several lines to paste at once, such as environment variables. */
-.copy code.lines {
-  white-space: pre;
-}
+/* Connecting an agent outside AgentDeck: a choice of place, then its numbered steps. */
+.connect-tabs { margin-bottom: 10px; width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.connect-steps { gap: 16px; }
+.connect-steps li > * { display: block; margin-top: 4px; }
+.connect-steps li > b:first-child { margin-top: 0; }
+.connect-steps li > .copy { display: flex; }
+.connect-steps code { overflow-wrap: anywhere; }
+/* What is to be pasted is read first, so it wraps instead of being cut off. */
+.connect-steps .copy code { white-space: pre-wrap; }
+.connect-steps a { color: var(--accent); }
+.connect-steps + p { margin-top: 12px; }
+.error a { color: inherit; }

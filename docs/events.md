@@ -63,7 +63,7 @@ For a webhook, add a Supabase Database Webhook on inserts into `work_events`. Th
 
 For Claude Code on the web, AgentDeck writes this setup into a project for you: see [Claude in the browser](browser.md).
 
-Set `AGENTDECK_TOKEN` to the token in the team screen's **Connect a remote agent** command, not your own.
+Set `AGENTDECK_TOKEN` to the token in the team screen's **Connect agents outside AgentDeck** command, not your own.
 
 [`server/reporter.mjs`](../server/reporter.mjs) is a hook script (Node 18 or newer, nothing to install) that lists a Claude Code or Codex session on the team while it runs, without the agent doing anything. Copy it anywhere and set:
 
