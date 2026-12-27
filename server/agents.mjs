@@ -1,6 +1,7 @@
 // Private copies of a person's own agents and profiles. Every query is by owner: nobody else, the admin included, can list, read,
 // change or remove them through this server (whoever runs the database can read it, as with everything else here).
 import { createHash } from 'node:crypto'
+import { stored } from './input.mjs'
 
 /** The member's id; the admin token's own hash, so two admin tokens never see each other's agents. */
 export const agentOwner = (who, authorization) =>
@@ -21,7 +22,7 @@ function privateRoutes({ pool, body, HttpError }, { path, table, what, max, char
     [`PUT ${path}`]: async (req, _url, who) => {
       const def = await body(req)
       const key = id(def.id)
-      const text = JSON.stringify(def)
+      const text = stored(def)
       if (Array.isArray(def) || typeof def.title !== 'string' || !valid(def) || text.length > chars)
         throw new HttpError(400, `invalid ${what}`)
       const mine = owner(req, who)

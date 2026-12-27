@@ -124,6 +124,12 @@ describe('team screen: who sees what', () => {
     expect(screen.queryByText(/Ask your team admin/)).toBeNull()
   })
 
+  it('offers no board where the host has no board page', async () => {
+    open({ info: { ...info('member'), features: ['claims', 'board'], boardPage: false } })
+    await screen.findByText(/Ask your team admin/)
+    expect(screen.queryByRole('button', { name: 'Open team board' })).toBeNull()
+  })
+
   it('does not list people who were removed, and says when nobody is left', async () => {
     open({ info: info('admin', true), members: [member('Gone', 'member', true)] })
     expect(await screen.findByText(/Nobody yet/)).toBeTruthy()

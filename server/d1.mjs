@@ -51,12 +51,17 @@ function given(v) {
   return v
 }
 
-/** The SQL with some tables under other names: `{ agent_defs: 'team_agent_defs' }`. For the queries here and for a host's copy of migrations/d1/. */
+/**
+ * The SQL with some tables under other names: `{ agent_defs: 'team_agent_defs' }`. For the queries here and for a host's copy of migrations/d1/.
+ * Text in quotes is a value, not a table, and stays: `doc->'members'` is a list inside a document.
+ */
 export function renamed(sql, tables = {}) {
   const names = Object.keys(tables)
   if (!names.length) return sql
   for (const name of [...names, ...Object.values(tables)]) if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${name} is not a table name`)
-  return sql.replace(new RegExp(`\\b(?:${names.join('|')})\\b`, 'g'), (name) => tables[name])
+  const swap = (s) => s.replace(new RegExp(`\\b(?:${names.join('|')})\\b`, 'g'), (name) => tables[name])
+  // Comments first: an apostrophe in one does not open a quote.
+  return sql.replace(/--.*|'(?:[^']|'')*'|[^'-]+|-/g, (part) => (part.startsWith("'") ? part : swap(part)))
 }
 
 /**

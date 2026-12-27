@@ -88,6 +88,14 @@ describe('D1 storage', () => {
     expect(names).not.toEqual(expect.arrayContaining(['members']))
     expect(() => renamed('select 1', { members: 'x; y' })).toThrow('not a table name')
     expect(renamed('select team_members, member from members', tables)).toBe('select team_members, member from deck_members')
+    // A quoted name is a value: here, the list of people inside a shared queue.
+    expect(renamed("-- a member's row in members\nselect doc->'members' from members where a = 'it''s members'", tables)).toBe(
+      "-- a member's row in deck_members\nselect doc->'members' from deck_members where a = 'it''s members'"
+    )
+    const id = (await call('/v1/queues', token)).body.me
+    const task = { id: 't1', title: 'T', prompt: 'Do it', agent: 'claude' }
+    expect((await call('/v1/queues', OWNER, { name: 'Shared', repo: 'github.com/a/b', members: [id], tasks: [task] })).status).toBe(200)
+    expect((await call('/v1/queues', token)).body.queues.map((q: { name: string }) => q.name)).toEqual(['Shared'])
   })
 
   it('writes several statements together or not at all', async () => {
@@ -104,6 +112,58 @@ describe('D1 storage', () => {
     expect((await call('POST', '/v1/savers', { id: 'a\0b', on: true })).status).toBe(400)
     const lesson = { id: '00000000-0000-4000-8000-000000000001', repo: 'github.com/a/b', text: 'a\0b', author: 'x', session: 's', agent: 'claude', createdAt: '2026-01-01T00:00:00Z' }
     expect((await call('POST', '/v1/learnings', lesson)).status).toBe(400)
+    const skill = (content: string) => ({ name: 'tidy', description: 'Tidies', files: [{ path: 'SKILL.md', content }] })
+    expect((await call('POST', '/v1/skills', skill('a\0b'))).status).toBe(400)
+    // The same six characters written out are ordinary text.
+    expect((await call('POST', '/v1/skills', skill('write \\u0000 for a NUL'))).status).toBe(200)
+  })
+})
+
+describe('what the shared rules promise on every storage', () => {
+  const tool = (content: string) => ({ type: 'note', name: 'lint', description: 'Lints', content, repoKey: 'github.com/a/b', repoName: 'b' })
+
+  it.each(['before', 'during'])('keeps the version in force when the new one is withdrawn %s its approval', async (when) => {
+    const pool = d1(openD1())
+    let withdraw = async () => {}
+    // Postgres lets another request in between two statements of a batch; D1 does not.
+    const batch = async (statements: [string, unknown[]][]) => {
+      const out = []
+      if (when === 'before') await withdraw()
+      for (const [i, s] of statements.entries()) {
+        out.push(await pool.query(...s))
+        if (when === 'during' && !i) await withdraw()
+      }
+      return out
+    }
+    const { call } = team({ pool: { ...pool, batch } })
+    await call('POST', '/v1/tools', tool('one'))
+    const member = (await call('POST', '/v1/members', { name: 'Rowan' })).body.token
+    const { id } = (await call('POST', '/v1/tools', tool('two'), member)).body
+    withdraw = async () => void (await call('POST', '/v1/tools/remove', { id }, member))
+    expect((await call('POST', '/v1/tools/decide', { id, approve: true })).status).toBe(when === 'before' ? 404 : 200)
+    const { rows } = await pool.query("select content from team_tools where status = 'approved'")
+    expect(rows).toEqual([{ content: when === 'before' ? 'one' : 'two' }])
+  })
+
+  it('gives everyone who decides on one lesson at once their turn', async () => {
+    const { call } = team()
+    const id = '00000000-0000-4000-8000-000000000001'
+    await call('POST', '/v1/learnings', { id, repo: 'github.com/a/b', text: 'x', author: 'x', session: 's', agent: 'claude', createdAt: '2026-01-01T00:00:00Z', status: 'suggested' })
+    const all = await Promise.all(Array.from({ length: 24 }, (_, i) => call('POST', '/v1/learnings/decide', { id, action: i % 2 ? 'approve' : 'reject' })))
+    expect(all.map((r) => r.status).filter((s) => s !== 200)).toEqual([])
+  })
+
+  it('reads a time in any form a script may send, as UTC when it names no zone', async () => {
+    const { call, db } = team()
+    const saved = async (createdAt: string) => {
+      const id = crypto.randomUUID()
+      const r = await call('POST', '/v1/learnings', { id, repo: 'github.com/a/b', text: createdAt, author: 'x', session: 's', agent: 'claude', createdAt })
+      return r.status === 200 ? (await db.prepare('select created_at from learnings where id = ?1').bind(id).all()).results[0].created_at : r.status
+    }
+    const at = '2026-01-02T10:00:00.000Z'
+    for (const same of ['2026-01-02T10:00:00Z', '2026-01-02 10:00:00', '2026-01-02 12:00:00+02', '2026-01-02T12:00+0200', '2026-01-02 12:00:00 +02:00', 'Fri, 02 Jan 2026 10:00:00 GMT', 'Jan 2 2026 10:00', '1/2/2026 10:00']) expect(await saved(same), same).toBe(at)
+    for (const day of ['2026-01-02', '2026-1-2', 'Jan 2 2026']) expect(await saved(day), day).toBe('2026-01-02T00:00:00.000Z')
+    for (const wrong of ['2026-02-30', '2026-13-01T00:00:00Z', 'soon', '', '1', '2026', 'room 12', 'room 1 2026']) expect(await saved(wrong), wrong).toBe(400)
   })
 })
 
@@ -134,6 +194,16 @@ describe('hosting the team server', () => {
     const { server } = team()
     const get = async (path: string) => (await server.fetch(new Request(`https://hub.test${path}`, { headers: { authorization: `Bearer ${OWNER}` } }), { prefix: '/api/deck' })).status
     expect([await get('/api/deck/health'), await get('/api/deck/v1/whoami'), await get('/v1/whoami'), await get('/api/deckhand/v1/whoami'), await get('/api/deck')]).toEqual([200, 200, 404, 404, 404])
+    const invite = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'invite_member', arguments: { name: 'Rowan' } } }
+    const r = await server.fetch(new Request('https://hub.test/api/deck/mcp', { method: 'POST', body: JSON.stringify(invite), headers: { authorization: `Bearer ${OWNER}` } }), { prefix: '/api/deck/' })
+    const { invite_code } = (await r.json()).result.structuredContent
+    expect(JSON.parse(Buffer.from(invite_code.slice(5), 'base64url').toString()).u).toBe('https://hub.test/api/deck')
+  })
+
+  it('refuses a short admin token, and says when it has no board page', async () => {
+    expect(() => team({ adminTokens: ['short'] })).toThrow('at least 16 characters')
+    expect((await team().call('GET', '/v1/whoami')).body.boardPage).toBe(false)
+    expect((await team({ pages: { '/board': { type: 'text/html', text: '' } } }).call('GET', '/v1/whoami')).body).not.toHaveProperty('boardPage')
   })
 
   it("takes the host's own sign-in, after AgentDeck's", async () => {
@@ -238,6 +308,18 @@ describe('hosting the team server', () => {
     expect(await names({ hostMembers: true })).toEqual(['admin', 'admin', 'admin'])
   })
 
+  it("saves an admin's lesson under the host's name for them, and a restored one under its own", async () => {
+    const lesson = (n: number, replace?: true) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, repo: 'github.com/a/b', text: `lesson ${n}`, author: 'Somebody Else', session: 's', agent: 'claude', createdAt: '2026-01-01T00:00:00Z', replace })
+    const authors = async (options: object) => {
+      const { call } = team(options)
+      for (const l of [lesson(1), lesson(2, true)]) expect((await call('POST', '/v1/learnings', l)).status).toBe(200)
+      const saved = (await call('GET', '/v1/learnings?repo=github.com/a/b')).body
+      return [1, 2].map((n) => saved.find((l: { text: string }) => l.text === `lesson ${n}`).author)
+    }
+    expect(await authors({})).toEqual(['Somebody Else', 'Somebody Else'])
+    expect(await authors({ hostMembers: true })).toEqual(['admin', 'Somebody Else'])
+  })
+
   it('tells the host about every answer, and never the token', async () => {
     const onAnswer = vi.fn()
     const { call } = team({ onAnswer })
@@ -245,9 +327,18 @@ describe('hosting the team server', () => {
     await call('GET', '/v1/whoami', undefined, 'wrong-token')
     expect(onAnswer.mock.calls.map(([c]) => [c.method, c.path, c.status, c.who?.name])).toEqual([['POST', '/v1/savers', 200, 'admin'], ['GET', '/v1/whoami', 401, undefined]])
     const run = (name: string, args: object) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
-    await call('POST', '/mcp', [run('save_lesson', { project: 'github.com/a/b', text: 'A private lesson' }), run('no-such-tool', {}), { jsonrpc: '2.0', id: 2, method: 'tools/list' }])
+    await call('POST', '/mcp', [run('save_lesson', { repo: 'github.com/a/b', text: 'A private lesson' }), run('save_lesson', { repo: 'github.com/a/b' }), run('no-such-tool', {}), { jsonrpc: '2.0', id: 2, method: 'tools/list' }])
     expect(onAnswer.mock.lastCall![0]).toMatchObject({ address: '192.0.2.1', path: '/mcp', tools: ['save_lesson'], status: 200 })
-    expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(/owner-token|wrong-token|private lesson/)
+    const sha256 = createHash('sha256').update(OWNER).digest('hex')
+    expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(new RegExp(`owner-token|wrong-token|private lesson|${sha256}`))
+  })
+
+  it("keeps its answer when the host's audit log fails", async () => {
+    const onError = vi.fn()
+    const lost = new Error('the log is full')
+    const { call } = team({ onError, onAnswer: () => Promise.reject(lost) })
+    expect((await call('POST', '/v1/savers', { id: 'rtk', on: true })).status).toBe(200)
+    expect(onError).toHaveBeenCalledWith(lost)
   })
 
   it('hands the webhook to the host, and does not wait for it', async () => {

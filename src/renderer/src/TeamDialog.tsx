@@ -589,7 +589,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
 
       {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
 
-      {info?.features?.includes('board') && <Board teamId={team.id} />}
+      {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
       {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
 
       {info && !isSupabase && team.backend !== 'local' && <RepoLock teamId={team.id} admin={info.role === 'admin'} />}

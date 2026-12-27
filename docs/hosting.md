@@ -43,17 +43,17 @@ Only `pool` is required.
 | Option | What it is |
 |---|---|
 | `pool` | Where everything is kept: `d1(binding)`, `await postgres({ url })`, or your own (below) |
-| `adminTokens` | The creator's tokens, 16 characters or more. Leave it out if your own sign-in names an owner |
+| `adminTokens` | The creator's tokens, 16 characters or more (a shorter one is an error). Leave it out if your own sign-in names an owner |
 | `signIn(token)` | Your sign-in, asked about a bearer token AgentDeck does not know. Answers `{ id, name, role, owner }` or `null`. `id` is that person's row in `members`; `role` is `admin` or `member`; an `owner` can also change the team's settings |
 | `keyStands(hash)` | Whether your own token with this SHA-256 (hex) still signs somebody in. The agent, feed and board tokens a person makes are tied to the token they made them with, and end when this answers `false`. Without it they end when the person's row is revoked |
-| `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Everyone's sessions, an admin's too, are listed under the name `signIn` gives. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
+| `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Everyone's sessions and lessons, an admin's too, are listed under the name `signIn` gives; only an admin restoring a backup keeps the names in it. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
 | `ticketsOnly` | `true` to list only sessions on a ticket, under the ticket: no title and no branch name is kept, and a session without a ticket is not kept at all. The computer's name stays while the session is listed, as the app tells its own sessions by it. A lesson a person or an agent saves keeps the title of the session it came from |
-| `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP |
-| `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk |
+| `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP. By default the address the request came to |
+| `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk; on Workers, put the files in your bundle as text. Without it the app doesn't offer the board |
 | `attempts` | Counts wrong tokens per address: `{ limited(address), failed(address) }`. By default in memory, 30 a minute |
 | `webhookUrl`, `webhookSecret` | [The webhook](events.md) |
 | `background(promise)` | Work that outlives its request. On Workers, pass `waitUntil` |
-| `onAnswer({ who, address, method, path, tools, status })` | Told about each answered request, for your own audit log. `address` is what you called `fetch` with. `tools` names what an agent asked for over MCP, never what it sent. Never holds the token |
+| `onAnswer({ who, address, method, path, tools, status })` | Told about each answered request, for your own audit log. `address` is what you called `fetch` with. `tools` names what an agent did over MCP, never what it sent and not what was refused. Never holds the token, nor its hash. If it fails, `onError` is told and the answer stays as it was |
 | `onError(error)` | An unexpected error; `console.error` by default |
 
 `signIn` and `onAnswer` may be asynchronous, and the answer waits for them.

@@ -3,7 +3,7 @@
 // index.mjs hosts it on Node and Postgres (Docker, and every cloud in deploy/); docs/hosting.md says how to host it elsewhere.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
-import { mcp, toolsAsked } from './mcp.mjs'
+import { mcp } from './mcp.mjs'
 import { normalizeRule, refusal, RepoRules, ruleSql, underOwner } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
@@ -12,7 +12,7 @@ import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
-import { badValue, oneLine, pathsClash, requestUrl } from './input.mjs'
+import { badValue, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
 const STATUSES = new Set(['running', 'waiting', 'exited'])
@@ -71,13 +71,24 @@ const oneOf = (v, set, name) => {
   if (!set.has(v)) throw new HttpError(400, `invalid ${name}`)
   return v
 }
-const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?$/i
-/** An ISO 8601 time (UTC when it names no zone), in the one form every store keeps in order. Only days that exist: not 2026-02-30. */
+const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2})?)?)?$/i
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*'
+/** "Jan 1, 2026", "Thu, 1 Jan 2026", "2026/1/1", "1/31/2026": Date also makes a day out of "1" or "room 12". */
+const OTHER_DATE = new RegExp(`^(?:[a-z]{3,9},? )?(?:\\d{1,2} ${MONTH}|${MONTH} \\d{1,2}),? \\d{4}\\b|^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}\\b|^\\d{1,2}/\\d{1,2}/\\d{4}\\b`, 'i')
+const NAMES_ZONE = /\b(?:z|gmt|utc|[ecmp][sd]t)\b|:\d{2} ?[+-]\d{2}/i
+/**
+ * A time in the one form every store keeps in order. ISO 8601 is what the app sends, and only days that exist: not 2026-02-30.
+ * Other forms a date can be written in ("Jan 1 2026") are read too. UTC when it names no zone.
+ */
 const time = (v, name) => {
-  const [, day, hours = '00:00', zone = 'Z'] = (typeof v === 'string' && ISO_TIME.exec(v)) || []
-  const at = new Date(`${day}T${hours}${zone}`)
-  const real = new Date(`${day}T00:00Z`).toJSON()?.startsWith(day)
-  if (!real || !(at.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)) throw new HttpError(400, `invalid ${name}`)
+  if (typeof v !== 'string') throw new HttpError(400, `invalid ${name}`)
+  const iso = ISO_TIME.exec(v)
+  let at
+  if (iso) {
+    const [, day, hours = '00:00', , offset, minutes = '00'] = iso
+    if (new Date(`${day}T00:00Z`).toJSON()?.startsWith(day)) at = new Date(`${day}T${hours}${offset ? `${offset}:${minutes}` : 'Z'}`)
+  } else if (OTHER_DATE.test(v)) at = new Date(NAMES_ZONE.test(v) ? v : `${v} UTC`)
+  if (!(at?.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)) throw new HttpError(400, `invalid ${name}`)
   return at.toISOString()
 }
 /** Where a page of a backup starts: after the id the previous page ended with, or (anything that is not an id) at the lowest. */
@@ -248,7 +259,7 @@ export function failedSignIns(max = 30) {
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
  * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
- *   agent asked for over MCP, by name.
+ *   agent did over MCP, by name: not what was refused.
  */
 export function teamServer({
   pool,
@@ -270,6 +281,7 @@ export function teamServer({
   onError = (e) => console.error(e)
 }) {
   const tokens = adminTokens.map((t) => Buffer.from(t))
+  if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
   const repoRules = new RepoRules(pool)
 
   /** Refuses a repository this team does not accept (403). */
@@ -349,13 +361,14 @@ export function teamServer({
   /**
    * Approving a tool, a set or a skill replaces the approved one with the same name (on that project, or for that scope), together
    * or not at all. Two approvals at once would each miss the other's row and both stay approved: the second waits for the first.
+   * Approved first, then the old one replaced: if this one was withdrawn meanwhile, nothing changes and the old one stays.
    */
   async function putInForce(what, id, by) {
     const [table, same] = APPROVED[what]
-    const [, done] = await pool.batch(
+    const [done] = await pool.batch(
       [
-        [`update ${table} set status = 'superseded' where status = 'approved' and id <> $1 and (${same}) = (select ${same} from ${table} where id = $1)`, [id]],
-        [`update ${table} set status = 'approved', decided_by = $2, decided_at = now() where id = $1 returning id`, [id, by]]
+        [`update ${table} set status = 'approved', decided_by = $2, decided_at = now() where id = $1 returning id`, [id, by]],
+        [`update ${table} set status = 'superseded' where status = 'approved' and id <> $1 and (${same}) = (select ${same} from ${table} where id = $1)`, [id]]
       ],
       { lock: `agentdeck:approve:${what}` }
     )
@@ -382,7 +395,7 @@ export function teamServer({
   const log = work({ pool, webhookUrl, webhookSecret, background })
 
   /** Whose name a session is listed under. The creator's token has no name of its own, so an admin's app says it. */
-  const listedUnder = (who, given) => (who.role === 'admin' && !hostMembers ? line(given, 'user', 200) : who.name)
+  const listedUnder = (who, given, name = 'user') => (who.role === 'admin' && !hostMembers ? line(given, name, 200) : who.name)
 
   const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
 
@@ -484,7 +497,7 @@ export function teamServer({
       await roomToPropose('initial_context', who)
       await pool.query(
         "insert into initial_context (id, scope, mode, prompt, files, author, author_id, status) values ($1, $2, $3, $4, $5, $6, $7, 'proposed')",
-        [id, set.scope, set.mode, set.prompt, JSON.stringify(set.files), who.name, ownerOf(who)]
+        [id, set.scope, set.mode, set.prompt, stored(set.files), who.name, ownerOf(who)]
       )
       if (who.role === 'admin') await putInForce('set', id, who.name)
       return { id, status: who.role === 'admin' ? 'approved' : 'proposed' }
@@ -524,7 +537,7 @@ export function teamServer({
       await roomToPropose('skills', who)
       await pool.query(
         "insert into skills (id, name, description, files, author, author_id, status) values ($1, $2, $3, $4, $5, $6, 'proposed')",
-        [id, s.name, s.description, JSON.stringify(s.files), who.name, ownerOf(who)]
+        [id, s.name, s.description, stored(s.files), who.name, ownerOf(who)]
       )
       if (who.role === 'admin') await putInForce('skill', id, who.name)
       return { id, status: who.role === 'admin' ? 'approved' : 'proposed' }
@@ -588,7 +601,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board'], ...(hostMembers ? { hostMembers } : {}) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -705,7 +718,7 @@ export function teamServer({
       await acceptRepo(line(l.repo, 'repo'))
       // A member's lessons carry their own name; only the admin restoring a backup keeps the names in it. No dates
       // in the future (they would outrank newer lessons).
-      const author = who.role === 'admin' ? line(l.author, 'author', 200) : who.name
+      const author = l.replace === true ? line(l.author, 'author', 200) : listedUnder(who, l.author, 'author')
       // Suggested: kept, but no session reads it until an admin approves. Only a restore may bring back a rejected one.
       const sent = l.status === undefined || l.status === null ? null : oneOf(l.status, new Set(l.replace === true ? ['suggested', 'rejected'] : ['suggested']), 'status')
       // Where the team asks for a second person, a person's own lesson waits too. A restore keeps what it had.
@@ -750,7 +763,7 @@ export function teamServer({
       const edited = text === undefined || text === null ? null : str(text, 'text', 4000)
       const lid = uid(id)
       // Read, decided here, and written only if the lesson is still as it was read: two people deciding at once each get their turn.
-      for (let turn = 0; turn < 5; turn++) {
+      for (let turn = 0; turn < 100; turn++) {
         const row = (await pool.query('select * from learnings where id = $1', [lid])).rows[0]
         if (!row) throw new HttpError(404, 'no lesson with that id')
         await acceptRepo(row.repo)
@@ -945,8 +958,8 @@ export function teamServer({
         // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
         const asked = await body(req)
-        call.tools = toolsAsked(asked)
-        const [status, out] = await handleMcp(asked, who, req.headers)
+        call.tools = []
+        const [status, out] = await handleMcp(asked, who, req.headers, { base: call.base, ran: call.tools })
         return out === undefined ? { status, headers: {} } : send(status, out)
       }
       const asked = `${req.method} ${url.pathname}`
@@ -968,10 +981,17 @@ export function teamServer({
   }
 
   /** One request in Node's shape: { method, url, headers, and the body to iterate }. Answers { status, headers, body }. */
-  async function handle(req, { address } = {}) {
-    const call = { who: null, method: req.method, path: null }
+  async function handle(req, { address, base } = {}) {
+    const call = { who: null, method: req.method, path: null, base }
     const out = await answer(req, address, call)
-    await onAnswer({ ...call, address, status: out.status })
+    // The work is done and saved by now, so a host that cannot write it down does not turn the answer into an error.
+    try {
+      const { who, method, path, tools } = call
+      const { keyHash, adminHash, ...asked } = who ?? {}
+      await onAnswer({ who: who && asked, method, path, tools, address, status: out.status })
+    } catch (e) {
+      onError(e)
+    }
     return out
   }
 
@@ -979,8 +999,9 @@ export function teamServer({
     handle,
 
     /** The same for a web standard Request, where `prefix` is the path this server is under. Answers a Response. */
-    async fetch(request, { prefix = '', address } = {}) {
+    async fetch(request, { prefix: under = '', address } = {}) {
       const url = new URL(request.url)
+      const prefix = under.replace(/\/+$/, '')
       const inside = `${url.pathname}/`.startsWith(`${prefix}/`)
       const out = await handle(
         {
@@ -991,7 +1012,7 @@ export function teamServer({
             if (request.body) yield* request.body
           }
         },
-        { address }
+        { address, base: url.origin + prefix }
       )
       return new Response(out.body, { status: out.status, headers: out.headers })
     },

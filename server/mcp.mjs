@@ -157,10 +157,6 @@ const TOOLS = [
   }
 ]
 
-/** The tools a request asks to run, by name. Never what was given to them. */
-export const toolsAsked = (body) =>
-  (Array.isArray(body) ? body : [body]).flatMap((m) => (m?.method === 'tools/call' && TOOLS.some((t) => t.name === m.params?.name) ? [m.params.name] : []))
-
 class ToolError extends Error {}
 
 const ok = (text, structured) => ({ content: [{ type: 'text', text }], ...(structured ? { structuredContent: structured } : {}) })
@@ -175,7 +171,10 @@ const optionalLine = (v, name, max = 500) => (v === undefined || v === null || v
 const minutes = (v) => Math.min(240, Math.max(1, Math.round(Number(v)) || 30))
 const day = (d) => new Date(d).toISOString().slice(0, 10)
 
-/** Builds the /mcp handler. Returns (body, who, headers) => [status, body | undefined]. */
+/**
+ * Builds the /mcp handler. Returns (body, who, headers, { base, ran }) => [status, body | undefined]. `base` is the address this server
+ * was asked at, when the host knows it, and `ran` is filled with the names of the tools that did what was asked, never what was given to them.
+ */
 export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false, ticketsOnly = false }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
@@ -359,7 +358,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       return ok(`Saved as a suggestion for ${teamName}. A person reviews it first; sessions on ${key} read it once it is approved.`)
     },
 
-    async invite_member(a, who, _client, headers) {
+    async invite_member(a, who, _client, headers, base) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can invite members.')
       const name = line(a.name, 'name', 200)
       const token = `adm_${randomBytes(24).toString('base64url')}`
@@ -367,7 +366,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(token)])
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
-      const url = publicUrl || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
+      const url = publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
       const code = 'adk1_' + Buffer.from(JSON.stringify({ u: url, t: token, k: kind, n: teamName })).toString('base64url')
       return ok(
         `Invited ${name} (member_id ${id}). Send privately; it works as their password.\nAgentDeck: Team → Add a team → Join a team → ${code}\nMCP token: ${token}`,
@@ -415,7 +414,9 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
         const tool = offered.some((t) => t.name === params?.name) ? tools[params.name] : undefined
         if (!tool) return fail(-32602, `Unknown tool: ${params.name}`)
         try {
-          return reply(await tool(params.arguments ?? {}, who, state.client, headers))
+          const answer = reply(await tool(params.arguments ?? {}, who, state.client, headers, state.base))
+          state.ran.push(params.name)
+          return answer
         } catch (e) {
           if (e instanceof ToolError) return reply({ ...ok(e.message), isError: true })
           throw e
@@ -426,8 +427,8 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     }
   }
 
-  return async function handleRequest(body, who, headers) {
-    const state = { client: String(headers['user-agent'] ?? 'MCP client').split(/[\s/]/)[0].slice(0, 80) || 'MCP client' }
+  return async function handleRequest(body, who, headers, { base, ran = [] } = {}) {
+    const state = { base, ran, client: String(headers['user-agent'] ?? 'MCP client').split(/[\s/]/)[0].slice(0, 80) || 'MCP client' }
     const batch = Array.isArray(body)
     if (batch && body.length > 20) return [400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'at most 20 messages per batch' } }]
     const out = (await Promise.all((batch ? body : [body]).map((m) => handle(m, who, state, headers)))).filter(Boolean)
