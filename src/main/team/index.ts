@@ -56,6 +56,8 @@ export class Team {
   private hasBoard: boolean | null = null
   /** A session's token counts by model, when you share them; set by the app. */
   tokensFor: (s: Session) => WorkReport['tokens'] = () => null
+  /** The model a session's own record says it is on. Set by the app. */
+  modelFor: (s: Session) => string | undefined = () => undefined
   /** The repositories this team accepts (its admin's list; empty: any). */
   rules: string[] = []
   private rulesAt = 0
@@ -556,6 +558,7 @@ export class Team {
     await this.refreshRules()
     // Never published: sessions on a repository this team does not accept (they stay on this computer).
     const live = sessions.filter((s) => s.status !== 'exited' && !s.hidden && !this.lockReason(s.repoKey, s.repo))
+    const models = new Map(live.map((s) => [s.id, this.modelFor(s)]))
     const rows: Presence[] = live.map((s) => ({
       id: s.id,
       repo: s.repoKey,
@@ -565,6 +568,7 @@ export class Team {
       branch: s.branch,
       agent: s.agent,
       status: s.status,
+      ...(models.get(s.id) && { model: models.get(s.id) }),
       ...(s.ticket && { tickets: ticketsOf(s).map((t) => t.identifier) }),
       updatedAt: now
     }))

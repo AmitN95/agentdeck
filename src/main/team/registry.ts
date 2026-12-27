@@ -25,6 +25,7 @@ export class Teams {
   private teams = new Map<string, Team>()
   /** A session's token counts for the team board, or null when you don't share them. */
   tokensFor: Team['tokensFor'] = () => null
+  modelFor: Team['modelFor'] = () => undefined
   private registry: Registry
   private file: string
   private root: string
@@ -179,7 +180,7 @@ export class Teams {
 
   /** Each team sees only its own sessions. */
   async publish(sessions: Session[]): Promise<void> {
-    for (const t of this.all()) t.tokensFor = this.tokensFor
+    for (const t of this.all()) t.tokensFor = this.tokensFor, t.modelFor = this.modelFor
     await Promise.all(this.all().map((t) => t.publish(sessions.filter((s) => this.get(s.teamId).id === t.id))))
   }
 

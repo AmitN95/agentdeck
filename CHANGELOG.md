@@ -11,6 +11,15 @@
 - **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
   your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
 
+## 0.13.0
+
+- **Why a session is waiting:** remote agents and sessions listed by the hook reporter can say `approval`, `question`
+  or `error`. It shows on teammates' sessions and the board, and as `reason` in the event feed.
+- **Which model:** live sessions show the model they use, to teammates and on the board, and the event feed carries it
+  as `model`, including a switch part way. AgentDeck now shares this with your team for your running sessions.
+- Update the team server, and copy the new `server/reporter.mjs` and its hooks (docs/events.md). Supabase teams: run
+  `supabase/schema.sql` again to share the model; until then everything else is shared as before.
+
 ## 0.12.0
 
 - **Richer lessons:** a title, where it was learned, the commit and day it was true, more repositories, and topics that

@@ -375,6 +375,18 @@ describe('tickets on team storage', () => {
     expect(JSON.parse(String(seen[1].init.body))).toEqual({ session: 's1' })
   })
 
+  it('shares everything else with a Supabase project whose schema predates the model, or tickets too', async () => {
+    for (const unknown of [['model'], ['model', 'tickets']]) {
+      const seen = fakeFetch((_u, init) => {
+        const column = unknown.find((c) => String(init.body).includes(`"${c}"`))
+        return column ? { status: 400, body: { message: `Could not find the '${column}' column` } } : undefined
+      })
+      await new CloudBackend('https://p.supabase.co', 'service-key').upsertPresence([presence('a', { model: 'claude-opus-5-6', tickets: ['ENG-1'] })])
+      const sent = JSON.parse(seen.at(-1)!.init.body as string)[0]
+      expect([sent.id, 'model' in sent, 'tickets' in sent]).toEqual(['a', false, !unknown.includes('tickets')])
+    }
+  })
+
   it('shares everything else with a Supabase project whose schema predates tickets, and reports other failures', async () => {
     const seen = fakeFetch((_u, init) => (String(init.body).includes('tickets') ? { status: 400, body: { message: "Could not find the 'tickets' column" } } : undefined))
     const b = new CloudBackend('https://x.supabase.co', 'k'.repeat(20))

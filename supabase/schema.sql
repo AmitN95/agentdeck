@@ -114,19 +114,26 @@ create table if not exists work_events (
 
 -- The database records both from presence, so no app has to. These run as their owner: the project key cannot write
 -- events itself.
+-- The model a session uses, when its agent says.
+alter table presence add column if not exists model text;
+alter table work_events add column if not exists model text;
+
 create or replace function agentdeck_presence_work() returns trigger language plpgsql security definer set search_path = public as $$
 declare
   t text;
   fresh boolean;
+  m text;
 begin
   if tg_op = 'DELETE' then
-    insert into work_events (type, repo, user_name, session, agent, tickets) values ('session.ended', old.repo, old.user_name, old.id, old.agent, old.tickets);
+    insert into work_events (type, repo, user_name, session, agent, tickets, model) values ('session.ended', old.repo, old.user_name, old.id, old.agent, old.tickets, case when old.model ~ '^[[:alnum:]_][[:alnum:]_.:/@-]{0,99}$' then old.model end);
     return old;
   end if;
+  -- A model name and nothing else reaches the events.
+  m := case when new.model ~ '^[[:alnum:]_][[:alnum:]_.:/@-]{0,99}$' then new.model end;
   if tg_op = 'INSERT' then
-    insert into work_events (type, repo, user_name, session, agent, status, tickets) values ('session.started', new.repo, new.user_name, new.id, new.agent, new.status, new.tickets);
-  elsif new.status is distinct from old.status or new.tickets is distinct from old.tickets then
-    insert into work_events (type, repo, user_name, session, agent, status, tickets) values ('session.status', new.repo, new.user_name, new.id, new.agent, new.status, new.tickets);
+    insert into work_events (type, repo, user_name, session, agent, status, tickets, model) values ('session.started', new.repo, new.user_name, new.id, new.agent, new.status, new.tickets, m);
+  elsif new.status is distinct from old.status or new.tickets is distinct from old.tickets or new.model is distinct from old.model then
+    insert into work_events (type, repo, user_name, session, agent, status, tickets, model) values ('session.status', new.repo, new.user_name, new.id, new.agent, new.status, new.tickets, m);
   end if;
   foreach t in array new.tickets loop
     insert into ticket_claims as c (ticket, repo, user_name, session, agent) values (t, new.repo, new.user_name, new.id, new.agent)
@@ -135,7 +142,7 @@ begin
       where c.user_name = excluded.user_name or c.renewed_at <= now() - interval '24 hours'
       returning claimed_at = now() into fresh;
     if found and fresh then
-      insert into work_events (type, repo, user_name, session, agent, status, tickets) values ('ticket.claimed', new.repo, new.user_name, new.id, new.agent, new.status, array[t]);
+      insert into work_events (type, repo, user_name, session, agent, status, tickets, model) values ('ticket.claimed', new.repo, new.user_name, new.id, new.agent, new.status, array[t], m);
     end if;
   end loop;
   return new;

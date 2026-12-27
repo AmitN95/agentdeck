@@ -1264,6 +1264,10 @@ export interface WorkReport {
 }
 
 /** One running session, published so teammates see who is working on what. */
+/** Why a teammate's session waits, when its agent said. */
+export type WaitReason = 'approval' | 'question' | 'error'
+export const WAIT_REASON: Record<WaitReason, string> = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error' }
+
 export interface Presence {
   id: string
   repo: string
@@ -1273,6 +1277,10 @@ export interface Presence {
   branch: string
   agent: AgentId
   status: SessionStatus
+  /** Only while it waits. */
+  reason?: WaitReason
+  /** The model it uses, when its agent says. */
+  model?: string
   updatedAt: string
   /** Set on this side: which of your teams this teammate is in. */
   teamId?: string

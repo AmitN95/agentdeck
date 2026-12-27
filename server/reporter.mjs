@@ -13,7 +13,17 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const STATES = { SessionStart: 'waiting', UserPromptSubmit: 'running', PostToolUse: 'running', PermissionRequest: 'waiting', Stop: 'waiting' }
+const STATES = { SessionStart: 'waiting', UserPromptSubmit: 'running', PostToolUse: 'running', PermissionRequest: 'waiting', Stop: 'waiting', Elicitation: 'waiting', StopFailure: 'waiting' }
+
+/** A model name as an agent reports it; anything else is not sent. */
+const modelName = (m) => (typeof m === 'string' && /^\w[\w.:/@-]{0,99}$/.test(m) ? m : undefined)
+
+/** Why the session waits, only where the event itself says so. A finished turn and a new session give none. */
+function reasonFor({ hook_event_name: event, tool_name: tool }) {
+  if (event === 'StopFailure') return 'error'
+  if (event === 'Elicitation' || tool === 'AskUserQuestion') return 'question'
+  if (event === 'PermissionRequest') return 'approval'
+}
 /** Minutes a session stays listed after its last event: longer while it waits, when no events come. */
 const TTL = { running: 60, waiting: 240 }
 /** An unchanged state is sent again only after this long: tool events are frequent. */
@@ -128,6 +138,10 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   }
   const keep = (state) => writeFileSync(file, JSON.stringify(state), { mode: 0o600 })
   const event = input.hook_event_name
+  // A subagent's events carry its own model, not the session's.
+  const model = (input.agent_id ? undefined : modelName(event === 'PostModelSwitch' ? input.to_model : input.model)) ?? last.model
+  // A switch says nothing about the state: noted here, and sent with the next event that does.
+  if (event === 'PostModelSwitch') return void keep({ ...last, model, seen: undefined })
   const pick = event === 'UserPromptSubmit' ? pickOf(input.prompt) : undefined
   // What was typed wins over the environment; after a drop this session has no ticket at all.
   const chosen = pick ?? (last.picked === undefined ? undefined : { ticket: last.picked })
@@ -150,11 +164,11 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   if (pick) {
     // Remembered first: a server that cannot be reached must not lose what the person said.
     const changed = last.ticket && last.ticket !== pick.ticket
-    last = { picked: pick.ticket, since: pick.ticket ? Date.now() : undefined, id: last.id, ticket: last.ticket }
+    last = { picked: pick.ticket, since: pick.ticket ? Date.now() : undefined, id: last.id, ticket: last.ticket, model }
     keep(last)
     if (last.id && (changed || !pick.ticket)) {
       await withdraw(last.id)
-      last = { picked: last.picked, since: last.since }
+      last = { picked: last.picked, since: last.since, model }
       keep(last)
     }
     if (!pick.ticket && env.AGENTDECK_ONLY_PICKED) return 'AgentDeck: this session is no longer reported.'
@@ -178,13 +192,15 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     await api('/v1/presence', 'DELETE', [last.id ?? id])
     return
   }
-  const status = STATES[event]
+  // PreToolUse is only for the question tool: any other tool starting says nothing new.
+  const status = event === 'PreToolUse' ? (input.tool_name === 'AskUserQuestion' ? 'waiting' : undefined) : STATES[event]
+  const reason = status === 'waiting' ? reasonFor(input) : undefined
   const cwd = input.cwd
   const repo = status && cwd && repoKey(gitOf(cwd, 'remote', 'get-url', 'origin'))
   if (!repo) return pick?.ticket ? `AgentDeck: ${pick.ticket} is noted, but this folder has no git remote, so nothing is reported.` : undefined
   const branch = gitOf(cwd, 'branch', '--show-current')
   const ticket = chosen ? (chosen.ticket ?? undefined) : ticketOf(branch, env)
-  const seen = `${status} ${branch} ${ticket ?? ''}`
+  const seen = `${status} ${reason ?? ''} ${model ?? ''} ${branch} ${ticket ?? ''}`
   if (event === 'Stop') {
     await share(repo)
     if (last.shared) keep(last)
@@ -199,6 +215,8 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     branch: branch || 'HEAD',
     agent,
     status,
+    ...(reason && { reason }),
+    ...(model && { model }),
     ttlMinutes: TTL[status],
     ...(ticket && { tickets: [ticket] })
   }
@@ -206,7 +224,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   if (last.id && last.id !== id) await withdraw(last.id)
   const res = await api('/v1/presence', 'PUT', [row])
   if (!res.ok) return
-  keep({ ...last, seen, at: Date.now(), id, repo, ticket })
+  keep({ ...last, seen, at: Date.now(), id, repo, ticket, model })
   // Only an event whose answer the agent reads: a note printed on any other would be lost.
   if (!ticket || (event !== 'SessionStart' && event !== 'UserPromptSubmit')) return
   const said = []
@@ -222,7 +240,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     if (res.ok) {
       const { lessons = [] } = (await res.json()) ?? {}
       if (lessons.length) said.push(notes(lessons))
-      keep({ ...last, seen, at: Date.now(), id, repo, ticket, taught: ticket })
+      keep({ ...last, seen, at: Date.now(), id, repo, ticket, model, taught: ticket })
     }
   }
   return said.join('\n\n') || undefined

@@ -245,6 +245,16 @@ teams.tokensFor = (s) => {
   }
   return hit.value
 }
+// Asked on every publish, so read at most once a minute: a switch of model shows within that.
+const modelCache = new Map<string, { at: number; value: string }>()
+teams.modelFor = (s) => {
+  const hit = modelCache.get(s.id)
+  if (hit && Date.now() - hit.at < 60_000) return hit.value
+  const value = sessionMetrics(s)?.model
+  if (!value || !MODEL_NAME.test(value)) return hit?.value
+  modelCache.set(s.id, { at: Date.now(), value })
+  return value
+}
 setToolSource(() => finder.exportState())
 let scanning: ReturnType<typeof setTimeout> | undefined
 /** Looks for team-tool ideas in the background; runs at most once per minute. */

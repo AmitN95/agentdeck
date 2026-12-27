@@ -277,6 +277,7 @@ export function atomicPresence(chats: AtomicChat[], who: { user: string; machine
       // Team servers list an outside agent as 'mcp'; the Supabase table has no such value.
       agent: (who.cloud ? 'shell' : 'mcp') as Presence['agent'],
       status: c.status,
+      ...(c.model && MODEL_NAME.test(c.model) && { model: c.model }),
       updatedAt: now.toISOString()
     }))
 }

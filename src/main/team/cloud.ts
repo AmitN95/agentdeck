@@ -87,12 +87,17 @@ export class CloudBackend implements TeamBackend {
     const send = (body: unknown) => this.call('presence?on_conflict=id', 'POST', body, 'resolution=merge-duplicates')
     await acceptingOllama(rows, async (accepted) => {
       // Every row has the same keys, as PostgREST requires.
-      const full = accepted.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [] }))
-      await send(full).catch((e: Error) => {
-        // A project whose schema.sql predates tickets: share everything else.
-        if (!/tickets/.test(e.message)) throw e
-        return send(accepted.map(({ tickets: _, ...r }) => toDbPresence(r)))
-      })
+      let body: Record<string, unknown>[] = accepted.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [], model: r.model ?? null }))
+      for (;;) {
+        try {
+          return void (await send(body))
+        } catch (e) {
+          // A project whose schema.sql predates a column: share everything else.
+          const missing = ['model', 'tickets'].find((column) => column in body[0] && (e as Error).message.includes(column))
+          if (!missing) throw e
+          body = body.map(({ [missing]: _, ...r }) => r)
+        }
+      }
     })
   }
 

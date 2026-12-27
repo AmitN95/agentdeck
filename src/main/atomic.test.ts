@@ -95,10 +95,10 @@ describe('Atomic Chat conversations', () => {
   })
 
   it('tells teammates about live conversations on a project, never their titles', () => {
-    thread('live', [said('user', 'my secret plan')])
+    thread('live', [said('user', 'my secret plan')], { model: { id: 'org/set', provider: 'mlx' } })
     thread('nowhere', [said('user', 'a')])
     const rows = atomicPresence(atomicChats(list(), [shop], { live: shop.path }), { user: 'Dana', machine: 'mac', cloud: false })
-    expect(rows).toMatchObject([{ id: 'atomic-live', repo: shop.key, title: 'Atomic Chat', agent: 'mcp', status: 'running' }])
+    expect(rows).toMatchObject([{ id: 'atomic-live', repo: shop.key, title: 'Atomic Chat', agent: 'mcp', status: 'running', model: 'org/set' }])
     expect(JSON.stringify(rows)).not.toContain('Title')
     expect(rows[0]!.branch).not.toBe('')
   })
