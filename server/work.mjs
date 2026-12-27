@@ -10,6 +10,9 @@ export const REASONS = ['approval', 'question', 'error']
 /** The reason to keep: one of the set, and only while waiting. Anything else is dropped, not refused. */
 export const reasonOf = (status, reason) => (status === 'waiting' && REASONS.includes(reason) ? reason : null)
 
+/** A model name as the agent reports it (claude-opus-5-6, gpt-5-codex, qwen3-coder:30b). Anything else is dropped. */
+export const modelOf = (m) => (typeof m === 'string' && /^\w[\w.:/@-]{0,99}$/.test(m) ? m : null)
+
 /** A Linear ticket (ENG-12) or a GitHub issue (owner/name#12). */
 export const TICKET = /^([A-Za-z][A-Za-z0-9_]{0,30}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/
 
@@ -30,6 +33,7 @@ export const eventRow = (r) => ({
   agent: r.agent,
   ...(r.status ? { status: r.status } : {}),
   ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.model ? { model: r.model } : {}),
   ...(r.tickets.length ? { tickets: r.tickets } : {}),
   ...(r.pr ? { pr: r.pr } : {}),
   ...(r.lessons ? { lessons: r.lessons } : {}),
@@ -47,10 +51,10 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
     )
   }
 
-  async function record(type, { repo, user, session, agent, status = null, reason = null, tickets = [], pr = null, lessons = null, mark = null }) {
+  async function record(type, { repo, user, session, agent, status = null, reason = null, model = null, tickets = [], pr = null, lessons = null, mark = null }) {
     const { rows } = await pool.query(
-      'insert into work_events (type, repo, user_name, session, agent, status, tickets, pr, lessons, mark, reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *',
-      [type, repo, user, session, agent, status, tickets, pr && JSON.stringify(pr), lessons, mark, reason]
+      'insert into work_events (type, repo, user_name, session, agent, status, tickets, pr, lessons, mark, reason, model) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *',
+      [type, repo, user, session, agent, status, tickets, pr && JSON.stringify(pr), lessons, mark, reason, model]
     )
     deliver(eventRow(rows[0]))
   }
@@ -77,13 +81,13 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
     /** A session was seen (new, or with `before` as the row it replaces): records what changed and claims its tickets. */
     async seen(s, before) {
       if (!before) await record('session.started', s)
-      else if (before.status !== s.status || (before.reason ?? null) !== (s.reason ?? null) || String(before.tickets) !== String(s.tickets)) await record('session.status', s)
+      else if (before.status !== s.status || (before.reason ?? null) !== (s.reason ?? null) || (before.model ?? null) !== (s.model ?? null) || String(before.tickets) !== String(s.tickets)) await record('session.status', s)
       for (const t of s.tickets) await claim(t, s)
     },
 
     /** Presence rows that were just removed. */
     async ended(rows) {
-      for (const r of rows) await record('session.ended', { repo: r.repo, user: r.user_name, session: r.id, agent: r.agent, tickets: r.tickets })
+      for (const r of rows) await record('session.ended', { repo: r.repo, user: r.user_name, session: r.id, agent: r.agent, model: r.model, tickets: r.tickets })
     },
 
     /** Gives up claims by ticket or by session: your own, or anyone's for an admin. */

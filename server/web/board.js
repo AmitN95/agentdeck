@@ -135,7 +135,7 @@ function prChip(pr) {
 }
 
 function card(t) {
-  const people = t.sessions.map((s) => person(s.user, `${s.agent} · ${s.status === 'running' ? 'working' : (WAITS[s.reason] ?? 'waiting')}`, s.status))
+  const people = t.sessions.map((s) => person(s.user, `${s.agent}${s.model ? ` · ${s.model}` : ''} · ${s.status === 'running' ? 'working' : (WAITS[s.reason] ?? 'waiting')}`, s.status))
   if (!people.length && t.holder) people.push(person(t.holder.user, t.holder.mine ? 'yours' : 'on it', ''))
   const time = el('time', '', ago(t.lastAt))
   time.dateTime = t.lastAt

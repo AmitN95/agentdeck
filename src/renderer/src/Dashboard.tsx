@@ -172,7 +172,7 @@ export function Dashboard({
                         <span className="person-title">{e.title}</span>
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
-                          {e.remote && ' · remote'} · {e.reason ? WAIT_REASON[e.reason] : e.status}
+                          {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {e.reason ? WAIT_REASON[e.reason] : e.status}
                         </span>
                       </span>
                     </button>
@@ -303,6 +303,7 @@ const Empty = ({ children }: { children: React.ReactNode }) => <p className="emp
 
 interface BoardEntry {
   reason?: Presence['reason']
+  model?: string
   id: string
   who: string
   title: string
@@ -321,7 +322,7 @@ function buildBoard(sessions: Session[], teammates: Presence[], insights: Insigh
   }
   for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, mine: true, remote: false })
   for (const t of teammates)
-    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, reason: t.reason, mine: false, remote: t.machine.startsWith('remote') })
+    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, reason: t.reason, model: t.model, mine: false, remote: t.machine.startsWith('remote') })
   return [...map.values()]
     .map((p) => ({
       ...p,

@@ -1243,6 +1243,8 @@ export interface Presence {
   status: SessionStatus
   /** Only while it waits. */
   reason?: WaitReason
+  /** The model it uses, when its agent says. */
+  model?: string
   updatedAt: string
   /** Set on this side: which of your teams this teammate is in. */
   teamId?: string

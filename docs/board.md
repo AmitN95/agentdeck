@@ -13,6 +13,8 @@ sessions, the pull request and its checks, and your own tokens. Click it for the
 A waiting session says why, when its agent does: for approval, for an answer, or stopped on an error. Sessions running
 inside AgentDeck do not say yet.
 
+A live session also shows its model, when known.
+
 Only sessions started from a ticket (Linear or GitHub issue) and shared with the team appear. It shows no titles, branch
 names, prompts, replies or code.
 

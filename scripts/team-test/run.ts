@@ -443,6 +443,11 @@ if (process.env.SKIP_DOCKER) {
         const told = ((await (await req(owner, `/v1/events?ticket=${why}`)).json()) as { events: { type: string; reason?: string }[] }).events.filter((e) => e.type.startsWith('session.'))
         check(told.map((e) => e.reason ?? '-').join() === 'approval,question,-,error,-,-' && !JSON.stringify(told).includes('DROP'), 'reason: each change is an event, and nothing else gets through')
         await req(member, '/v1/presence', 'DELETE', ['why'])
+        // The model: in the feed, a change mid-session too, and left out when unknown or not a name.
+        for (const model of ['claude-opus-5-6', 'claude-opus-5-6', 'claude-sonnet-5-6', 'not a name', undefined]) await req(member, '/v1/presence', 'PUT', [{ ...row('mod', 'running', [why]), model }])
+        await req(member, '/v1/presence', 'DELETE', ['mod'])
+        const used = ((await (await req(owner, `/v1/events?ticket=${why}`)).json()) as { events: { type: string; session: string; model?: string }[] }).events.filter((e) => e.session === 'mod' && e.type.startsWith('session.'))
+        check(used.map((e) => e.model ?? '-').join() === 'claude-opus-5-6,claude-sonnet-5-6,-,-', `model: each switch is an event, unknown is left out (${used.map((e) => e.model ?? '-').join()})`)
         await req(owner, '/v1/claims/release', 'POST', { ticket: why })
       }
 
@@ -950,7 +955,12 @@ if (process.env.SKIP_DOCKER) {
       const updated = (await desk.presence([key])).find((p) => p.id === sid)
       check(updated?.status === 'waiting' && updated.reason === 'question' && updated.title === 'Deps bump: needs review', 'mcp: status and title updates sync to the app')
       check((await call('list_sessions', { repo: key })).structuredContent.sessions.some((s: { session_id: string }) => s.session_id === sid), 'mcp: list_sessions includes it')
+      desk.modelFor = () => 'claude-opus-5-6'
       await desk.publish([{ ...session('dana-live', key), title: 'Dana in AgentDeck' }])
+      await call('update_session', { session_id: sid, model: 'claude-sonnet-5-6' })
+      await call('update_session', { session_id: sid })
+      const running = (await call('list_sessions', { repo: key })).structuredContent.sessions as { session_id: string; model?: string }[]
+      check(running.find((s) => s.session_id === sid)?.model === 'claude-sonnet-5-6' && running.find((s) => s.session_id === 'dana-live')?.model === 'claude-opus-5-6', 'mcp: each session lists its model, from the agent or from the app')
       check((await call('list_sessions', { repo: repoUrl })).content[0].text.includes('Dana in AgentDeck'), "mcp: the agent sees people's AgentDeck sessions")
       check((await call('list_projects')).structuredContent.projects.some((p: { repo: string }) => p.repo === key), 'mcp: list_projects includes the project')
       const someoneElse = await call('update_session', { session_id: 'dana-live', status: 'waiting' })

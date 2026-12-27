@@ -144,7 +144,7 @@ The command carries an agent token: the agent shows under your name, can only su
 
 | Tool | What the agent can do |
 |---|---|
-| `start_session` / `update_session` / `end_session` | Register its work on a project: it appears in every teammate's sidebar (tagged *remote*) and Overview, with status (working or waiting for a person, and why if it says), title and branch, until it ends |
+| `start_session` / `update_session` / `end_session` | Register its work on a project: it appears in every teammate's sidebar (tagged *remote*) and Overview, with status (working or waiting for a person, and why if it says), its model if it says, title and branch, until it ends |
 | `list_sessions` / `list_projects` | See who (people and agents) is on what, before starting duplicate work |
 | `mark_lesson` | Say whether a lesson your session was given helped, was not needed, or is wrong |
 | `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped) |

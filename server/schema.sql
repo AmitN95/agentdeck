@@ -281,3 +281,7 @@ alter table work_events add column if not exists mark text;
 -- Why a waiting session waits: 'approval', 'question' or 'error', when its agent says.
 alter table presence add column if not exists reason text;
 alter table work_events add column if not exists reason text;
+
+-- The model a session uses, when its agent says.
+alter table presence add column if not exists model text;
+alter table work_events add column if not exists model text;
