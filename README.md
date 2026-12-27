@@ -170,7 +170,7 @@ This does not depend on the model choosing to. AgentDeck uses each tool's own ho
 
 The hooks need Node.js on your `PATH`, except for Claude Code, Ollama and Atomic Chat sessions AgentDeck starts. Lessons are still suggestions until a person approves them.
 
-Agent tasks you run inside the Atomic Chat app load only the packages you add to it. Turn the Settings switch on, press **Show the folder** under it, and add that folder once in Atomic Chat (**Agent packages → Add package**). Atomic does not load packages in Plan Mode or secure projects, you can turn a package off for one task, and it may ask you to allow the `save_lesson` / `no_lesson` calls. Turning the switch off makes the package do nothing.
+Agent tasks you run inside the Atomic Chat app load only the packages you add to it. Turn the Settings switch on, press **Show the folder** under it, and add that folder once in Atomic Chat (**Agent packages → Add package**). Atomic does not load packages in Plan Mode or secure projects, you can turn a package off for one task, and it may ask you to allow the `save_lesson` / `no_lesson` calls. Turning the switch off makes the package do nothing. Step by step: **[Using AgentDeck with Atomic Chat](docs/atomic-chat.md)**.
 
 `team_lessons` and `save_lesson` are not remote-only: every local session AgentDeck starts (Claude Code, Codex, Gemini CLI, a local Ollama model) already has its own copy of these two tools for its project's team, with nothing to turn on (Codex and Gemini CLI need Node.js on your `PATH` for them). This endpoint is for agents outside AgentDeck itself.
 
