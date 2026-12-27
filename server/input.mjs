@@ -34,3 +34,15 @@ export const stored = (doc) =>
     if (key.includes('\0') || (typeof v === 'string' && v.includes('\0'))) throw Object.assign(new Error('a NUL character cannot be stored'), { code: '22P05' })
     return v
   })
+
+/**
+ * The same deny list the tool drafts use: no fetch-and-run, no piping downloads into a shell. Read pipe by pipe, so the
+ * time it takes grows with the text's length, not its square.
+ */
+export function downloadsAndRuns(content) {
+  if (/\beval\s+"?\$\((curl|wget)/.test(content)) return true
+  const parts = content.split('|')
+  const intoShell = /^\s*(sudo\s+)?(ba|z)?sh\b/
+  const lastLine = (part) => part.slice(part.lastIndexOf('\n') + 1)
+  return parts.some((part, i) => i > 0 && intoShell.test(part) && /curl|wget/.test(lastLine(parts[i - 1])))
+}

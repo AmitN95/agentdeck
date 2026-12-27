@@ -12,7 +12,7 @@ import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
-import { badValue, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
+import { badValue, downloadsAndRuns, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
 const STATUSES = new Set(['running', 'waiting', 'exited'])
@@ -163,8 +163,6 @@ const skillRow = (r) => ({
 })
 
 const TOOL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
-// The same deny list the tool drafts use: no fetch-and-run, no piping downloads into a shell.
-const TOOL_DENY = /(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\beval\s+"?\$\((curl|wget)/
 
 function toolInput(t) {
   const type = t?.type === 'command' ? 'command' : t?.type === 'note' ? 'note' : null
@@ -172,7 +170,7 @@ function toolInput(t) {
   const name = str(t?.name, 'name', 64)
   if (!TOOL_NAME.test(name)) throw new HttpError(400, 'name: lowercase letters, digits, dots, dashes and underscores')
   const content = str(t?.content, 'content', 100_000)
-  if (type === 'command' && TOOL_DENY.test(content)) throw new HttpError(400, 'a command may not download and run code')
+  if (type === 'command' && downloadsAndRuns(content)) throw new HttpError(400, 'a command may not download and run code')
   return {
     type,
     name,
