@@ -6,7 +6,7 @@
 //   claude mcp add --transport http agentdeck https://<server>/mcp --header "Authorization: Bearer <token>"
 
 import { lessonMeta } from './lessons.mjs'
-import { MAX_LISTED, TICKET, REASONS, modelOf, reasonOf } from './work.mjs'
+import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
 import { oneLine } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, verdict } from './review.mjs'
@@ -173,7 +173,7 @@ const minutes = (v) => Math.min(240, Math.max(1, Math.round(Number(v)) || 30))
 const day = (d) => new Date(d).toISOString().slice(0, 10)
 
 /** Builds the /mcp handler. Returns (body, who, headers) => [status, body | undefined]. */
-export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false }) {
+export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false, ticketsOnly = false }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   /** A repository this team accepts, or a tool error saying it does not. */
@@ -260,13 +260,15 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       const mins = minutes(a.ttl_minutes)
       const ticket = optional(a.ticket, 'ticket')
       if (ticket && !TICKET.test(ticket)) throw new ToolError('"ticket" should be a Linear id (ENG-12) or a GitHub issue (owner/name#12)')
+      if (ticketsOnly && !ticket) throw new ToolError(`${teamName} lists only work on a ticket. Give "ticket", or do the work without registering it.`)
+      const as = listedAs(ticketsOnly, { title: line(a.title, 'title'), branch: optionalLine(a.branch, 'branch') ?? '', tickets: [ticket] })
       const agent = AGENT_IDS.has(a.agent) ? a.agent : 'mcp'
       const why = reasonOf(status, a.reason)
       const uses = modelOf(a.model)
       await pool.query(
         `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason, model)
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
-        [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, line(a.title, 'title'), optionalLine(a.branch, 'branch') ?? '', agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
+        [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' })
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []
@@ -277,7 +279,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       const lessonsGiven = given.length ? { lessons: given } : {}
       if (holder) return ok(`Registered (session_id ${id}), but ${holder.user} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: holder.user, ...lessonsGiven })
       return ok(
-        `Registered "${oneLine(a.title)}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${notes}`,
+        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${notes}`,
         { session_id: id, repo: key, ttl_minutes: mins, ...lessonsGiven }
       )
     },
@@ -289,11 +291,16 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       // Kept while it waits and nothing else is said; gone as soon as it runs.
       const why = reasonOf(status, a.reason ?? row.reason)
       const uses = modelOf(a.model) ?? row.model ?? null
+      const as = listedAs(ticketsOnly, {
+        title: optionalLine(a.title, 'title') ?? row.title,
+        branch: a.branch === undefined ? row.branch : (optionalLine(a.branch, 'branch') ?? ''),
+        tickets: row.tickets
+      })
       await pool.query(`update presence set status = $2, title = $3, branch = $4, reason = $6, model = $7, updated_at = ${stamp} where id = $5`, [
         listedFor(mins),
         status,
-        optionalLine(a.title, 'title') ?? row.title,
-        a.branch === undefined ? row.branch : (optionalLine(a.branch, 'branch') ?? ''),
+        as.title,
+        as.branch,
         row.id,
         why,
         uses

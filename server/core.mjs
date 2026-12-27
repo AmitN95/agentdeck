@@ -7,7 +7,7 @@ import { mcp } from './mcp.mjs'
 import { normalizeRule, refusal, RepoRules, ruleSql, underOwner } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
-import { MAX_LISTED, TICKET, modelOf, reasonOf, work } from './work.mjs'
+import { MAX_LISTED, TICKET, listedAs, modelOf, reasonOf, work } from './work.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
@@ -239,7 +239,10 @@ export function failedSignIns(max = 30) {
  * adminTokens: the creator's own tokens. Members' tokens are kept in the database.
  * signIn(token): a host's own sign-in, asked about a token AgentDeck does not know. Answers { id, name, role, owner } for someone
  *   in the members table, or null.
+ * keyStands(hash): whether the host's own token with this SHA-256 (hex) still signs somebody in. Agent, feed and board tokens made
+ *   with one are asked about here each time, so they end with it.
  * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here.
+ * ticketsOnly: only sessions on a ticket are listed, under the ticket instead of their title and branch.
  * pages: the board's page, { '/board': { type, text } }.
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
@@ -249,7 +252,9 @@ export function teamServer({
   pool,
   adminTokens = [],
   signIn = async () => null,
+  keyStands = async () => true,
   hostMembers = false,
+  ticketsOnly = false,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -314,12 +319,15 @@ export function teamServer({
     if (teamBoard.isKey(raw)) return teamBoard.identify(raw)
     if (raw.startsWith(AGENT_PREFIX) || raw.startsWith(FEED_PREFIX)) return agent(raw)
     const { rows } = await pool.query('select id, name, role from members where token_hash = $1 and revoked_at is null', [sha256(raw)])
-    return rows[0] ? { role: rows[0].role, name: rows[0].name, id: rows[0].id } : signIn(raw)
+    if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id }
+    const theirs = await signIn(raw)
+    return theirs && { ...theirs, keyHash: sha256(raw) }
   }
 
   /**
    * An agent's token (see POST /v1/agent-token): its owner's name, never their rights, and only the routes in AGENT_ROUTES.
-   * It stops working when the member is removed, or the admin token it was made with is changed.
+   * It stops working when the member is removed, the admin token it was made with is changed, or the host's own token it was made
+   * with ends.
    */
   async function agent(raw) {
     const { rows } = await pool.query(
@@ -329,7 +337,7 @@ export function teamServer({
     const a = rows[0]
     if (!a) return null
     const scope = a.kind === 'feed' ? { feed: true } : { agent: true }
-    if (a.member_id) return a.name ? { role: 'member', name: a.name, id: a.member_id, ...scope } : null
+    if (a.member_id) return a.name && (!a.admin_hash || (await keyStands(a.admin_hash))) ? { role: 'member', name: a.name, id: a.member_id, ...scope } : null
     return tokens.some((t) => sha256(t) === a.admin_hash) ? { role: 'member', name: a.admin_name, ...scope } : null
   }
 
@@ -371,16 +379,23 @@ export function teamServer({
 
   const log = work({ pool, webhookUrl, webhookSecret, background })
 
-  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, helpers: { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
+  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
 
   const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid })
+
+  /** Takes sessions off the list: your own, or anyone's for the admin. */
+  async function unlist(ids, who) {
+    const { rows } = await pool.query('delete from presence where id = any($1) and (owner = $2 or owner is null or $3) returning *', [ids, ownerOf(who), who.role === 'admin'])
+    await log.ended(rows)
+  }
 
   /** A token with less than its maker's rights. Stored hashed; the newest twenty of each kind per person stay. */
   async function mint(req, who, prefix, kind) {
     const { name } = await body(req)
     const token = `${prefix}${randomBytes(24).toString('base64url')}`
-    const adminHash = who.id ? null : sha256((req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim())
-    await pool.query('insert into agent_tokens (token_hash, member_id, admin_hash, name, kind) values ($1, $2, $3, $4, $5)', [sha256(token), who.id ?? null, adminHash, who.id ? '' : line(name || 'admin', 'name'), kind])
+    // The token it is made with, when that is not a member's own: the creator's, or the host's.
+    const madeWith = who.keyHash ?? who.adminHash ?? null
+    await pool.query('insert into agent_tokens (token_hash, member_id, admin_hash, name, kind) values ($1, $2, $3, $4, $5)', [sha256(token), who.id ?? null, madeWith, who.id ? '' : line(name || 'admin', 'name'), kind])
     await pool.query('delete from agent_tokens where kind = $2 and member_id is not distinct from $1 and token_hash not in (select token_hash from agent_tokens where kind = $2 and member_id is not distinct from $1 order by created_at desc limit 20)', [who.id ?? null, kind])
     return token
   }
@@ -804,6 +819,7 @@ export function teamServer({
       const rows = await body(req)
       if (!Array.isArray(rows) || rows.length > 500) throw new HttpError(400, 'expected an array of sessions')
       for (const p of rows) await acceptRepo(str(p?.repo, 'repo'))
+      const unlisted = []
       for (const p of rows) {
         const s = {
           session: str(p.id, 'id', 64),
@@ -819,6 +835,11 @@ export function teamServer({
         // A hook reporter says how long to keep the session listed, as it only speaks when something happens.
         const ttl = p.ttlMinutes === undefined ? 1 : p.ttlMinutes
         if (!Number.isInteger(ttl) || ttl < 1 || ttl > 240) throw new HttpError(400, 'invalid ttlMinutes')
+        if (ticketsOnly && !s.tickets.length) {
+          unlisted.push(s.session)
+          continue
+        }
+        const as = listedAs(ticketsOnly, { title: line(p.title, 'title'), branch: line(p.branch, 'branch'), tickets: s.tickets })
         const before = (await pool.query('select status, reason, model, tickets from presence where id = $1', [s.session])).rows[0]
         // One member cannot fill the list and push everyone else off it.
         if (!before && who.role !== 'admin' && (await log.listed(s.member)) >= MAX_LISTED) continue
@@ -830,18 +851,19 @@ export function teamServer({
            on conflict (id) do update set repo = $2, user_name = $3, machine = $4, title = $5, branch = $6,
              agent = $7, status = $8, updated_at = now() + $12 * interval '1 second', tickets = $11, reason = $13, model = $14
            where presence.owner = $9 or presence.owner is null or $10`,
-          [s.session, s.repo, s.user, line(p.machine, 'machine', 200), line(p.title, 'title'), line(p.branch, 'branch'), s.agent, s.status, s.member, who.role === 'admin', s.tickets, (ttl - 1) * 60, s.reason, s.model]
+          [s.session, s.repo, s.user, line(p.machine, 'machine', 200), as.title, as.branch, s.agent, s.status, s.member, who.role === 'admin', s.tickets, (ttl - 1) * 60, s.reason, s.model]
         )
         if (rowCount) await log.seen(s, before)
       }
+      // One that left its ticket is no longer listed.
+      if (unlisted.length) await unlist(unlisted, who)
       return { ok: true }
     },
 
     'DELETE /v1/presence': async (req, _url, who) => {
       const ids = await body(req)
       if (!Array.isArray(ids) || ids.length > 500 || ids.some((i) => typeof i !== 'string')) throw new HttpError(400, 'expected an array of ids')
-      const { rows } = await pool.query('delete from presence where id = any($1) and (owner = $2 or owner is null or $3) returning *', [ids, ownerOf(who), who.role === 'admin'])
-      await log.ended(rows)
+      await unlist(ids, who)
       return { ok: true }
     },
 
@@ -895,7 +917,8 @@ export function teamServer({
     publicUrl,
     kind,
     version,
-    hostMembers
+    hostMembers,
+    ticketsOnly
   })
 
   /** Answers one request. `call` is filled in with who asked and for what. */

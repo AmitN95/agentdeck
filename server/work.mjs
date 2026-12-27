@@ -13,6 +13,9 @@ export const reasonOf = (status, reason) => (status === 'waiting' && REASONS.inc
 /** A model name as the agent reports it (claude-opus-5-6, gpt-5-codex, qwen3-coder:30b). Anything else is dropped. */
 export const modelOf = (m) => (typeof m === 'string' && /^\w[\w.:/@-]{0,99}$/.test(m) ? m : null)
 
+/** What a session is listed under. A host that lists only ticket work shows the ticket: a title and a branch name can hold a prompt. */
+export const listedAs = (ticketsOnly, { title, branch, tickets }) => (ticketsOnly ? { title: tickets.join(', '), branch: '' } : { title, branch })
+
 /** A Linear ticket (ENG-12) or a GitHub issue (owner/name#12). */
 export const TICKET = /^([A-Za-z][A-Za-z0-9_]{0,30}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/
 

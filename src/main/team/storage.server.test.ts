@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
@@ -126,6 +127,59 @@ describe('hosting the team server', () => {
     expect((await call('GET', '/v1/claims', undefined, token)).status).toBe(200)
     db.exec("update members set revoked_at = '2026-01-01T00:00:00.000Z'")
     expect((await call('GET', '/v1/claims', undefined, token)).status).toBe(401)
+  })
+
+  it("ends what a host's token made when that token ends", async () => {
+    const id = '00000000-0000-4000-8000-00000000000a'
+    const standing = new Set(['laptop-token', 'build-token'])
+    const hash = (t: string) => createHash('sha256').update(t).digest('hex')
+    const signIn = async (token: string) => (standing.has(token) ? { id, name: 'Dana', role: 'admin' } : null)
+    const keyStands = async (h: string) => [...standing].some((t) => hash(t) === h)
+    const { call, db } = team({ signIn, keyStands })
+    db.exec(`insert into members (id, name, token_hash) values ('${id}', 'Dana', 'none')`)
+    const from = async (token: string) => {
+      const link = async () => (await call('POST', '/v1/board/link', {}, token)).body.code
+      return {
+        agent: (await call('POST', '/v1/agent-token', {}, token)).body.token,
+        feed: (await call('POST', '/v1/feed-token', {}, token)).body.token,
+        board: (await call('POST', '/v1/board/session', {}, await link())).body.token,
+        link: await link()
+      }
+    }
+    const laptop = await from('laptop-token')
+    const build = await from('build-token')
+    const works = async (t: typeof laptop) => [(await call('GET', '/v1/claims', undefined, t.agent)).status, (await call('GET', '/v1/claims', undefined, t.feed)).status, (await call('GET', '/v1/board', undefined, t.board)).status]
+    expect([await works(laptop), await works(build)]).toEqual([[200, 200, 200], [200, 200, 200]])
+    standing.delete('laptop-token')
+    expect([await works(laptop), await works(build)]).toEqual([[401, 401, 401], [200, 200, 200]])
+    expect((await call('POST', '/v1/board/session', {}, laptop.link)).status).toBe(401)
+    // The creator's own tokens, and a member's, are not the host's to end.
+    const { token } = (await call('POST', '/v1/members', { name: 'Eve' })).body
+    const eve = (await call('POST', '/v1/agent-token', {}, token)).body.token
+    const creator = (await call('POST', '/v1/agent-token', { name: 'Bot' })).body.token
+    standing.clear()
+    expect([(await call('GET', '/v1/claims', undefined, eve)).status, (await call('GET', '/v1/claims', undefined, creator)).status]).toEqual([200, 200])
+  })
+
+  it('lists only sessions on a ticket, under the ticket, for a host that asks for that', async () => {
+    const { call, db } = team({ ticketsOnly: true, teamName: 'Acme' })
+    const row = (id: string, tickets?: string[]) => ({ id, repo: 'github.com/a/b', user: 'x', machine: 'm', title: 'a private title', branch: 'a-private-branch', agent: 'claude', status: 'running', ...(tickets && { tickets }) })
+    const mcp = async (name: string, args: object) => (await call('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body.result
+    const listed = async () => (await call('GET', '/v1/presence?all=1')).body.map((p: { title: string; branch: string }) => [p.title, p.branch])
+    await call('PUT', '/v1/presence', [row('s1', ['ENG-1', 'ENG-2']), row('s2'), row('s3', [])])
+    expect(await listed()).toEqual([['ENG-1, ENG-2', '']])
+    // One that leaves its ticket is taken off the list, and the history says it ended.
+    await call('PUT', '/v1/presence', [row('s1')])
+    expect(await listed()).toEqual([])
+    const events = (await call('GET', '/v1/events')).body.events
+    expect(events.map((e: { type: string; session: string }) => [e.type, e.session])).toEqual([['session.started', 's1'], ['ticket.claimed', 's1'], ['ticket.claimed', 's1'], ['session.ended', 's1']])
+
+    const refused = await mcp('start_session', { repo: 'github.com/a/b', title: 'a private title' })
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining('Acme lists only work on a ticket')])
+    const { session_id } = (await mcp('start_session', { repo: 'github.com/a/b', title: 'a private title', branch: 'a-private-branch', ticket: 'ENG-3' })).structuredContent
+    await mcp('update_session', { session_id, title: 'a private title', branch: 'a-private-branch', status: 'waiting' })
+    expect(await listed()).toEqual([['ENG-3', '']])
+    for (const table of ['presence', 'work_events', 'ticket_claims']) expect(JSON.stringify((await db.prepare(`select * from ${table}`).all()).results)).not.toContain('private')
   })
 
   it('leaves the members to a host that has its own', async () => {

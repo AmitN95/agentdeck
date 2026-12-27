@@ -47,7 +47,7 @@ export function column({ pr, sessions, held }) {
   return held || pr?.state === 'draft' ? 'working' : 'idle'
 }
 
-export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens }) {
+export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
   const { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
@@ -72,7 +72,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     await pool.query('delete from board_keys where expires_at < now()')
     await pool.query(
       "insert into board_keys (hash, member_id, admin_hash, name, expires_at) values ($1, $2, $3, $4, now() + $5 * interval '1 second')",
-      [sha256(raw), who.id ?? null, who.id ? null : who.adminHash, who.name, seconds]
+      [sha256(raw), who.id ?? null, who.keyHash ?? who.adminHash ?? null, who.name, seconds]
     )
     return raw
   }
@@ -88,8 +88,9 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     if (!k) return null
     const who = { role: 'member', name: k.name, [link ? 'link' : 'board']: true }
     if (k.member_id) {
+      if (k.admin_hash && !(await keyStands(k.admin_hash))) return null
       const m = (await pool.query('select name from members where id = $1 and revoked_at is null', [k.member_id])).rows[0]
-      return m ? { ...who, id: k.member_id, name: m.name } : null
+      return m ? { ...who, id: k.member_id, name: m.name, ...(k.admin_hash && { keyHash: k.admin_hash }) } : null
     }
     // Made with the admin token: changing that token ends it.
     return adminTokens.some((t) => sha256(t) === k.admin_hash) ? { ...who, adminHash: k.admin_hash } : null

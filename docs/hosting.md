@@ -42,7 +42,9 @@ Only `pool` is required.
 | `pool` | Where everything is kept: `d1(binding)`, `await postgres({ url })`, or your own (below) |
 | `adminTokens` | The creator's tokens, 16 characters or more. Leave it out if your own sign-in names an owner |
 | `signIn(token)` | Your sign-in, asked about a bearer token AgentDeck does not know. Answers `{ id, name, role, owner }` or `null`. `id` is that person's row in `members`; `role` is `admin` or `member`; an `owner` can also change the team's settings |
+| `keyStands(hash)` | Whether your own token with this SHA-256 (hex) still signs somebody in. The agent, feed and board tokens a person makes are tied to the token they made them with, and end when this answers `false`. Without it they end when the person's row is revoked |
 | `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
+| `ticketsOnly` | `true` to list only sessions on a ticket, under the ticket: no title and no branch name is kept, and a session without a ticket is not kept at all. The computer's name stays while the session is listed, as the app tells its own sessions by it. A lesson a person or an agent saves keeps the title of the session it came from |
 | `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP |
 | `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk |
 | `attempts` | Counts wrong tokens per address: `{ limited(address), failed(address) }`. By default in memory, 30 a minute |
@@ -101,5 +103,6 @@ it at an empty test server, never at your team's. It expects AgentDeck's own mem
 
 - Serve it over HTTPS only. Tokens are the sign-in.
 - `signIn` decides who gets in. Answer `null` for anyone who has left, and never answer a wider role than the token has.
+- If your tokens can end or be revoked, give `keyStands` too, so what was made with one ends with it.
 - The board page sends its own strict `content-security-policy`. If your service adds headers to every answer, keep these.
 - Backups are yours: `server/backup.sh` is for the Docker server.
