@@ -295,7 +295,7 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | Session states, spawned agents, team activity | `src/shared/types.ts` (`sessionState`), `src/main/subagents.ts`, `src/main/activity.ts` |
 | Agents, models, Ollama | `src/main/commands.ts`, `src/main/agents.ts` |
 | Updates (announce, install on your click) | `src/main/updates.ts`, `src/main/self-update.ts` |
-| Parallel work: task queue, proposed subtasks, done check, overlaps, ports, recall | `src/main/orchestrator.ts`, `src/main/parallel.ts`, `src/main/ports.ts`, `src/renderer/src/Queue.tsx`, `src/renderer/src/AddTasks.tsx` |
+| Parallel work: task queue, proposed subtasks, swarm messages, done check, overlaps, ports, recall | `src/main/orchestrator.ts`, `src/main/parallel.ts`, `src/main/swarm.ts`, `src/main/ports.ts`, `src/renderer/src/Queue.tsx`, `src/renderer/src/AddTasks.tsx` |
 | Shared queues; new and published projects | `src/main/sharedqueue.ts`, `server/queues.mjs`, `scripts/e2e-queue.mjs` (`npm run e2e:queue`), `src/renderer/src/SharedQueues.tsx`, `src/main/projects.ts` |
 | Team board | `server/board.mjs`, `server/web/`, `scripts/e2e-board.mjs` (`npm run e2e:board`) |
 | Your own agents: definitions, run reports, private server copies | `src/shared/agents.ts`, `src/main/agent-hub.ts`, `src/renderer/src/Agents.tsx`, `server/agents.mjs` |

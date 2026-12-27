@@ -101,6 +101,11 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         onChange={(v) => set({ lessonsEverywhere: v })}
                       />
                     </section>
+                    <section aria-label="Swarm limits">
+                      <p className="setting-hint section-hint">A swarm (an agent and the workers it split a job between) pauses and asks you at either limit. 0 means no limit.</p>
+                      <label className="inline">Minutes <input type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                      <label className="inline">Tokens <input type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                    </section>
                     <UpdatesSection settings={settings} set={set} />
                   </>
                 )}

@@ -99,7 +99,7 @@ sessions.lessons = lessons
 // Initial context (preprompt and files) of each team and project, given to every new agent session.
 const initialContext = new InitialContext(join(HOME, 'initial'))
 sessions.initial = initialContext
-const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
+const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)), stop: (id) => sessions.pause(id), swarmPaused: (lead, limit) => notify({ kind: 'waiting', title: `Swarm paused: ${lead.title}`, body: `It reached its ${limit === 'time' ? 'time' : 'token'} limit. Allow more in the Task queue.`, command: sessionNote(lead, 'waiting').command }) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
 setInterval(() => void orchestrator.tick().catch((e) => logError(LOGS, 'orchestrator', e)), 5000).unref()
 ipcMain.handle('queue:get', () => orchestrator.queue())
 const projects = new Projects(join(HOME, 'projects.json'))
@@ -227,6 +227,11 @@ ipcMain.handle('github:issues', (_e, scope: string) => github.issues(scopeOf(sco
 ipcMain.handle('github:search-issues', (_e, query: string) => github.searchIssues(String(query ?? '').slice(0, 200)))
 ipcMain.handle('queue:approve', (_e, id: string) => orchestrator.approve(id))
 ipcMain.handle('queue:remove', (_e, id: string) => orchestrator.remove(id))
+ipcMain.handle('queue:swarm-allow', (_e, id: string) => orchestrator.allowMore(id))
+ipcMain.handle('swarm:list', () => orchestrator.views())
+ipcMain.handle('swarm:send', (_e, id: string, to: string, text: string) => orchestrator.say(id, String(to), String(text ?? '')))
+ipcMain.handle('swarm:pause', (_e, id: string) => orchestrator.pauseSwarm(id))
+ipcMain.handle('swarm:stop', (_e, id: string) => orchestrator.stopSwarm(id))
 ipcMain.handle('queue:pause', (_e, paused: boolean) => orchestrator.pause(paused === true))
 ipcMain.handle('sessions:recheck', (_e, id: string) => orchestrator.recheck(id))
 sessions.remoteDefault = () => settings.remoteControlDefault

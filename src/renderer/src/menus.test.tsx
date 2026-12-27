@@ -50,7 +50,7 @@ describe('the task queue', () => {
       queueRemove: vi.fn(async () => {})
     })
     render(<Queue sessions={[]} onOpen={() => {}} />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Clear 2 finished' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Clear finished' }))
     expect(api.queueRemove.mock.calls.map((c) => c[0])).toEqual(['one', 'two'])
   })
 })
