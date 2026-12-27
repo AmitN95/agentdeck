@@ -18,6 +18,11 @@ describe('ticket markdown', () => {
     expect(c.querySelector('a')!.getAttribute('href')).toBe('https://linear.app/x')
   })
 
+  it('leaves out template comments, and shows one that never closes', () => {
+    const { container: c } = render(<Markdown text={'a <!-- hidden\n--> b <!-- open'} />)
+    expect(c.textContent).toBe('a  b <!-- open')
+  })
+
   it('never reads a ticket as HTML, and follows web links only', () => {
     const { container: c } = render(<Markdown text={'<img src=x onerror=alert(1)> [run](javascript:alert(1)) [f](file:///etc/passwd)'} />)
     expect(c.querySelector('img, a')).toBeNull()

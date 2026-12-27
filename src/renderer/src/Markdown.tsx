@@ -29,10 +29,16 @@ function inline(text: string): ReactNode[] {
 
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(?:\[([ xX])\]\s+)?(.*)$/
 const BLOCK = /^(\s*```|#{1,6}\s|\s*>|\s*([-*+]|\d+[.)])\s|\s*\||\s*([-*_])(\s*\3){2,}\s*$)/
+/** A template's hidden notes are not part of the ticket. One left open is shown: it is text, never HTML. */
+const withoutComments = (text: string) => {
+  const [first, ...rest] = text.split('<!--')
+  return first + rest.map((part) => (part.includes('-->') ? part.slice(part.indexOf('-->') + 3) : `<!--${part}`)).join('')
+}
+
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim())
 
 export function Markdown({ text }: { text: string }) {
-  const lines = text.replace(/\r\n?/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split('\n')
+  const lines = withoutComments(text.replace(/\r\n?/g, '\n')).split('\n')
   const out: ReactNode[] = []
   let i = 0
   const take = (test: (l: string) => boolean) => {
