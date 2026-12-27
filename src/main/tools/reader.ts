@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { piEntries } from '../pi'
 
 /**
  * Reads what an agent did in a session from the transcript its CLI keeps on this computer. Nothing is uploaded and
@@ -201,7 +202,36 @@ export function parseCodex(content: string, worktree: string): Step[] {
 /** Parsed files, kept while their size and time are unchanged: a rescan reads only what grew. */
 const cache = new Map<string, { key: string; steps: Step[] }>()
 
-export function readSteps(file: string, worktree: string, agent: 'claude' | 'codex'): Step[] {
+export function parsePi(content: string, worktree: string): Step[] {
+  const rel = relativizer(worktree)
+  const steps: Step[] = []
+  const pending = new Map<string, Step>()
+  for (const { timestamp, message: m } of piEntries(content)) {
+    if (m!.role === 'assistant' && Array.isArray(m!.content)) {
+      for (const c of m!.content as { type?: string; id?: string; name?: string; arguments?: Record<string, unknown> }[]) {
+        if (c?.type !== 'toolCall') continue
+        const a = c.arguments ?? {}
+        const kind: Step['kind'] = c.name === 'bash' ? 'bash' : c.name === 'read' ? 'read' : c.name === 'edit' || c.name === 'write' ? 'edit' : 'other'
+        const raw = kind === 'bash' ? String(a.command ?? '') : kind === 'other' ? String(c.name) : String(a.path ?? '')
+        const step: Step = { kind, raw: rel(raw), ok: true, rejected: false, outTokens: 0, ms: 0, at: Date.parse(timestamp ?? '') || 0 }
+        steps.push(step)
+        pending.set(String(c.id), step)
+      }
+    } else if (m!.role === 'toolResult') {
+      const step = pending.get(String(m!.toolCallId))
+      if (!step) continue
+      pending.delete(String(m!.toolCallId))
+      const out = text(m!.content)
+      step.outTokens = tokens(out)
+      step.ms = m!.durationMs ?? Math.max(0, (Date.parse(timestamp ?? '') || 0) - step.at)
+      step.rejected = !!m!.isError && REJECTED.test(out.slice(0, 300))
+      step.ok = !m!.isError
+    }
+  }
+  return steps
+}
+
+export function readSteps(file: string, worktree: string, agent: 'claude' | 'codex' | 'pi'): Step[] {
   // One open handle for the check and the read, so the file measured is the file read.
   let fd: number
   try {
@@ -220,7 +250,7 @@ export function readSteps(file: string, worktree: string, agent: 'claude' | 'cod
   } finally {
     closeSync(fd)
   }
-  const steps = agent === 'claude' ? parseClaude(content, worktree) : parseCodex(content, worktree)
+  const steps = agent === 'claude' ? parseClaude(content, worktree) : agent === 'pi' ? parsePi(content, worktree) : parseCodex(content, worktree)
   cache.set(file, { key, steps })
   return steps
 }

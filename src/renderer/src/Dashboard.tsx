@@ -1,7 +1,8 @@
 import { Queue } from './Queue'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useMemo, useState } from 'react'
-import { AGENTS, WAIT_REASON, needsYou, sessionState, type ActivityEvent, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
+import { AtomicPanel, modelName } from './AtomicPanel'
+import { AGENTS, WAIT_REASON, needsYou, sessionState, type ActivityEvent, type AtomicChat, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
 
 /**
  * The overview: only what you would act on. What is waiting for you, what changed and needs review, who is on which
@@ -26,11 +27,13 @@ export function Dashboard({
   const [now, setNow] = useState(Date.now())
   const [ideas, setIdeas] = useState(0)
   const [feed, setFeed] = useState<ActivityEvent[]>([])
+  const [chats, setChats] = useState<AtomicChat[]>([])
   useEffect(() => {
     const load = () => (
       void window.api.insights().then(setInsights),
       void window.api.tools().then((v) => setIdeas(v.suggestions.length)),
-      void window.api.activity().then(setFeed)
+      void window.api.activity().then(setFeed),
+      void window.api.atomicChats().then(setChats)
     )
     load()
     const t = setInterval(() => (load(), setNow(Date.now())), 10_000)
@@ -48,7 +51,7 @@ export function Dashboard({
   const added = review.reduce((n, s) => n + changes[s.id].added, 0)
   const removed = review.reduce((n, s) => n + changes[s.id].removed, 0)
   const maxLines = Math.max(1, ...review.map((s) => changes[s.id].added + changes[s.id].removed))
-  const board = useMemo(() => buildBoard(sessions, teammates, insights, teamName), [sessions, teammates, insights, teams])
+  const board = useMemo(() => buildBoard(sessions, teammates, chats, insights, teamName), [sessions, teammates, chats, insights, teams])
 
   return (
     <div className="dash">
@@ -162,8 +165,8 @@ export function Dashboard({
                       key={e.id}
                       className={`person ${e.status} ${e.mine ? 'mine' : ''}`}
                       title={`${e.who}${e.remote ? ' (remote agent)' : ''}: ${e.title}`}
-                      onClick={() => e.mine && onOpen(e.id)}
-                      disabled={!e.mine}
+                      onClick={() => e.mine && !e.outside && onOpen(e.id)}
+                      disabled={!e.mine || e.outside}
                     >
                       <span className="avatar" style={{ background: hue(e.who) }}>
                         {initials(e.who)}
@@ -173,6 +176,7 @@ export function Dashboard({
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
                           {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {(e.reason && WAIT_REASON[e.reason]) || e.status}
+                          {e.from && ` · ${e.from}`}
                         </span>
                       </span>
                     </button>
@@ -181,6 +185,8 @@ export function Dashboard({
               </div>
             ))}
           </Panel>
+
+          {chats.length > 0 && <AtomicPanel chats={chats} onChange={setChats} hasTeam={!!teams?.teams.some((t) => t.id !== 'personal')} now={now} />}
 
           <Panel icon="bell" title="Team activity" note="Started and finished work, lessons, approved skills and tools, merged pull requests">
             {feed.length === 0 && <Empty>Nothing yet. What your team starts, finishes and shares shows up here as it happens.</Empty>}
@@ -310,10 +316,13 @@ interface BoardEntry {
   status: string
   mine: boolean
   remote: boolean
+  /** Lives in another app: there is nothing to open here. */
+  outside?: boolean
+  from?: string
 }
 
 /** Live sessions grouped by team and project; projects with the most people first. */
-function buildBoard(sessions: Session[], teammates: Presence[], insights: Insights | null, teamName: (id?: string) => string) {
+function buildBoard(sessions: Session[], teammates: Presence[], chats: AtomicChat[], insights: Insights | null, teamName: (id?: string) => string) {
   const map = new Map<string, { key: string; name: string; team: string; entries: BoardEntry[]; repo: string; teamId: string }>()
   const at = (teamId: string | undefined, repo: string) => {
     const key = `${teamId ?? 'personal'}:${repo}`
@@ -321,6 +330,8 @@ function buildBoard(sessions: Session[], teammates: Presence[], insights: Insigh
     return map.get(key)!
   }
   for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, mine: true, remote: false })
+  for (const c of chats)
+    if (c.repoKey && c.status !== 'exited') at(c.teamId, c.repoKey).entries.push({ id: `atomic-${c.id}`, who: 'You', title: c.title, status: c.status, mine: true, remote: false, outside: true, from: ['Atomic Chat', modelName(c.model)].filter(Boolean).join(' · ') })
   for (const t of teammates)
     at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, reason: t.reason, model: t.model, mine: false, remote: t.machine.startsWith('remote') })
   return [...map.values()]

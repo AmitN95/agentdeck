@@ -4,8 +4,16 @@
 
 - **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
   lessons, and one that changed the repository is sent back once until it saves a lesson or says there is none
-  (`save_lesson` / the new `no_lesson`). Claude Code, Ollama, Codex and Gemini CLI. A Settings switch does the same for
+  (`save_lesson` / the new `no_lesson`). Claude Code, Ollama, Codex, Gemini CLI and Atomic Chat. A Settings switch does the same for
   agents you start outside AgentDeck.
+- **Atomic Chat as an agent:** a session, a queued task or the supervisor runs Atomic Chat's own coding agent (inside
+  the app) on a model you downloaded there, with lessons and knowledge tools, metrics, search and handoff. Nothing to
+  set up: its Local API Server is used when on, and otherwise AgentDeck starts Atomic's engine on the model and stops
+  it afterwards.
+  Update the team server (or run `supabase/schema.sql` again) to list these sessions as Atomic Chat.
+- **Fix:** team servers refused Ollama sessions, so teammates did not see them.
+- **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
+  your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
 
 ## 0.13.1
 

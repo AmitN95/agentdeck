@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { staysInside } from '../safe-write'
 import { dirname, join } from 'node:path'
-import type { AgentId } from '../../shared/types'
+import { usesClaude, type AgentId } from '../../shared/types'
 import type { Extras } from '../commands'
 import { quoteArg, which } from '../platform'
 import { excludeInRepo } from '../git'
@@ -70,9 +70,15 @@ export class LessonsService {
   async pi(w: Who): Promise<Extras | null> {
     const runner = await this.runner()
     if (!runner) return null
+    return { flags: this.piFlags(), hint: HINT, env: { ...this.env(w), AGENTDECK_HOOK_RUNNER: JSON.stringify(runner) } }
+  }
+
+  /** Writes the Pi extension and returns the flag that loads it. */
+  private piFlags(): string {
     const file = join(this.mcpDir, 'pi-lessons.js')
+    mkdirSync(this.mcpDir, { recursive: true })
     writeFileSync(file, PI_EXTENSION)
-    return { flags: `-e ${quoteArg(file)}`, hint: HINT, env: { ...this.env(w), AGENTDECK_HOOK_RUNNER: JSON.stringify(runner) } }
+    return `-e ${quoteArg(file)}`
   }
 
   /** What tells the hooks whose session this is. */
@@ -97,6 +103,7 @@ export class LessonsService {
       if (!(await this.writeGeminiSettings(w.worktree, node, args, runner))) return null
       return { flags: '', hint: '', env }
     }
+    if (w.agent === 'atomic') return { flags: '', hint: HINT, env, ...(await this.pi(w)), mcp: { 'agentdeck-lessons': { command: node, args } } }
     if (w.agent === 'codex') {
       const toml = (v: unknown) => JSON.stringify(v)
       const hooks = runner ? ` ${codexFlags(runner)}` : ''
@@ -114,8 +121,13 @@ export class LessonsService {
 
   /** No `node` on this machine (Claude Code's native installer brings none): the app serves the tools itself. */
   private async overHttp(w: Who): Promise<Extras | null> {
-    if ((w.agent !== 'claude' && w.agent !== 'ollama') || !w.team) return null
+    if ((!usesClaude(w.agent) && w.agent !== 'atomic') || !w.team) return null
     const server = await this.http.register(w.team, { repo: w.repoKey, agent: w.agent, session: w.sessionId })
+    if (w.agent === 'atomic') {
+      startGate(w.teamDir, w.sessionId, w.worktree)
+      const stop = { url: server.url.replace(/\/mcp$/, '/stop'), headers: server.headers }
+      return { flags: this.piFlags(), hint: HINT, env: { AGENTDECK_STOP: JSON.stringify(stop) }, mcp: { 'agentdeck-lessons': { type: 'http', ...server } } }
+    }
     const file = this.sessionFile(w.sessionId)
     // The file holds this session's token: for this user only.
     writeFileSync(file, JSON.stringify({ mcpServers: { 'agentdeck-lessons': { type: 'http', ...server } } }, null, 2), { mode: 0o600 })

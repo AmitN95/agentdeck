@@ -10,7 +10,7 @@ import { warningCount, WorkNotices } from './WorkNotices'
 import { SetupCheck } from './Setup'
 import { SubAgents } from './SubAgents'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AGENTS, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
+import { AGENTS, usesClaude, usesLocalModel, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
 import { disposeTerminal, getTerminal, setTerminalTheme } from './terminals'
 import { Dashboard } from './Dashboard'
 import { StoppedNotice } from './StoppedNotice'
@@ -868,7 +868,7 @@ function NewSession({
   }, [])
 
   // A profile belongs to Claude Code (and Ollama, which runs it); a deleted one is forgotten.
-  const profile = agent === 'claude' || agent === 'ollama' ? profiles.find((p) => p.id === profileId) : undefined
+  const profile = usesClaude(agent) ? profiles.find((p) => p.id === profileId) : undefined
 
   // The models to offer, and the agent's default model.
   useEffect(() => {
@@ -877,7 +877,7 @@ function NewSession({
     if (agent === 'shell') return
     void window.api.models(agent).then((m) => {
       setModels(m)
-      if (agent === 'ollama') setModel((cur) => cur || m[0] || '')
+      if (usesLocalModel(agent)) setModel((cur) => cur || m[0] || '')
     })
   }, [agent, defaults])
   useEffect(() => {
@@ -1050,7 +1050,7 @@ function NewSession({
             {favorite === agent ? '★ Default' : '☆ Make default'}
           </button>
         </div>
-        {(agent === 'claude' || agent === 'ollama') && (
+        {usesClaude(agent) && (
           <ProfilePicker id="ns-profile" profiles={profiles} value={profileId} onChange={setProfileId} onManage={onManageProfiles} />
         )}
         {agent !== 'shell' && myAgents.length > 0 && (
@@ -1120,7 +1120,7 @@ function NewSession({
           {agent !== 'shell' && (
             <>
               <label htmlFor="ns-model">
-                Model <span className="optional">{agent === 'ollama' ? 'one Ollama has pulled' : `optional · empty is ${AGENTS[agent].label}'s default`}</span>
+                Model <span className="optional">{agent === 'ollama' ? 'one Ollama has pulled' : agent === 'atomic' ? 'one you have in Atomic Chat, empty is the newest' : `optional · empty is ${AGENTS[agent].label}'s default`}</span>
               </label>
               <div className="row field-row">
                 <input
@@ -1128,7 +1128,7 @@ function NewSession({
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   list="ns-models"
-                  placeholder={agent === 'ollama' ? 'qwen3-coder' : agent === 'claude' ? 'Default (or opus, sonnet, a model id)' : 'Default (or a model name)'}
+                  placeholder={usesLocalModel(agent) ? 'qwen3-coder' : agent === 'claude' ? 'Default (or opus, sonnet, a model id)' : 'Default (or a model name)'}
                   spellCheck={false}
                 />
                 <datalist id="ns-models">
@@ -1144,6 +1144,9 @@ function NewSession({
                   {(defaults[agent] ?? '') === model.trim() && model.trim() ? '★ Default' : '☆ Make default'}
                 </button>
               </div>
+              {agent === 'atomic' && installed?.atomic && models.length === 0 && (
+                <div className="muted">No model found. Download one in Atomic Chat.</div>
+              )}
               {agent === 'ollama' && installed?.ollama && models.length === 0 && (
                 <div className="muted">Ollama is not running or has no models. Start it, then: <code>ollama pull qwen3-coder</code></div>
               )}

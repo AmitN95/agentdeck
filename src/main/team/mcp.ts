@@ -152,9 +152,9 @@ export async function handle(team: Team, ctx: Context, msg: Rpc): Promise<unknow
   switch (msg.method) {
     case 'initialize': {
       const want = String((msg.params as { protocolVersion?: string } | undefined)?.protocolVersion ?? '')
-      // Claude Code is given the lessons by a hook. Others may not run one (not trusted yet), so their server says them.
+      // Claude Code is given the lessons by a hook, and Atomic Chat's agent by an extension. Others may not run one (not trusted yet), so their server says them.
       const lessons =
-        ctx.agent === 'claude' || ctx.agent === 'ollama'
+        ctx.agent === 'claude' || ctx.agent === 'ollama' || ctx.agent === 'atomic'
           ? ''
           : await Promise.resolve()
               .then(() => team.learnings(ctx.repo))

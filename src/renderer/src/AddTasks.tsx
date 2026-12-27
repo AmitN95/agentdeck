@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Icon } from './Icon'
 import { createPortal } from 'react-dom'
 import type { Consent, Person, SharedQueueView, SharedTask, TeamQueues } from '../../shared/sharedqueue'
-import { AGENTS, MODEL_NAME, type AgentId, type Project, type Settings } from '../../shared/types'
+import { AGENTS, MODEL_NAME, usesClaude, type AgentId, type Project, type Settings } from '../../shared/types'
 import { ModelPicker } from './ModelPicker'
 import { ProfilePicker } from './Profiles'
 import type { ProfileView } from '../../shared/profiles'
@@ -87,7 +87,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
         })
         await window.api.sharedQueueSave(team.teamId, { id: editing?.queue.id, name: name.trim(), repo: project!.key, members, tasks, started: go, share }, repo, { ...(share ? consent : { send: false, receive: false }), supervisor: consent.supervisor })
       } else {
-        const profile = agent === 'claude' || agent === 'ollama' ? profiles.find((p) => p.id === profileId) : undefined
+        const profile = usesClaude(agent) ? profiles.find((p) => p.id === profileId) : undefined
         const chosen = model || profile?.model || settings.agentModels[agent]
         await window.api.queueAdd(lines.map((l) => ({ repo, agent, ...(chosen && { model: chosen }), ...(profile && { profile: profile.id }), title: l.slice(0, 120), prompt: l })))
       }
@@ -139,7 +139,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
             <ModelPicker agent={agent} value={model} fallback={settings.agentModels[agent]} onChange={setModel} />
           </label>
         </div>
-        {!team && profiles.length > 0 && (agent === 'claude' || agent === 'ollama') && <ProfilePicker id="at-profile" profiles={profiles} value={profileId} onChange={setProfileId} />}
+        {!team && profiles.length > 0 && usesClaude(agent) && <ProfilePicker id="at-profile" profiles={profiles} value={profileId} onChange={setProfileId} />}
         {team && profileId && <p className="muted small">Tasks shared with teammates do not use your profile: it is yours only.</p>}
         </section>
 

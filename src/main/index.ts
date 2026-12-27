@@ -9,11 +9,15 @@ import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, saf
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
+import { atomicDown } from './atomic'
+import { availableModels, ensureModel, stopEngine } from './atomic-engine'
+import { askPi } from './pi'
 import { Projects } from './projects'
 import { SharedQueues, suggest } from './sharedqueue'
 import { Github } from './github'
 import { Inbox } from './inbox'
 import { Retro } from './retro'
+import { AtomicChoices, atomicChats, atomicProject, AtomicThreads, type AtomicProject, type Thread } from './atomic'
 import { askAgent, Supervisor } from './supervisor'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig } from '../shared/sharedqueue'
 import { releasesUrl, Updates } from './updates'
@@ -112,6 +116,13 @@ ipcMain.handle('queue:add', (_e, tasks: unknown) => {
 })
 const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
   ask: async (config, prompt) => {
+    if (config.agent === 'atomic') {
+      const pi = await resolveAgent('atomic')
+      if (!pi) throw new Error('Atomic Chat is not installed.')
+      const local = config.model ?? (await availableModels())[0]
+      if (!local) throw new Error(atomicDown())
+      return askPi(pi, local, await ensureModel(local), prompt)
+    }
     const claude = await resolveAgent('claude')
     if (!claude) throw new Error('Claude Code is not installed.')
     if (config.agent !== 'ollama') return askAgent(claude, config.model, prompt)
@@ -873,7 +884,42 @@ async function referenceNotes(): Promise<void> {
   await knowledge.importReferences(refs).catch(() => 0)
 }
 const oneLineText = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 1500)
+
+// Atomic Chat: conversations in another app, read from its folder on this computer.
+const atomicThreads = new AtomicThreads()
+const atomicChoices = new AtomicChoices(join(HOME, 'atomic.json'))
+/** A separate instance (AGENTDECK_HOME: tests, demos) never reads your real chats, only a folder it is given. */
+const readThreads = (): Thread[] => (process.env.AGENTDECK_HOME && !process.env.AGENTDECK_ATOMIC_DIR ? [] : atomicThreads.list())
+const atomicProjects = async (): Promise<AtomicProject[]> =>
+  (await projects.list(sessionRepos())).map((p) => ({ ...p, worktrees: join(WORKTREES, slug(basename(p.path))) }))
+async function listChats() {
+  const threads = readThreads()
+  if (!threads.length) return []
+  // The same team a session on that repository goes to, a single team from before several included.
+  return atomicChats(threads, await atomicProjects(), atomicChoices.all()).map((c) => (c.repoKey ? { ...c, teamId: teams.teamFor(c.repoKey, true) } : c))
+}
+const shareChats = async () => teams.publishChats(settings.atomicShare ? await listChats() : [])
+setInterval(() => void shareChats().catch(() => undefined), 30_000)
+ipcMain.handle('atomic:list', () => listChats())
+ipcMain.handle('atomic:assign', async (_e, id: string, path: string | null) => {
+  if (!readThreads().some((t) => t.id === id)) throw new Error('That conversation is gone.')
+  if (path && !(await atomicProjects()).some((p) => p.path === path)) throw new Error('Choose one of your projects.')
+  atomicChoices.set(id, path === null ? null : String(path))
+  void shareChats().catch(() => undefined)
+  return listChats()
+})
+
 const retro = new Retro(join(HOME, 'retro.json'), {
+  chats: async () => {
+    const threads = readThreads()
+    if (!threads.length) return []
+    const known = await atomicProjects()
+    const choices = atomicChoices.all()
+    return threads.flatMap((t) => {
+      const { project } = atomicProject(t, known, choices)
+      return project ? [{ file: t.file, repo: project.key }] : []
+    })
+  },
   repos: async () => {
     const open = sessions.list()
     return (await projects.list(sessionRepos())).map((p) => ({
@@ -971,6 +1017,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   settings = next
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
+  if (prev.atomicShare !== next.atomicShare) void shareChats().catch(() => undefined)
   if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
   if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
@@ -1014,7 +1061,7 @@ function reportDamage(): void {
   inbox.add({ kind: 'update', title: 'AgentDeck found damaged files', body: `${lines.join(' ')} If a session is missing, look under Settings, Backup & recovery.`, command: { type: 'settings', tab: 'data' } })
 }
 ipcMain.handle('agents', () => agentAvailability())
-ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'claude' ? CLAUDE_MODELS : []))
+ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'atomic' ? availableModels() : agent === 'claude' ? CLAUDE_MODELS : []))
 /** After any change to the set of teams: sync, and rebuild every session's LEARNINGS.md. */
 async function teamsChanged() {
   sessions.reassignOrphans()
@@ -1383,6 +1430,8 @@ app.whenReady().then(() => {
   void updates.setAuto(settings.autoUpdate)
   updates.schedule(settings.checkUpdates)
   createWindow()
+  // An engine left by a crash still holds its model in memory.
+  stopEngine()
   app.on('activate', () => showWindow())
 })
 app.on('second-instance', () => showWindow())
@@ -1393,6 +1442,7 @@ app.on('before-quit', () => {
   for (const s of sessions.list()) s.status = 'exited'
   void teams.publish(sessions.list())
   sessions.dispose()
+  stopEngine()
 })
 // SSH tunnels to remote team servers end with the app.
 app.on('will-quit', () => teams.close())

@@ -50,7 +50,7 @@ export interface Consent {
 }
 
 export interface SupervisorConfig {
-  agent: 'claude' | 'ollama'
+  agent: 'claude' | 'ollama' | 'atomic'
   model?: string
 }
 

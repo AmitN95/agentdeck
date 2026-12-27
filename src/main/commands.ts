@@ -1,9 +1,10 @@
 import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { MODEL_NAME, type AgentId } from '../shared/types'
+import { MODEL_NAME, usesClaude, type AgentId } from '../shared/types'
 import { CONTEXT_POINTER, CONTEXT_WAIT } from '../shared/context'
 import { invoke, quoteArg, quoteText } from './platform'
+import { hasPiConversation } from './pi'
 
 /**
  * Whether Claude Code saved a conversation for this folder. It keeps them in
@@ -61,6 +62,8 @@ export interface Extras {
   hint: string
   /** Variables the agent's process needs (its hooks read them). */
   env?: Record<string, string>
+  /** For an agent that reads its servers from a file rather than its command line (Atomic Chat's). */
+  mcp?: Record<string, unknown>
 }
 
 /**
@@ -77,9 +80,15 @@ export function agentCommand(agent: AgentId, bin: string, resume: boolean, cwd: 
   const lead = initial && (agent === 'codex' || agent === 'gemini') ? CONTEXT_POINTER : ''
   const message = lead ? (prompt ? `${lead}\n\n${prompt}` : `${lead} ${CONTEXT_WAIT}`) : prompt
   const first = message && !resume ? ` ${quoteText(message)}` : ''
-  if (agent === 'claude' || agent === 'ollama') {
-    const hint =
-      'Lessons from earlier sessions on this repo are in .agentdeck/LEARNINGS.md, tools made for it (if any) in .agentdeck/TOOLS.md, and team skills (if any) in .agentdeck/SKILLS.md. Read them before you start. The branch and pull request of this session, and what to do with them, are in .agentdeck-session.md.'
+  const hint =
+    'Lessons from earlier sessions on this repo are in .agentdeck/LEARNINGS.md, tools made for it (if any) in .agentdeck/TOOLS.md, and team skills (if any) in .agentdeck/SKILLS.md. Read them before you start. The branch and pull request of this session, and what to do with them, are in .agentdeck-session.md.'
+  if (agent === 'atomic') {
+    const text = [initial ? `${hint} ${CONTEXT_POINTER}` : hint, extras?.hint].filter(Boolean).join(' ')
+    const cont = resume && hasPiConversation(cwd) ? ' --continue' : ''
+    // "--": a first message that starts with a dash is still a message.
+    return `${base} --provider atomic${m}${cont}${extras?.flags ? ` ${extras.flags}` : ''} --append-system-prompt ${quoteText(text)}${first && ` --${first}`}`
+  }
+  if (usesClaude(agent)) {
     const cont = resume && hasClaudeConversation(cwd) ? ' --continue' : ''
     // Always with a name: --remote-control takes an optional value and would otherwise swallow the first message.
     const rc = agent === 'claude' && remote !== undefined ? ` --remote-control ${quoteText(remoteName(remote))}` : ''

@@ -1,5 +1,5 @@
 import type { Decision, Learning, Presence, LessonDetails } from '../../shared/types'
-import { http, type Claim, type TeamBackend } from './backend'
+import { acceptingOllama, http, type Claim, type TeamBackend } from './backend'
 
 /** A claim nobody has renewed for this long is anyone's (the schema's rule). */
 const CLAIM_MS = 24 * 3_600_000
@@ -50,7 +50,7 @@ export class CloudBackend implements TeamBackend {
 
   async addLearning(l: Learning, replace = false): Promise<void> {
     // Re-uploading a queued learning is harmless: the id is the primary key.
-    await this.call('learnings?on_conflict=id', 'POST', toDbLearning(l), 'resolution=ignore-duplicates')
+    await acceptingOllama([l], ([row]) => this.call('learnings?on_conflict=id', 'POST', toDbLearning(row!), 'resolution=ignore-duplicates'))
     // A restore that replaces changes what the project key may change: the text and the review status, never who wrote it.
     if (replace) await this.call(`learnings?id=eq.${encodeURIComponent(l.id)}`, 'PATCH', { text: l.text, status: l.status ?? null })
   }
@@ -85,18 +85,20 @@ export class CloudBackend implements TeamBackend {
   async upsertPresence(rows: Presence[]): Promise<void> {
     if (!rows.length) return
     const send = (body: unknown) => this.call('presence?on_conflict=id', 'POST', body, 'resolution=merge-duplicates')
-    // Every row has the same keys, as PostgREST requires.
-    let body: Record<string, unknown>[] = rows.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [], model: r.model ?? null }))
-    for (;;) {
-      try {
-        return void (await send(body))
-      } catch (e) {
-        // A project whose schema.sql predates a column: share everything else.
-        const missing = ['model', 'tickets'].find((column) => column in body[0] && (e as Error).message.includes(column))
-        if (!missing) throw e
-        body = body.map(({ [missing]: _, ...r }) => r)
+    await acceptingOllama(rows, async (accepted) => {
+      // Every row has the same keys, as PostgREST requires.
+      let body: Record<string, unknown>[] = accepted.map((r) => ({ ...toDbPresence(r), tickets: r.tickets ?? [], model: r.model ?? null }))
+      for (;;) {
+        try {
+          return void (await send(body))
+        } catch (e) {
+          // A project whose schema.sql predates a column: share everything else.
+          const missing = ['model', 'tickets'].find((column) => column in body[0] && (e as Error).message.includes(column))
+          if (!missing) throw e
+          body = body.map(({ [missing]: _, ...r }) => r)
+        }
       }
-    }
+    })
   }
 
   async listClaims(): Promise<Claim[]> {

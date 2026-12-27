@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { holderOf, type SharedQueue, type Supervision, type SupervisorConfig } from '../shared/sharedqueue'
-import { MODEL_NAME, type QueueTask } from '../shared/types'
+import { MODEL_NAME, usesClaude, type QueueTask } from '../shared/types'
 import { invoke, quoteArg, shellArgs, userShell } from './platform'
 
 /**
@@ -33,7 +33,7 @@ const fence = (name: string, text: string) => `<<<${name}\n${text.replaceAll('<<
 /** Only what can run without tools: Claude Code itself, or a local model behind it. */
 export const cleanSupervisor = (c: unknown): SupervisorConfig | undefined => {
   const { agent, model } = (c ?? {}) as Partial<SupervisorConfig>
-  if (agent !== 'claude' && agent !== 'ollama') return undefined
+  if (!agent || (!usesClaude(agent) && agent !== 'atomic')) return undefined
   return { agent, ...(typeof model === 'string' && MODEL_NAME.test(model) && { model }) }
 }
 

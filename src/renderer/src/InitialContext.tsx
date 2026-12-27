@@ -40,7 +40,7 @@ export function InitialContextPanel() {
           Initial context
         </h2>
         <span className="muted">
-          A standing preprompt and reference files for a team or a project. Every new session starts by reading them (Claude Code, Codex, Gemini, Ollama), from{' '}
+          A standing preprompt and reference files for a team or a project. Every new session starts by reading them (Claude Code, Codex, Gemini, Ollama, Atomic Chat), from{' '}
           <code>.agentdeck/INITIAL-CONTEXT.md</code>, kept out of git; your repository’s own <code>CLAUDE.md</code>, <code>AGENTS.md</code> and <code>GEMINI.md</code> are never touched.
         </span>
       </header>

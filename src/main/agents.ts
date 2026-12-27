@@ -1,8 +1,9 @@
-import { accessSync, constants, readdirSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { AGENTS, type AgentId } from '../shared/types'
 import { isWindows, userShell, which } from './platform'
+import { piBinaries } from './pi'
 
 const home = homedir()
 
@@ -68,6 +69,10 @@ export async function resolveAgent(agent: AgentId): Promise<string | null> {
     cache.set(agent, found)
     return found
   }
+  if (agent === 'atomic') {
+    // Its agent ships inside the app.
+    return piBinaries().find(existsSync) ?? null
+  }
   if (cache.has(agent)) return cache.get(agent)!
   const command = AGENTS[agent].command
   let found: string | null = null
@@ -91,5 +96,6 @@ export const INSTALL_HINT: Record<AgentId, string> = {
   codex: 'npm install -g @openai/codex',
   gemini: 'npm install -g @google/gemini-cli',
   ollama: 'Install Ollama from https://ollama.com and Claude Code (npm install -g @anthropic-ai/claude-code), then: ollama pull qwen3-coder',
+  atomic: 'Install Atomic Chat from https://atomic.chat, download a model and turn on its Local API Server',
   shell: ''
 }

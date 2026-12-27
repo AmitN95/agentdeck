@@ -17,6 +17,7 @@ export const ENFORCEMENT: Record<AgentId, 'hooks' | 'none'> = {
   ollama: 'hooks',
   codex: 'hooks', // Codex runs a new hook only after you trust it once (/hooks).
   gemini: 'hooks',
+  atomic: 'hooks', // Pi takes an extension instead of hooks (PI_EXTENSION).
   shell: 'none'
 }
 
@@ -140,11 +141,15 @@ export function setEverywhere(runner: Runner | null, env: NodeJS.ProcessEnv = pr
  * AGENTDECK_LESSONS in its environment.
  */
 export const PI_EXTENSION = `import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 export default function (pi) {
   const given = process.env.AGENTDECK_HOOK_RUNNER
-  if (!given) return
-  const { node, script, home } = JSON.parse(given)
+  // With no node on this computer there is no hook script: the lessons are the worktree's file, and the app answers.
+  const app = process.env.AGENTDECK_STOP
+  if (!given && !app) return
+  const { node, script, home } = given ? JSON.parse(given) : {}
   const run = (event, input) => {
     try {
       const out = execFileSync(node, [script, 'pi', event, '--home', home], { input: JSON.stringify(input), encoding: 'utf8', timeout: 30000 })
@@ -153,17 +158,35 @@ export default function (pi) {
       return null
     }
   }
+  const start = (event, ctx) => {
+    if (given) return run('start', { cwd: ctx.cwd, source: event.reason === 'reload' ? 'compact' : event.reason })?.hookSpecificOutput?.additionalContext ?? ''
+    try {
+      return readFileSync(join(process.env.AGENTDECK_CONTEXT, 'LEARNINGS.md'), 'utf8').slice(0, 8000)
+    } catch {
+      return ''
+    }
+  }
+  const stop = async (input) => {
+    if (given) return run('stop', input)
+    try {
+      const { url, headers } = JSON.parse(app)
+      const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(input), signal: AbortSignal.timeout(30000) })
+      return await res.json()
+    } catch {
+      return null
+    }
+  }
   let lessons = ''
   let asked = false
   pi.on('session_start', (event, ctx) => {
-    lessons = run('start', { cwd: ctx.cwd, source: event.reason === 'reload' ? 'compact' : event.reason })?.hookSpecificOutput?.additionalContext ?? ''
+    lessons = start(event, ctx)
   })
   pi.on('before_agent_start', (event) => {
     if (event.messageType === 'user') asked = false
     if (lessons) return { systemPrompt: event.systemPrompt + '\\n\\n' + lessons }
   })
-  pi.on('agent_before_settle', (event, ctx) => {
-    const out = run('stop', { cwd: ctx.cwd, stop_hook_active: asked })
+  pi.on('agent_before_settle', async (event, ctx) => {
+    const out = await stop({ cwd: ctx.cwd, stop_hook_active: asked })
     if (out?.decision !== 'block') return
     asked = true
     return { entries: [...event.entries, { type: 'custom_message', customType: 'agentdeck-lessons', content: out.reason, display: true }], continue: true }

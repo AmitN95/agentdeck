@@ -1,7 +1,7 @@
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'shell'
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'atomic' | 'shell'
 
 export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   claude: { label: 'Claude Code', command: 'claude' },
@@ -9,11 +9,15 @@ export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   gemini: { label: 'Gemini CLI', command: 'gemini' },
   // A local model from Ollama, driven by Claude Code's agent loop (Ollama speaks the Anthropic API).
   ollama: { label: 'Ollama (local)', command: 'claude' },
+  // Atomic Chat's own coding agent (Pi, inside the app), on the model its Local API Server serves.
+  atomic: { label: 'Atomic Chat', command: 'pi' },
   shell: { label: 'Shell', command: '' }
 }
 
 /** Agents whose conversations are Claude Code transcripts (metrics, search, handoff and tools read them). */
 export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama'
+/** A model served on this computer: one has to be chosen, and Claude's own aliases mean nothing to it. */
+export const usesLocalModel = (a: AgentId): boolean => a === 'ollama' || a === 'atomic'
 
 /** A model name an agent CLI accepts: opus, gpt-5-codex, qwen3-coder:30b, hf.co/org/model:Q4_K_M. */
 export const MODEL_NAME = /^\w[\w.:/@-]{0,99}$/
@@ -554,6 +558,31 @@ export interface QueueTask extends TaskProposal {
   error?: string
 }
 
+/** A conversation in the Atomic Chat app, which AgentDeck follows but did not start. */
+export interface AtomicChat {
+  id: string
+  title: string
+  /** The model that last replied, else the one the conversation is set to. */
+  model: string
+  /** The engine that ran it, such as llamacpp. */
+  provider: string
+  replies: number
+  /** Tokens the model wrote, over all replies. */
+  written: number
+  /** Tokens per second of the last reply; 0 when not recorded. */
+  speed: number
+  /** When something was last said. */
+  at: number
+  status: SessionStatus
+  /** The project was found from the folder the conversation worked in. */
+  auto: boolean
+  /** You said it belongs to no project. */
+  ignored: boolean
+  path?: string
+  repoKey?: string
+  teamId?: string
+}
+
 /** A repository you can start work on. */
 export interface Project {
   path: string
@@ -629,6 +658,8 @@ export interface Settings {
   notifyTools: boolean
   /** Send your token counts to your team server's board: you see yours per ticket, others only large totals (off by default). */
   shareTokens: boolean
+  /** Teammates see that you work in Atomic Chat, on the projects its conversations belong to (off by default). Never their titles. */
+  atomicShare: boolean
   /** Scheduled lessons backups into backupDir (empty: ~/Documents/AgentDeck backups). */
   backupSchedule: 'off' | 'daily' | 'weekly'
   backupDir: string
@@ -719,6 +750,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyLessons: true,
   notifyTools: false,
   shareTokens: false,
+  atomicShare: false,
   backupSchedule: 'off',
   backupDir: '',
   backupKeep: 30,
@@ -1051,6 +1083,10 @@ export interface Api {
   /** Opens the team server's board in the browser, signed in. */
   openBoard(teamId: string): Promise<void>
   teamPresence(): Promise<Presence[]>
+  /** Your Atomic Chat conversations of the last week, read from this computer. */
+  atomicChats(): Promise<AtomicChat[]>
+  /** The conversation's project folder; '' for "not a project", null to go by its folder again. */
+  atomicAssign(id: string, path: string | null): Promise<AtomicChat[]>
   learnings(id: string): Promise<Learning[]>
   /** Tells the agent about its new lessons, now or when it finishes its turn. */
   sendNews(id: string): Promise<void>
