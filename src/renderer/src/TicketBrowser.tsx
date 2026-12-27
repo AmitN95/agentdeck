@@ -2,7 +2,7 @@ import { useDialog } from './dialog'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ticketsOf, type Ticket, type TicketHolder, type TicketScope, type Session } from '../../shared/types'
-import { Icon } from './Icon'
+import { Icon, type IconName } from './Icon'
 import { Markdown } from './Markdown'
 import { QueueTickets } from './QueueTickets'
 import { arrange, NO_FILTERS, NO_PROJECT, PRIORITY, STATUSES, type TicketFilters, type TicketGroup, type TicketSort, type TicketSource } from './tickets'
@@ -31,6 +31,8 @@ const ago = (iso: string) => {
   const days = Math.floor((Date.now() - Date.parse(iso)) / 86_400_000)
   return Number.isNaN(days) ? '' : days < 1 ? 'today' : days < 30 ? `${days}d ago` : `${Math.floor(days / 30)}mo ago`
 }
+
+const STATE_ICON: Record<string, IconName> = { triage: 'alert', backlog: 'list', unstarted: 'issue', started: 'play', completed: 'check', canceled: 'close' }
 
 /** Open Linear tickets and GitHub issues: filter, search, sort, read one and start a session on it. */
 export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClose, onConnect }: {
@@ -250,16 +252,19 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
             ) : current ? (
               <>
                 <div className="ticket-kicker muted small">
-                  <span className={`ticket-state ${current.stateType}`} />
+                  <span className={`ticket-pill ${/review/i.test(current.state) ? 'review' : current.stateType}`}>
+                    <Icon name={STATE_ICON[current.stateType] ?? 'issue'} size={12} />{current.state}
+                  </span>
                   <span className="mono">{current.identifier}</span>
-                  <span>{current.state}</span>
-                  {current.updatedAt && <span className="ticket-when">updated {ago(current.updatedAt)}</span>}
+                  {current.updatedAt && <span className="ticket-when"><Icon name="clock" size={12} />updated {ago(current.updatedAt)}</span>}
                 </div>
                 <h3 dir="auto">{current.title}</h3>
                 <div className="ticket-facts">
-                  {current.priority > 0 && <span className={`ticket-priority p${current.priority}`}>{PRIORITY[current.priority]}</span>}
-                  <span>{current.mine ? 'Assigned to you' : current.assignee || 'Unassigned'}</span>
-                  {[current.team, current.project, ...(current.labels ?? [])].filter(Boolean).map((v, n) => <span key={n}>{v}</span>)}
+                  {current.priority > 0 && <span className={`ticket-priority p${current.priority}`} title="Priority"><Icon name={current.priority === 1 ? 'alert' : 'bolt'} size={12} />{PRIORITY[current.priority]}</span>}
+                  <span title="Assignee"><Icon name={current.mine || current.assignee ? 'person' : 'unassigned'} size={12} />{current.mine ? 'Assigned to you' : current.assignee || 'Unassigned'}</span>
+                  {current.team && <span title="Team"><Icon name="users" size={12} />{current.team}</span>}
+                  {current.project && <span title="Project"><Icon name="archive" size={12} />{current.project}</span>}
+                  {(current.labels ?? []).map((v) => <span key={v} title="Label"><Icon name="book" size={12} />{v}</span>)}
                 </div>
                 {holderOf(current) && (
                   <div className="warn" role="status">
@@ -274,8 +279,8 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
                   {current.description.trim() ? <Markdown text={current.description} /> : <p className="muted">No description.</p>}
                 </div>
                 <div className="row end ticket-actions">
-                  {current.url && <a href={current.url} target="_blank" rel="noreferrer">Open {source === 'github' ? 'on GitHub' : 'in Linear'}</a>}
-                  <button type="button" className="primary" onClick={() => start(current)}>{sessionFor(current) ? 'Open its session' : 'Start session'}</button>
+                  {current.url && <a href={current.url} target="_blank" rel="noreferrer"><Icon name="popout" size={12} /> Open {source === 'github' ? 'on GitHub' : 'in Linear'}</a>}
+                  <button type="button" className="primary" onClick={() => start(current)}><Icon name={sessionFor(current) ? 'terminal' : 'play'} size={12} /> {sessionFor(current) ? 'Open its session' : 'Start session'}</button>
                 </div>
               </>
             ) : (

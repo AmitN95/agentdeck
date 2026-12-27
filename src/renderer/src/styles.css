@@ -1029,7 +1029,9 @@ html[data-platform='darwin'] .popout { padding-top: 10px; }
 .ticket-row .mono { flex: none; font-size: 12px; color: var(--muted); }
 .ticket-row .ticket-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-state { flex: none; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--muted); }
-.ticket-state.started { border-color: var(--accent); background: var(--accent); }
+.ticket-state.started { border-color: var(--amber); background: var(--amber); }
+.ticket-state.unstarted { border-color: var(--accent); }
+.ticket-state.completed { border-color: var(--green); background: var(--green); }
 .ticket-state.backlog, .ticket-state.triage { border-style: dashed; }
 .ticket-priority { flex: none; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; }
 .ticket-priority.p1 { color: #e5534b; border-color: currentColor; }
@@ -1039,7 +1041,17 @@ html[data-platform='darwin'] .popout { padding-top: 10px; }
 .ticket-kicker { display: flex; align-items: center; gap: 8px; margin: 0; }
 .ticket-when { margin-inline-start: auto; }
 .ticket-facts { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--muted); }
-.ticket-facts > span { border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+.ticket-facts > span { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+.ticket-when { display: inline-flex; align-items: center; gap: 5px; }
+/* The status is the thing to see first: a filled pill in its own color. */
+.ticket-pill { --tone: var(--muted); display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 650; color: var(--tone); background: color-mix(in srgb, var(--tone) 18%, transparent); border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent); }
+.ticket-pill.unstarted { --tone: var(--accent); }
+.ticket-pill.started { --tone: var(--amber); }
+.ticket-pill.review { --tone: #a879e8; }
+.ticket-pill.completed { --tone: var(--green); }
+.ticket-pill.canceled { --tone: #e5534b; }
+.ticket-pill.triage { --tone: #e8793a; }
+.ticket-actions a, .ticket-actions button { display: inline-flex; align-items: center; gap: 6px; }
 /* The description scrolls; the title above and the actions below stay where they are. */
 .ticket-body { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); padding: 12px 2px 12px 0; }
 .ticket-actions { align-items: center; border-top: 1px solid var(--line); padding: 10px 0 14px; margin: 0; }

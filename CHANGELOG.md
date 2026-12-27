@@ -3,7 +3,8 @@
 ## Unreleased
 
 - **Easier-to-read tickets:** the description in Tickets is formatted (headings, lists, checkboxes, tables, code, links)
-  in a wider pane, with the title and **Start session** always in view.
+  in a wider pane, with the title and **Start session** always in view. The status is a colored pill, and the other
+  details have icons.
 
 ## 0.13.1
 
