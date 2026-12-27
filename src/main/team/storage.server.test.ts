@@ -5,9 +5,9 @@ import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: the team server is plain JavaScript
 import { teamServer } from '../../../server/core.mjs'
 // @ts-expect-error: the team server is plain JavaScript
-import { d1, DOCUMENTS, TIMES, toSqlite } from '../../../server/d1.mjs'
+import { d1, DOCUMENTS, renamed, TIMES, toSqlite } from '../../../server/d1.mjs'
 // @ts-expect-error: the team server is plain JavaScript
-import { openD1 } from '../../../scripts/team-test/d1.mjs'
+import { migrations, openD1 } from '../../../scripts/team-test/d1.mjs'
 
 const SERVER = join(import.meta.dirname, '../../../server')
 const OWNER = 'owner-token-0123456789'
@@ -43,6 +43,11 @@ describe('D1 storage', () => {
     expect(sorted(has)).toEqual(sorted(Object.fromEntries(Object.entries(wanted).map(([k, v]) => [k, Object.keys(v)]))))
   })
 
+  it('can be given its tables again, after a run that stopped halfway', () => {
+    const db = openD1()
+    for (const sql of migrations()) expect(() => db.exec(sql)).not.toThrow()
+  })
+
   it('reads every time as a date and every list and document as one', () => {
     const typed = (types: string[]) => Object.values(postgresTables()).flatMap((t) => Object.entries(t).filter(([, type]) => types.includes(type)).map(([name]) => name))
     expect(typed(['timestamptz']).filter((c) => !TIMES.has(c))).toEqual([])
@@ -63,6 +68,26 @@ describe('D1 storage', () => {
 
   it('refuses what only Postgres does, rather than failing on a team', () => {
     for (const sql of ["select * from t where a ilike 'x'", 'select left(a, 3) from t', "select now() - make_interval(mins => $1)", "select a::numeric from t", "select interval '1 week'"]) expect(() => toSqlite(sql)).toThrow(/not something both databases do/)
+  })
+
+  it('keeps some tables under other names, for a database that has its own', async () => {
+    const tables = { agent_tokens: 'deck_tokens', members: 'deck_members' }
+    const db = openD1(':memory:', (sql: string) => renamed(sql, tables))
+    const server = teamServer({ pool: d1(db, { tables }), adminTokens: [OWNER] })
+    const call = async (path: string, token: string, body?: object) => {
+      const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }))
+      return { status: r.status, body: await r.json() }
+    }
+    const { token } = (await call('/v1/members', OWNER, { name: 'Rowan' })).body
+    const agent = (await call('/v1/agent-token', token, {})).body.token
+    expect((await call('/v1/whoami', token)).body.name).toBe('Rowan')
+    expect((await call('/v1/claims', agent)).status).toBe(200)
+    const { results } = await db.prepare("select name from sqlite_master where type = 'table'").all()
+    const names = results.map((r: { name: string }) => r.name)
+    expect(names).toEqual(expect.arrayContaining(['deck_tokens', 'deck_members', 'agent_defs']))
+    expect(names).not.toEqual(expect.arrayContaining(['members']))
+    expect(() => renamed('select 1', { members: 'x; y' })).toThrow('not a table name')
+    expect(renamed('select team_members, member from members', tables)).toBe('select team_members, member from deck_members')
   })
 
   it('writes several statements together or not at all', async () => {
@@ -205,7 +230,10 @@ describe('hosting the team server', () => {
     await call('POST', '/v1/savers', { id: 'rtk', on: true })
     await call('GET', '/v1/whoami', undefined, 'wrong-token')
     expect(onAnswer.mock.calls.map(([c]) => [c.method, c.path, c.status, c.who?.name])).toEqual([['POST', '/v1/savers', 200, 'admin'], ['GET', '/v1/whoami', 401, undefined]])
-    expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(/owner-token|wrong-token/)
+    const run = (name: string, args: object) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    await call('POST', '/mcp', [run('save_lesson', { project: 'github.com/a/b', text: 'A private lesson' }), run('no-such-tool', {}), { jsonrpc: '2.0', id: 2, method: 'tools/list' }])
+    expect(onAnswer.mock.lastCall![0]).toMatchObject({ path: '/mcp', tools: ['save_lesson'], status: 200 })
+    expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(/owner-token|wrong-token|private lesson/)
   })
 
   it('hands the webhook to the host, and does not wait for it', async () => {

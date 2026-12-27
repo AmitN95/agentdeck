@@ -51,10 +51,21 @@ function given(v) {
   return v
 }
 
-/** `db`: a D1 database (a Worker's binding). */
-export function d1(db) {
+/** The SQL with some tables under other names: `{ agent_defs: 'team_agent_defs' }`. For the queries here and for a host's copy of migrations/d1/. */
+export function renamed(sql, tables = {}) {
+  const names = Object.keys(tables)
+  if (!names.length) return sql
+  for (const name of [...names, ...Object.values(tables)]) if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`${name} is not a table name`)
+  return sql.replace(new RegExp(`\\b(?:${names.join('|')})\\b`, 'g'), (name) => tables[name])
+}
+
+/**
+ * `db`: a D1 database (a Worker's binding).
+ * `tables`: other names for some of the tables, for a database that already has a table (or a rule) with one of ours.
+ */
+export function d1(db, { tables } = {}) {
   const statement = ([text, params = []]) => {
-    const s = db.prepare(toSqlite(text))
+    const s = db.prepare(renamed(toSqlite(text), tables))
     return params.length ? s.bind(...params.map(given)) : s
   }
   const answer = ([text], { results, meta }) => {

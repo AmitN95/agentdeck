@@ -3,7 +3,7 @@
 // index.mjs hosts it on Node and Postgres (Docker, and every cloud in deploy/); docs/hosting.md says how to host it elsewhere.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
-import { mcp } from './mcp.mjs'
+import { mcp, toolsAsked } from './mcp.mjs'
 import { normalizeRule, refusal, RepoRules, ruleSql, underOwner } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
@@ -246,7 +246,8 @@ export function failedSignIns(max = 30) {
  * pages: the board's page, { '/board': { type, text } }.
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
- * onAnswer({ who, method, path, status }): told about each answered request, for a host's own audit log.
+ * onAnswer({ who, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
+ *   agent asked for over MCP, by name.
  */
 export function teamServer({
   pool,
@@ -939,7 +940,9 @@ export function teamServer({
         if (!who) return send(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer realm="agentdeck"' })
         // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
-        const [status, out] = await handleMcp(await body(req), who, req.headers)
+        const asked = await body(req)
+        call.tools = toolsAsked(asked)
+        const [status, out] = await handleMcp(asked, who, req.headers)
         return out === undefined ? { status, headers: {} } : send(status, out)
       }
       const asked = `${req.method} ${url.pathname}`

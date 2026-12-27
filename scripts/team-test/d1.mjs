@@ -7,10 +7,10 @@ import { DatabaseSync } from 'node:sqlite'
 const MIGRATIONS = join(import.meta.dirname, '../../server/migrations/d1')
 export const migrations = () => readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().map((f) => readFileSync(join(MIGRATIONS, f), 'utf8'))
 
-/** file: where to keep it (memory by default). A new one gets the tables. */
-export function openD1(file = ':memory:') {
+/** file: where to keep it (memory by default). A new one gets the tables; `edit` changes their SQL first. */
+export function openD1(file = ':memory:', edit = (sql) => sql) {
   const db = new DatabaseSync(file)
-  if (!db.prepare("select 1 from sqlite_master where name = 'learnings'").get()) for (const sql of migrations()) db.exec(sql)
+  if (!db.prepare("select 1 from sqlite_master where name = 'learnings'").get()) for (const sql of migrations()) db.exec(edit(sql))
   const changes = () => db.prepare('select total_changes() as n').get().n
   const run = ({ sql, params }) => {
     const before = changes()

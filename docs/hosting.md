@@ -31,6 +31,9 @@ export default {
 The package is not on npm yet: take the `server/` folder of a release tag, unchanged. On Workers, turn on the
 `nodejs_compat` flag (the server uses `node:crypto` and `node:buffer`) and apply `server/migrations/d1/` as D1 migrations.
 
+When the database already has a table with one of these names, give ours another: `d1(env.DB, { tables: { members:
+'deck_members' } })`, and write your copy of the migrations with `renamed(sql, tables)`, which `d1.mjs` exports.
+
 `server/index.mjs` is the full example: the same call with Postgres, a port and a timer.
 
 ## What the host gives it
@@ -50,7 +53,7 @@ Only `pool` is required.
 | `attempts` | Counts wrong tokens per address: `{ limited(address), failed(address) }`. By default in memory, 30 a minute |
 | `webhookUrl`, `webhookSecret` | [The webhook](events.md) |
 | `background(promise)` | Work that outlives its request. On Workers, pass `waitUntil` |
-| `onAnswer({ who, method, path, status })` | Told about each answered request, for your own audit log. Never holds the token |
+| `onAnswer({ who, method, path, tools, status })` | Told about each answered request, for your own audit log. `tools` names what an agent asked for over MCP, never what it sent. Never holds the token |
 | `onError(error)` | An unexpected error; `console.error` by default |
 
 `signIn` and `onAnswer` may be asynchronous, and the answer waits for them.

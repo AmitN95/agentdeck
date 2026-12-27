@@ -158,6 +158,10 @@ const TOOLS = [
   }
 ]
 
+/** The tools a request asks to run, by name. Never what was given to them. */
+export const toolsAsked = (body) =>
+  (Array.isArray(body) ? body : [body]).flatMap((m) => (m?.method === 'tools/call' && TOOLS.some((t) => t.name === m.params?.name) ? [m.params.name] : []))
+
 class ToolError extends Error {}
 
 const ok = (text, structured) => ({ content: [{ type: 'text', text }], ...(structured ? { structuredContent: structured } : {}) })

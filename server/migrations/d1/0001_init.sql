@@ -1,9 +1,10 @@
 -- The team server's tables on Cloudflare D1 (SQLite). The same tables and columns as schema.sql, which says what each is for;
 -- src/main/team/storage.server.test.ts fails when they differ.
 -- Ids and times are text (times as 2026-01-01T00:00:00.000Z, so they sort), lists and documents are JSON text.
--- D1 applies each file once: a later change to the schema is a new numbered file here, never an edit to this one.
+-- Every statement can run twice, so a file that stopped halfway can be applied again. A later change to the schema is a new
+-- numbered file here, never an edit to this one.
 
-create table learnings (
+create table if not exists learnings (
   id          text primary key,
   repo        text not null,
   text        text not null check (length(text) <= 4000),
@@ -15,9 +16,9 @@ create table learnings (
   meta        text,
   author_id   text
 );
-create index learnings_repo on learnings (repo, created_at);
+create index if not exists learnings_repo on learnings (repo, created_at);
 
-create table presence (
+create table if not exists presence (
   id          text primary key,
   repo        text not null,
   user_name   text not null,
@@ -32,9 +33,9 @@ create table presence (
   reason      text,
   model       text
 );
-create index presence_repo on presence (repo, updated_at);
+create index if not exists presence_repo on presence (repo, updated_at);
 
-create table members (
+create table if not exists members (
   id          text primary key,
   name        text not null,
   token_hash  text not null unique,
@@ -43,7 +44,7 @@ create table members (
   role        text not null default 'member' check (role in ('admin', 'member'))
 );
 
-create table skills (
+create table if not exists skills (
   id          text primary key,
   name        text not null,
   description text not null,
@@ -55,9 +56,9 @@ create table skills (
   decided_by  text,
   decided_at  text
 );
-create index skills_name on skills (name, status);
+create index if not exists skills_name on skills (name, status);
 
-create table team_tools (
+create table if not exists team_tools (
   id          text primary key,
   repo_key    text not null,
   repo_name   text not null,
@@ -73,15 +74,15 @@ create table team_tools (
   decided_by  text,
   decided_at  text
 );
-create index team_tools_name on team_tools (repo_key, name, status);
+create index if not exists team_tools_name on team_tools (repo_key, name, status);
 
-create table repo_rules (
+create table if not exists repo_rules (
   pattern     text primary key,
   created_by  text not null,
   created_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-create table initial_context (
+create table if not exists initial_context (
   id          text primary key,
   scope       text not null,
   mode        text not null check (mode in ('extend', 'replace')),
@@ -94,9 +95,9 @@ create table initial_context (
   decided_by  text,
   decided_at  text
 );
-create index initial_context_scope on initial_context (scope, status);
+create index if not exists initial_context_scope on initial_context (scope, status);
 
-create table decisions (
+create table if not exists decisions (
   id          text primary key,
   repo        text not null,
   kind        text not null check (kind in ('suggested', 'saved', 'approved', 'edited', 'rejected', 'removed', 'decision')),
@@ -109,34 +110,34 @@ create table decisions (
   session     text,
   created_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-create index decisions_repo on decisions (repo, created_at);
-create trigger decisions_no_update before update on decisions
+create index if not exists decisions_repo on decisions (repo, created_at);
+create trigger if not exists decisions_no_update before update on decisions
 begin
   select raise(abort, 'the decision history is append-only');
 end;
-create trigger decisions_no_delete before delete on decisions
+create trigger if not exists decisions_no_delete before delete on decisions
 begin
   select raise(abort, 'the decision history is append-only');
 end;
 
-create table team_settings (
+create table if not exists team_settings (
   key         text primary key,
   value       text not null
 );
 
-create table team_savers (
+create table if not exists team_savers (
   id          text primary key,
   enabled_by  text not null,
   enabled_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-create table team_queues (
+create table if not exists team_queues (
   id          text primary key,
   owner       text not null,
   doc         text not null,
   updated_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-create table team_queue_replies (
+create table if not exists team_queue_replies (
   queue_id    text not null references team_queues (id) on delete cascade,
   member      text not null,
   answer      text not null check (answer in ('approved', 'declined')),
@@ -145,14 +146,14 @@ create table team_queue_replies (
   reports     text not null default '{}',
   primary key (queue_id, member)
 );
-create table team_queue_claims (
+create table if not exists team_queue_claims (
   queue_id    text not null references team_queues (id) on delete cascade,
   task_id     text not null,
   member      text not null,
   primary key (queue_id, task_id)
 );
 
-create table ticket_claims (
+create table if not exists ticket_claims (
   ticket      text primary key,
   repo        text not null,
   member      text not null,
@@ -163,7 +164,7 @@ create table ticket_claims (
   renewed_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
-create table work_events (
+create table if not exists work_events (
   seq         integer primary key autoincrement,
   at          text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   type        text not null,
@@ -179,9 +180,9 @@ create table work_events (
   reason      text,
   model       text
 );
-create index work_events_at on work_events (at);
+create index if not exists work_events_at on work_events (at);
 
-create table agent_tokens (
+create table if not exists agent_tokens (
   token_hash  text primary key,
   member_id   text references members (id) on delete cascade,
   admin_hash  text,
@@ -189,9 +190,9 @@ create table agent_tokens (
   created_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   kind        text not null default 'agent'
 );
-create index agent_tokens_member on agent_tokens (member_id);
+create index if not exists agent_tokens_member on agent_tokens (member_id);
 
-create table agent_defs (
+create table if not exists agent_defs (
   owner       text not null,
   id          text not null,
   def         text not null,
@@ -199,7 +200,7 @@ create table agent_defs (
   primary key (owner, id)
 );
 
-create table profile_defs (
+create table if not exists profile_defs (
   owner       text not null,
   id          text not null,
   def         text not null,
@@ -207,7 +208,7 @@ create table profile_defs (
   primary key (owner, id)
 );
 
-create table session_work (
+create table if not exists session_work (
   session     text primary key,
   repo        text not null,
   member      text not null,
@@ -218,9 +219,9 @@ create table session_work (
   tokens      text,
   updated_at  text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
-create index session_work_recent on session_work (updated_at);
+create index if not exists session_work_recent on session_work (updated_at);
 
-create table board_keys (
+create table if not exists board_keys (
   hash        text primary key,
   member_id   text,
   admin_hash  text,
@@ -228,7 +229,7 @@ create table board_keys (
   expires_at  text not null
 );
 
-create table lesson_given (
+create table if not exists lesson_given (
   session     text not null,
   lesson      text not null references learnings (id) on delete cascade,
   ticket      text not null,
@@ -240,4 +241,4 @@ create table lesson_given (
   given_at    text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   primary key (session, ticket, lesson)
 );
-create index lesson_given_lesson on lesson_given (lesson);
+create index if not exists lesson_given_lesson on lesson_given (lesson);
