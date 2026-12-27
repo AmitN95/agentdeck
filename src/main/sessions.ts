@@ -63,7 +63,8 @@ import { copyIncluded } from './worktree-files'
 import { freeSlot, portEnv } from './ports'
 import { CHECK_LOG, SUBTASKS_FILE, TEAMWORK_FILE, BOARD_FILE, type Host } from './orchestrator'
 import { agentCommand, remoteName, ollamaEnv, ollamaModels } from './commands'
-import { atomicDown, atomicEnv, atomicModels } from './atomic'
+import { atomicDown, atomicModels } from './atomic'
+import { preparePi } from './pi'
 
 export class SessionManager extends EventEmitter {
   private sessions: Session[] = loadSessions()
@@ -664,7 +665,12 @@ export class SessionManager extends EventEmitter {
     session.slot ??= freeSlot(this.sessions)
     const setup = this.setups.get(session.id)
     this.setups.delete(session.id)
-    const local = session.agent === 'ollama' ? ollamaEnv() : session.agent === 'atomic' ? await atomicEnv(session.model) : {}
+    const local: Record<string, string> =
+      session.agent === 'ollama'
+        ? ollamaEnv()
+        : session.agent === 'atomic'
+          ? { PI_CODING_AGENT_DIR: await preparePi(session.worktree, session.model ?? '', { ...extras?.mcp, ...lessonExtras?.mcp }), PI_OFFLINE: '1' }
+          : {}
     // A login shell gives the agent the same PATH the user has in their terminal.
     const proc = pty.spawn(userShell(), shellArgs(setup ? withSetup(setup, cmd) : cmd), {
       name: 'xterm-256color',
@@ -692,7 +698,7 @@ export class SessionManager extends EventEmitter {
     proc.onData((data) => {
       live.backlog = (live.backlog + data).slice(-BACKLOG_LIMIT)
       this.emit('data', session.id, data)
-      if (usesClaude(session.agent) && onlyDecoration(data)) return
+      if ((usesClaude(session.agent) || session.agent === 'atomic') && onlyDecoration(data)) return
       live.said = (live.said + data).slice(-20_000)
       live.lastOutput = Date.now()
       if (session.status !== 'running') {

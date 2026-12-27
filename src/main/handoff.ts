@@ -23,7 +23,7 @@ export const WRAP_UP =
   'done, what is in progress, and the very next step.'
 
 /** The command that ends each agent's interactive session cleanly (it saves its conversation first). */
-export const EXIT_COMMAND: Record<AgentId, string> = { claude: '/exit', ollama: '/exit', atomic: '/exit', codex: '/quit', gemini: '/quit', shell: 'exit' }
+export const EXIT_COMMAND: Record<AgentId, string> = { claude: '/exit', ollama: '/exit', atomic: '/quit', codex: '/quit', gemini: '/quit', shell: 'exit' }
 
 /** A permission or choice prompt on screen: typed text would answer it, so it is dismissed (Esc) first. */
 /**

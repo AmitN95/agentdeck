@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { usesClaude, type Session, type SearchHit } from '../shared/types'
 import { claudeFiles, codexFiles } from './tools/reader'
-import { claudeRecap, codexRecap } from './metrics'
+import { claudeRecap, codexRecap, piRecap } from './metrics'
+import { piFiles } from './pi'
 
 /**
  * Search across sessions: what you asked, what agents answered (their transcripts on this computer) and, for any
@@ -14,7 +15,7 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_
 const cache = new Map<string, { size: number; said: { who: 'you' | 'agent'; text: string }[] }>()
 
 /** Everything said in a transcript, you and the agent, oldest first. */
-function said(file: string, agent: 'claude' | 'codex') {
+function said(file: string, agent: 'claude' | 'codex' | 'pi') {
   let content: string
   try {
     content = readFileSync(file, 'utf8')
@@ -26,7 +27,7 @@ function said(file: string, agent: 'claude' | 'codex') {
   const out: { who: 'you' | 'agent'; text: string }[] = []
   // The recap parsers keep only the last report; run them per line to keep every message.
   for (const line of content.split('\n')) {
-    const r = agent === 'claude' ? claudeRecap(line) : codexRecap(line)
+    const r = agent === 'claude' ? claudeRecap(line) : agent === 'pi' ? piRecap(line) : codexRecap(line)
     for (const a of r.asks) out.push({ who: 'you', text: a })
     if (r.lastReport) out.push({ who: 'agent', text: r.lastReport })
   }
@@ -56,6 +57,7 @@ export function searchSessions(sessions: Session[], query: string, backlog: (id:
       // Newest messages first: they are usually what you are looking for.
       for (const f of files) for (const m of [...said(f, usesClaude(s.agent) ? 'claude' : 'codex')].reverse()) look(m.who, m.text)
     }
+    if (s.agent === 'atomic') for (const f of piFiles(s.worktree)) for (const m of [...said(f, 'pi')].reverse()) look(m.who, m.text)
     if (found.length < 3) look('terminal', backlog(s.id).replace(ANSI, ''))
     if (found.length) hits.push({ id: s.id, matches: found })
   }

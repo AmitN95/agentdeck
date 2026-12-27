@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readFileSync } from 'node:fs'
 import { usesClaude, type Session, type SessionMetrics, type TokenCounts } from '../shared/types'
 import { claudeFiles, codexFiles } from './tools/reader'
+import { piEntries, piFiles } from './pi'
 
 /**
  * What a session's agent did, read from its own transcript on this computer: turns, tool calls, tokens and how full
@@ -121,6 +122,43 @@ export function parseCodexUsage(content: string): Usage {
   return u
 }
 
+export function parsePiUsage(content: string): Usage {
+  const u = empty()
+  for (const { message: m } of piEntries(content)) {
+    if (m!.role === 'user') u.turns++
+    if (m!.role !== 'assistant') continue
+    if (Array.isArray(m!.content)) u.toolCalls += m!.content.filter((c) => c?.type === 'toolCall').length
+    if (!m!.usage) continue
+    const used = { input: num(m!.usage.input), output: num(m!.usage.output), cacheRead: num(m!.usage.cacheRead), cacheWrite: num(m!.usage.cacheWrite) }
+    u.tokens = plus(u.tokens, used)
+    count(u, m!.model, used)
+    u.context = used.input + used.cacheRead + used.cacheWrite
+    if (m!.model) u.model = m!.model
+  }
+  return u
+}
+
+export function piRecap(content: string): Recap {
+  const asks: string[] = []
+  let lastReport = ''
+  for (const { message: m } of piEntries(content)) {
+    const c = m!.content
+    const said = (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => String(x.text ?? '')).join('\n') : '').trim()
+    if (!said) continue
+    if (m!.role === 'user') asks.push(said)
+    if (m!.role === 'assistant') lastReport = said
+  }
+  return { asks, lastReport }
+}
+
+/** Each agent's transcripts for a session, and how to read them; null when it keeps none. */
+function transcripts(s: Session) {
+  if (usesClaude(s.agent)) return { files: claudeFiles(s.worktree), usage: parseClaudeUsage, recap: claudeRecap }
+  if (s.agent === 'codex') return { files: codexFiles([s.worktree], s.createdAt - 60_000).get(s.worktree) ?? [], usage: parseCodexUsage, recap: codexRecap }
+  if (s.agent === 'atomic') return { files: piFiles(s.worktree), usage: parsePiUsage, recap: piRecap }
+  return null
+}
+
 function add(a: Usage, b: Usage): Usage {
   const byModel = { ...a.byModel }
   for (const [model, t] of Object.entries(b.byModel ?? {})) byModel[model] = plus(byModel[model], t)
@@ -137,10 +175,9 @@ function add(a: Usage, b: Usage): Usage {
 }
 
 export function sessionMetrics(s: Session): SessionMetrics | null {
-  if (!usesClaude(s.agent) && s.agent !== 'codex') return null
-  const files =
-    usesClaude(s.agent) ? claudeFiles(s.worktree) : (codexFiles([s.worktree], s.createdAt - 60_000).get(s.worktree) ?? [])
-  const parse = usesClaude(s.agent) ? parseClaudeUsage : parseCodexUsage
+  const kept = transcripts(s)
+  if (!kept) return null
+  const { files, usage: parse } = kept
   const sorted = files
     .map((f) => ({ f, at: mtime(f) }))
     .sort((a, b) => a.at - b.at)
@@ -222,8 +259,9 @@ export function codexRecap(content: string): Recap {
 
 /** The latest conversation's recap for a session, or null when its agent keeps no transcript. */
 export function sessionRecap(s: Session): Recap | null {
-  if (!usesClaude(s.agent) && s.agent !== 'codex') return null
-  const files = usesClaude(s.agent) ? claudeFiles(s.worktree) : (codexFiles([s.worktree], s.createdAt - 60_000).get(s.worktree) ?? [])
+  const kept = transcripts(s)
+  if (!kept) return null
+  const { files, recap } = kept
   const latest = files.map((f) => ({ f, at: mtime(f) })).sort((a, b) => b.at - a.at)[0]?.f
   if (!latest) return { asks: [], lastReport: '' }
   let content = ''
@@ -232,7 +270,7 @@ export function sessionRecap(s: Session): Recap | null {
   } catch {
     return { asks: [], lastReport: '' }
   }
-  return usesClaude(s.agent) ? claudeRecap(content) : codexRecap(content)
+  return recap(content)
 }
 
 /**

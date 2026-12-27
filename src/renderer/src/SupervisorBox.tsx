@@ -15,7 +15,7 @@ export function SupervisorBox({ value, tasks, onChange }: { value?: SupervisorCo
           <select aria-label="Supervisor" value={value.agent} onChange={(e) => onChange({ agent: e.target.value as SupervisorConfig['agent'] })}>
             <option value="claude">Claude Code</option>
             <option value="ollama">Ollama (local)</option>
-            <option value="atomic">Atomic Chat (local)</option>
+            <option value="atomic">Atomic Chat</option>
           </select>
           <ModelPicker agent={value.agent} value={value.model ?? ''} onChange={(model) => onChange({ agent: value.agent, ...(model && { model }) })} />
         </div>

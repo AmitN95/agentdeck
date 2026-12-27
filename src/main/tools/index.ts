@@ -8,6 +8,7 @@ import { SAVER_COMMANDS, SAVER_IDS, SAVERS, saverInfo, saversMarkdown, saversOf,
 import { detect, type SessionLog } from './detect'
 import { sha256 } from './hash'
 import { claudeFiles, codexFiles, readSteps } from './reader'
+import { piFiles } from '../pi'
 
 /** Suggestions shown per project at a time: few and specific, like notifications. */
 export const PER_PROJECT = 2
@@ -115,7 +116,7 @@ export class ToolFinder {
   /** Reads the transcripts of every session AgentDeck started (archived ones too) and finds the patterns. */
   scan(): ToolsView {
     for (const s of this.sessions())
-      if (usesClaude(s.agent) || s.agent === 'codex')
+      if (usesClaude(s.agent) || s.agent === 'codex' || s.agent === 'atomic')
         this.state.known[s.id] = { worktree: s.worktree, title: s.title, agent: s.agent, repoKey: s.repoKey, createdAt: s.createdAt }
     const ids = Object.keys(this.state.known).sort((a, b) => this.state.known[b].createdAt - this.state.known[a].createdAt)
     for (const id of ids.slice(KNOWN_LIMIT)) delete this.state.known[id]
@@ -128,8 +129,8 @@ export class ToolFinder {
     )
     const logs: SessionLog[] = []
     for (const [sessionId, k] of known) {
-      const files = usesClaude(k.agent) ? claudeFiles(k.worktree) : (codex.get(k.worktree) ?? [])
-      const steps = files.flatMap((f) => readSteps(f, k.worktree, usesClaude(k.agent) ? 'claude' : 'codex')).sort((a, b) => a.at - b.at)
+      const files = usesClaude(k.agent) ? claudeFiles(k.worktree) : k.agent === 'atomic' ? piFiles(k.worktree) : (codex.get(k.worktree) ?? [])
+      const steps = files.flatMap((f) => readSteps(f, k.worktree, usesClaude(k.agent) ? 'claude' : k.agent === 'atomic' ? 'pi' : 'codex')).sort((a, b) => a.at - b.at)
       if (steps.length) logs.push({ sessionId, title: k.title, agent: k.agent, repoKey: k.repoKey, steps })
     }
     const skip = new Set([...this.state.dismissed, ...this.state.accepted.map((t) => t.id)])

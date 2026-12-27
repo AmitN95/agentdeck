@@ -168,7 +168,7 @@ export function Profiles() {
           </header>
         </article>
       ))}
-      <p className="muted tools-foot">Profiles work with Claude Code, Ollama and Atomic Chat, add to your normal setup, and are yours only.</p>
+      <p className="muted tools-foot">Profiles work with Claude Code and Ollama, add to your normal setup, and are yours only.</p>
       {editing && <Editor initial={editing} teams={teams} onClose={() => setEditing(null)} onSaved={(v) => (setView(v), setEditing(null))} />}
       {restoring && (
         <Restore {...restoring} onClose={() => setRestoring(null)} onRestore={(ids) => void run(window.api.restoreProfiles(restoring.teamId, ids), (v) => (setView(v), setRestoring(null)))} />

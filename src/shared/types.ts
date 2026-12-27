@@ -9,13 +9,13 @@ export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   gemini: { label: 'Gemini CLI', command: 'gemini' },
   // A local model from Ollama, driven by Claude Code's agent loop (Ollama speaks the Anthropic API).
   ollama: { label: 'Ollama (local)', command: 'claude' },
-  // The same, with the model served by Atomic Chat's Local API Server.
-  atomic: { label: 'Atomic Chat (local)', command: 'claude' },
+  // Atomic Chat's own coding agent (Pi, inside the app), on the model its Local API Server serves.
+  atomic: { label: 'Atomic Chat', command: 'pi' },
   shell: { label: 'Shell', command: '' }
 }
 
 /** Agents whose conversations are Claude Code transcripts (metrics, search, handoff and tools read them). */
-export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama' || a === 'atomic'
+export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama'
 /** A model served on this computer: one has to be chosen, and Claude's own aliases mean nothing to it. */
 export const usesLocalModel = (a: AgentId): boolean => a === 'ollama' || a === 'atomic'
 

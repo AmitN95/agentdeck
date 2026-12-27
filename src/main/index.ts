@@ -9,7 +9,8 @@ import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, saf
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
-import { atomicDown, atomicEnv, atomicModels } from './atomic'
+import { atomicDown, atomicModels } from './atomic'
+import { askPi } from './pi'
 import { Projects } from './projects'
 import { SharedQueues, suggest } from './sharedqueue'
 import { Github } from './github'
@@ -114,13 +115,15 @@ ipcMain.handle('queue:add', (_e, tasks: unknown) => {
 })
 const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
   ask: async (config, prompt) => {
-    const claude = await resolveAgent('claude')
-    if (!claude) throw new Error('Claude Code is not installed.')
     if (config.agent === 'atomic') {
+      const pi = await resolveAgent('atomic')
+      if (!pi) throw new Error('Atomic Chat is not installed.')
       const local = config.model ?? (await atomicModels())[0]
       if (!local) throw new Error(atomicDown())
-      return askAgent(claude, local, prompt, await atomicEnv(local))
+      return askPi(pi, local, prompt)
     }
+    const claude = await resolveAgent('claude')
+    if (!claude) throw new Error('Claude Code is not installed.')
     if (config.agent !== 'ollama') return askAgent(claude, config.model, prompt)
     const model = config.model ?? (await ollamaModels())[0]
     if (!model) throw new Error('Ollama has no models, or is not running.')

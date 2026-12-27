@@ -102,6 +102,7 @@ export class KnowledgeService {
       if (!(await this.writeGeminiSettings(w.worktree, node, args))) return null
       return { flags: '', hint: '' }
     }
+    if (w.agent === 'atomic') return { flags: '', hint, mcp: { 'agentdeck-knowledge': { command: node, args } } }
     if (w.agent === 'codex') {
       const toml = (v: unknown) => JSON.stringify(v)
       return {

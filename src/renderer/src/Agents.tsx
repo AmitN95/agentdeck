@@ -254,7 +254,7 @@ function Editor({
           </label>
         ))}
         <p className="muted">
-          Claude Code and Gemini CLI hold the agent to these tools. Codex has no per-agent tool limit, and Ollama and Atomic Chat follow Claude Code.
+          Claude Code and Gemini CLI hold the agent to these tools. Codex has no per-agent tool limit, and Ollama follows Claude Code.
         </p>
       </fieldset>
       <label htmlFor="ag-scope">Use it in</label>

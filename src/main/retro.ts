@@ -6,7 +6,8 @@ import type { RetroCandidate, RetroPlan, RetroState } from '../shared/types'
 import { atomicConversation } from './atomic'
 import { findSecret, oneLine } from './knowledge/note'
 import type { Context, Vault } from './knowledge/vault'
-import { claudeRecap, codexRecap } from './metrics'
+import { claudeRecap, codexRecap, piRecap } from './metrics'
+import { piFiles } from './pi'
 import { codexFiles } from './tools/reader'
 
 /**
@@ -38,7 +39,7 @@ export interface RetroDeps {
 
 interface Source {
   file: string
-  agent: 'claude' | 'codex' | 'atomic'
+  agent: 'claude' | 'codex' | 'atomic' | 'pi'
   repo: string
   at: number
   size: number
@@ -100,6 +101,7 @@ function sources(repos: RetroRepo[], chats: { file: string; repo: string }[]): S
       }
     }
     for (const files of codexFiles([r.path, ...r.live], 0).values()) for (const f of files) add(f, 'codex', r.key)
+    for (const w of [r.path, ...r.live]) for (const f of piFiles(w)) add(f, 'pi', r.key)
   }
   for (const c of chats) add(c.file, 'atomic', c.repo)
   return [...found.values()].sort((a, b) => b.at - a.at)
@@ -110,7 +112,7 @@ export function conversation(content: string, agent: Source['agent']): string {
   if (agent === 'atomic') return atomicConversation(content)
   const out: string[] = []
   for (const line of content.split('\n')) {
-    const r = agent === 'claude' ? claudeRecap(line) : codexRecap(line)
+    const r = agent === 'claude' ? claudeRecap(line) : agent === 'pi' ? piRecap(line) : codexRecap(line)
     for (const [who, text, min] of [...r.asks.map((a) => ['You', a, 1] as const), ['Agent', r.lastReport, 200] as const]) {
       if (text.length < min || findSecret(text)) continue
       out.push(`${who}: ${text.length > 2500 ? `${text.slice(0, 2500)}…` : text}`)

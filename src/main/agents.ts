@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { AGENTS, type AgentId } from '../shared/types'
 import { isWindows, userShell, which } from './platform'
-import { atomicDataDir } from './atomic'
+import { piBinaries } from './pi'
 
 const home = homedir()
 
@@ -70,8 +70,8 @@ export async function resolveAgent(agent: AgentId): Promise<string | null> {
     return found
   }
   if (agent === 'atomic') {
-    // Atomic Chat serves the model. It counts as installed once it has written its data folder.
-    return existsSync(atomicDataDir()) ? resolveAgent('claude') : null
+    // Its agent ships inside the app.
+    return piBinaries().find(existsSync) ?? null
   }
   if (cache.has(agent)) return cache.get(agent)!
   const command = AGENTS[agent].command
@@ -96,6 +96,6 @@ export const INSTALL_HINT: Record<AgentId, string> = {
   codex: 'npm install -g @openai/codex',
   gemini: 'npm install -g @google/gemini-cli',
   ollama: 'Install Ollama from https://ollama.com and Claude Code (npm install -g @anthropic-ai/claude-code), then: ollama pull qwen3-coder',
-  atomic: 'Install Atomic Chat from https://atomic.chat and Claude Code (npm install -g @anthropic-ai/claude-code), then download a model and turn on its Local API Server',
+  atomic: 'Install Atomic Chat from https://atomic.chat, download a model and turn on its Local API Server',
   shell: ''
 }

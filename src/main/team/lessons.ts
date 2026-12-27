@@ -64,6 +64,7 @@ export class LessonsService {
       if (!(await this.writeGeminiSettings(w.worktree, node, args))) return null
       return { flags: '', hint: '' }
     }
+    if (w.agent === 'atomic') return { flags: '', hint: HINT, mcp: { 'agentdeck-lessons': { command: node, args } } }
     if (w.agent === 'codex') {
       const toml = (v: unknown) => JSON.stringify(v)
       return {
@@ -78,8 +79,9 @@ export class LessonsService {
 
   /** No `node` on this machine (Claude Code's native installer brings none): the app serves the tools itself. */
   private async overHttp(w: Who): Promise<Extras | null> {
-    if (!usesClaude(w.agent) || !w.team) return null
+    if ((!usesClaude(w.agent) && w.agent !== 'atomic') || !w.team) return null
     const server = await this.http.register(w.team, { repo: w.repoKey, agent: w.agent, session: w.sessionId })
+    if (w.agent === 'atomic') return { flags: '', hint: HINT, mcp: { 'agentdeck-lessons': { type: 'http', ...server } } }
     const file = this.sessionFile(w.sessionId)
     // The file holds this session's token: for this user only.
     writeFileSync(file, JSON.stringify({ mcpServers: { 'agentdeck-lessons': { type: 'http', ...server } } }, null, 2), { mode: 0o600 })
