@@ -10,6 +10,12 @@
   and they are told of new messages when idle. A subtask is done only once its work is committed, and the proposer is
   asked to merge the branches. It pauses and asks you at a time or token limit (Settings → General). Open a swarm from the Task queue to read its messages, write to it, pause or stop it.
 
+## 0.13.1
+
+- **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or
+  secret is missing), `checks` (tests or CI are failing) or `dependency` (waiting for other work). Update the team
+  server to keep them; an older server drops them.
+
 ## 0.13.0
 
 - **Why a session is waiting:** remote agents and sessions listed by the hook reporter can say `approval`, `question`

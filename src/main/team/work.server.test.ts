@@ -27,7 +27,9 @@ describe('work events', () => {
   })
 
   it('keeps a waiting reason from the fixed set, and only while waiting', () => {
-    expect(['approval', 'question', 'error'].map((r) => reasonOf('waiting', r))).toEqual(['approval', 'question', 'error'])
+    const all = ['approval', 'question', 'error', 'access', 'checks', 'dependency']
+    expect(all.map((r) => reasonOf('waiting', r))).toEqual(all)
+    expect(all.map((r) => reasonOf('running', r))).toEqual(all.map(() => null))
     expect([reasonOf('waiting', 'rm -rf /'), reasonOf('waiting', ['error']), reasonOf('waiting', undefined), reasonOf('running', 'error')]).toEqual([null, null, null, null])
   })
 

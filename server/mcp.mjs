@@ -30,7 +30,7 @@ const repo = {
   description: 'The project: its git remote URL (`git remote get-url origin`) or host/owner/name, e.g. github.com/acme/shop.'
 }
 const sessionId = { type: 'string', description: 'The id start_session returned.' }
-const reason = { type: 'string', enum: REASONS, description: 'Only with status waiting: why. Leave it out if unsure.' }
+const reason = { type: 'string', enum: REASONS, description: 'Only with status waiting: why. approval: a person must allow something. question: a person must answer. error: your turn failed. access: a login, permission or secret is missing. checks: tests or CI are failing and you cannot fix them. dependency: other work has to finish first. Leave it out if unsure.' }
 const model = { type: 'string', maxLength: 100, description: 'The model you run on, e.g. claude-opus-5-6. Send it again if it changes; leave it out if unknown.' }
 const ttl = {
   type: 'integer',

@@ -172,7 +172,7 @@ export function Dashboard({
                         <span className="person-title">{e.title}</span>
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
-                          {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {e.reason ? WAIT_REASON[e.reason] : e.status}
+                          {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {(e.reason && WAIT_REASON[e.reason]) || e.status}
                         </span>
                       </span>
                     </button>

@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto'
 export const MAX_LISTED = 200
 
 /** Why a session waits, when its agent can say. A fixed set, so it can never carry text. */
-export const REASONS = ['approval', 'question', 'error']
+export const REASONS = ['approval', 'question', 'error', 'access', 'checks', 'dependency']
 /** The reason to keep: one of the set, and only while waiting. Anything else is dropped, not refused. */
 export const reasonOf = (status, reason) => (status === 'waiting' && REASONS.includes(reason) ? reason : null)
 
