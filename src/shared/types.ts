@@ -1265,8 +1265,8 @@ export interface WorkReport {
 
 /** One running session, published so teammates see who is working on what. */
 /** Why a teammate's session waits, when its agent said. */
-export type WaitReason = 'approval' | 'question' | 'error'
-export const WAIT_REASON: Record<WaitReason, string> = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error' }
+export type WaitReason = 'approval' | 'question' | 'error' | 'access' | 'checks' | 'dependency'
+export const WAIT_REASON: Record<WaitReason, string> = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error', access: 'missing access', checks: 'blocked by failing checks', dependency: 'waiting for other work' }
 
 export interface Presence {
   id: string

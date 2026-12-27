@@ -956,6 +956,11 @@ if (process.env.SKIP_DOCKER) {
       await call('update_session', { session_id: sid, status: 'waiting', title: 'Deps bump: needs review', reason: 'question' })
       await call('update_session', { session_id: sid })
       check((await desk.presence([key])).find((p) => p.id === sid)?.reason === 'question', 'mcp: the reason stays while the session waits')
+      for (const why of ['access', 'checks', 'dependency']) {
+        await call('update_session', { session_id: sid, status: 'waiting', reason: why })
+        check((await desk.presence([key])).find((p) => p.id === sid)?.reason === why, `mcp: an agent can say it is blocked (${why})`)
+      }
+      await call('update_session', { session_id: sid, status: 'waiting', reason: 'question' })
       const updated = (await desk.presence([key])).find((p) => p.id === sid)
       check(updated?.status === 'waiting' && updated.reason === 'question' && updated.title === 'Deps bump: needs review', 'mcp: status and title updates sync to the app')
       check((await call('list_sessions', { repo: key })).structuredContent.sessions.some((s: { session_id: string }) => s.session_id === sid), 'mcp: list_sessions includes it')
