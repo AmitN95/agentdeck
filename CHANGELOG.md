@@ -15,6 +15,10 @@
 - **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
   your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
 
+- **Easier-to-read tickets:** the description in Tickets is formatted (headings, lists, checkboxes, tables, code, links)
+  in a wider pane, with the title and **Start session** always in view. The status is a colored pill, and the other
+  details have icons.
+
 ## 0.13.1
 
 - **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or
