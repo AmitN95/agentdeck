@@ -65,7 +65,7 @@ export function choose(rows, about) {
     .slice(0, GIVE_MAX)
 }
 
-export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets }) {
+export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid }) {
   const str = (v, name, max) => {
     const out = line(v, max)
     if (!out) throw new HttpError(400, `invalid ${name}`)
@@ -103,17 +103,19 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
   /** What a lesson was worth, said for one your own session was given. */
   async function mark(who, { lesson, mark: said, session }) {
     if (!MARKS.has(said)) throw new HttpError(400, 'mark is helped, not_needed or wrong')
+    const id = uid(lesson, 'lesson')
+    if (session !== undefined && session !== null && typeof session !== 'string') throw new HttpError(400, 'invalid session')
     const { rows } = await pool.query(
       // One mark is about one piece of work: the latest one that was given the lesson.
       `update lesson_given set mark = $3, kept = false where lesson = $1 and (session, ticket) = (
          select session, ticket from lesson_given where lesson = $1 and member = $2 and ($4::text is null or session = $4)
            and given_at > now() - interval '30 days' order by given_at desc limit 1)
        returning ticket, repo`,
-      [lesson, ownerOf(who), said, session ?? null]
+      [id, ownerOf(who), said, session ?? null]
     )
     if (!rows.length) throw new HttpError(404, 'no session of yours was given that lesson')
     // No name and no session: a mark is about the lesson, not about who said so.
-    await log.record('lesson.marked', { repo: rows[0].repo, user: '', session: '', agent: 'mcp', tickets: [rows[0].ticket], lessons: [lesson], mark: said })
+    await log.record('lesson.marked', { repo: rows[0].repo, user: '', session: '', agent: 'mcp', tickets: [rows[0].ticket], lessons: [id], mark: said })
     return { ok: true }
   }
 

@@ -7,6 +7,7 @@ import { quoteArg, which } from '../platform'
 import { excludeInRepo } from '../git'
 import { installMcpScript } from '../mcpscript'
 import { LessonsHttp } from './http'
+import { setAtomicRunner, writeAtomicPackage } from './atomic-package'
 import { startGate } from './gate'
 import { claudeHooks, claudePlugin, codexFlags, ENFORCEMENT, geminiHooks, mergeHooks, PI_EXTENSION, setEverywhere, type Everywhere, type Runner } from './hooks'
 import type { Team } from './index'
@@ -60,10 +61,20 @@ export class LessonsService {
 
   /** Puts the lesson hooks in (or out of) each agent's own settings, for sessions started outside AgentDeck. */
   async everywhere(on: boolean, env?: NodeJS.ProcessEnv, userHome?: string): Promise<Everywhere[]> {
-    if (!on) return setEverywhere(null, env, userHome)
+    if (!on) {
+      setAtomicRunner(this.home, null)
+      return setEverywhere(null, env, userHome)
+    }
     const runner = await this.runner()
     if (!runner) throw new Error('This needs Node.js on your PATH, to run the hooks.')
+    setAtomicRunner(this.home, runner)
+    writeAtomicPackage(this.home)
     return setEverywhere(runner, env, userHome)
+  }
+
+  /** The folder to import into Atomic Chat (atomic-package.ts), as this version writes it. */
+  atomicPackage(): string {
+    return writeAtomicPackage(this.home)
   }
 
   /** What Pi (Atomic Chat's agent) loads to follow the same rule, or null. */

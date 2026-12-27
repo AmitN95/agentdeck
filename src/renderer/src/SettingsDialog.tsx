@@ -11,17 +11,18 @@ import { LinearSection } from './Linear'
 const isMac = window.api.platform === 'darwin'
 const MOD = isMac ? '⌘' : 'Ctrl+'
 
-type TabId = 'general' | 'notifications' | 'connections' | 'data' | 'appearance' | 'accessibility'
-const TABS: { id: TabId; label: string; icon: 'gear' | 'bell' | 'link' | 'archive' | 'appearance' | 'accessibility' }[] = [
+type TabId = 'general' | 'notifications' | 'connections' | 'data' | 'appearance' | 'accessibility' | 'updates'
+const TABS: { id: TabId; label: string; icon: 'gear' | 'bell' | 'link' | 'archive' | 'appearance' | 'accessibility' | 'download' }[] = [
   { id: 'general', label: 'General', icon: 'gear' },
   { id: 'notifications', label: 'Notifications', icon: 'bell' },
   { id: 'connections', label: 'Connections', icon: 'link' },
   { id: 'data', label: 'Backup & recovery', icon: 'archive' },
   { id: 'appearance', label: 'Appearance', icon: 'appearance' },
-  { id: 'accessibility', label: 'Accessibility', icon: 'accessibility' }
+  { id: 'accessibility', label: 'Accessibility', icon: 'accessibility' },
+  { id: 'updates', label: 'Updates', icon: 'download' }
 ]
 
-/** Settings: General (login, menu bar / tray), Appearance (theme, text size) and Accessibility, each its own tab. Changes apply at once. */
+/** Settings: General (login, menu bar / tray), Appearance (theme, text size), Accessibility and Updates, each its own tab. Changes apply at once. */
 export function SettingsDialog({ settings, initialTab, onClose }: { settings: Settings; initialTab?: TabId; onClose: () => void }) {
   const [login, setLogin] = useState<LoginSupport | null>(null)
   const [importing, setImporting] = useState<ImportPreview | null>(null)
@@ -100,16 +101,35 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         checked={settings.lessonsEverywhere}
                         onChange={(v) => set({ lessonsEverywhere: v })}
                       />
+                      {settings.lessonsEverywhere && (
+                        <p className="setting-hint">
+                          For agent tasks inside the Atomic Chat app, add this folder there once: Agent packages → Add package. Not used in Plan Mode or secure projects.{' '}
+                          <button type="button" onClick={() => window.api.showAtomicPackage()}>
+                            Show the folder
+                          </button>
+                        </p>
+                      )}
                     </section>
                     <section aria-label="Swarm limits">
-                      <p className="setting-hint section-hint">A swarm (an agent and the workers it split a job between) pauses and asks you at either limit. 0 means no limit.</p>
-                      <label className="inline">Minutes <input type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} /></label>
-                      <label className="inline">Tokens <input type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                      <label className="setting">
+                        <span className="setting-text">
+                          <span className="setting-label">Swarm time limit (minutes)</span>
+                          <span className="setting-hint">A swarm, an agent and the workers it split a job between, pauses and asks you after this long. 0 means no limit.</span>
+                        </span>
+                        <input className="setting-number" aria-label="Swarm time limit (minutes)" type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
+                      <label className="setting">
+                        <span className="setting-text">
+                          <span className="setting-label">Swarm token limit</span>
+                          <span className="setting-hint">It also pauses after this many tokens, counted for Claude Code and Codex. 0 means no limit.</span>
+                        </span>
+                        <input className="setting-number" aria-label="Swarm token limit" type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} />
+                      </label>
                     </section>
-                    <UpdatesSection settings={settings} set={set} />
                   </>
                 )}
 
+                {tab === 'updates' && <UpdatesSection settings={settings} set={set} />}
                 {tab === 'notifications' && (
                   <section aria-label="Notifications">
                     <p className="setting-hint section-hint">Sent while AgentDeck is in the background. Click one to jump to it. Focus and Do Not Disturb still apply.</p>
@@ -250,7 +270,7 @@ function Choice<T extends string>(props: { label: string; hint?: string; value: 
   )
 }
 
-/** Settings → Updates: the version, whether it updates itself, and the one button that fits. */
+/** The Updates tab: the version, whether it updates itself, and the one button that fits. */
 function UpdatesSection({ settings, set }: { settings: Settings; set: (p: Partial<Settings>) => void }) {
   const [u, setU] = useState<UpdateStatus | null>(null)
   useEffect(() => {

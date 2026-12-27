@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 type Repos = {
   normalizeRule: (s: string) => string | null
   accepts: (rules: string[], key: string) => boolean
-  ruleSql: (rules: string[]) => { exact: string[]; like: string[] }
+  ruleSql: (rules: string[]) => { exact: string[]; owners: string[] }
 }
 const load = async (): Promise<Repos> => (await import('../../../server/repos.mjs' as string)) as Repos
 
@@ -27,8 +27,8 @@ describe("the team server's repository rules", () => {
     expect(accepts(['github.com/acme/shop'], 'github.com/acme/shop2')).toBe(false)
   })
 
-  it('turns owner rules into LIKE patterns with _ and % taken literally', async () => {
+  it('turns owner rules into prefixes, so _ and % in a name match only themselves', async () => {
     const { ruleSql } = await load()
-    expect(ruleSql(['github.com/acme/shop', 'github.com/my_org/*'])).toEqual({ exact: ['github.com/acme/shop'], like: ['github.com/my\\_org/_%'] })
+    expect(ruleSql(['github.com/acme/shop', 'github.com/my_org/*'])).toEqual({ exact: ['github.com/acme/shop'], owners: ['github.com/my_org/'] })
   })
 })

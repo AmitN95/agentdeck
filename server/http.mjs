@@ -1,0 +1,21 @@
+// A team server (core.mjs) behind Node's own HTTP server.
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+
+export const listen = (team, port, ready) =>
+  createServer(async (req, res) => {
+    try {
+      const { status, headers, body } = await team.handle(req, { address: req.socket.remoteAddress })
+      res.writeHead(status, headers)
+      res.end(body)
+    } catch (e) {
+      console.error(e)
+      res.destroy()
+    }
+  }).listen(port, ready)
+
+const PAGES = [['/board', 'board.html', 'text/html'], ['/board.js', 'board.js', 'text/javascript'], ['/board.css', 'board.css', 'text/css'], ['/mark.svg', 'mark.svg', 'image/svg+xml']]
+
+/** The board's page, read from web/. It holds no data: everything it shows comes from the API, with the reader's own sign-in. */
+export const boardPages = () =>
+  Object.fromEntries(PAGES.map(([path, file, type]) => [path, { type: `${type}; charset=utf-8`, text: readFileSync(new URL(`./web/${file}`, import.meta.url), 'utf8') }]))

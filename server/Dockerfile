@@ -6,13 +6,13 @@ RUN npm ci --omit=dev
 
 # Run: plain Alpine with only the Node binary and the app. No npm, npx or corepack (not needed to run, and they
 # bring their own dependencies); Alpine packages get their latest security fixes.
-FROM alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 RUN apk upgrade --no-cache && apk add --no-cache libstdc++ \
  && addgroup -g 1000 node && adduser -u 1000 -G node -s /bin/sh -D node
 COPY --from=build /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
-COPY package.json index.mjs mcp.mjs repos.mjs context.mjs review.mjs queues.mjs work.mjs input.mjs agents.mjs board.mjs lessons.mjs schema.sql ./
+COPY package.json index.mjs core.mjs http.mjs postgres.mjs mcp.mjs repos.mjs context.mjs review.mjs queues.mjs work.mjs input.mjs agents.mjs board.mjs lessons.mjs schema.sql ./
 COPY web ./web
 USER node
 EXPOSE 8787

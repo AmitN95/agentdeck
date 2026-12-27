@@ -54,7 +54,8 @@ export function cleanReports(input) {
   )
 }
 
-export function queueRoutes({ pool, body, HttpError, acceptRepo, newId }) {
+/** creator: whether the team has a creator who signs in with the server's own token, and so is no member. */
+export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator: hasCreator = true }) {
   const me = (who) => who.id ?? 'admin'
   async function find(id) {
     const { rows } = await pool.query('select id, owner, doc from team_queues where id = $1', [String(id)])
@@ -81,7 +82,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId }) {
         : []
       return {
         me: me(who),
-        people: [{ id: 'admin', name: creator.rows[0]?.value ?? 'Team creator' }, ...people.rows.map((p) => ({ id: p.id, name: p.name }))],
+        people: [...(hasCreator ? [{ id: 'admin', name: creator.rows[0]?.value ?? 'Team creator' }] : []), ...people.rows.map((p) => ({ id: p.id, name: p.name }))],
         queues: rows.map((r) => ({
           ...r.doc,
           id: r.id,
@@ -98,7 +99,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId }) {
       if (!doc) throw new HttpError(400, 'a queue needs a name, a repository and valid tasks')
       await acceptRepo(doc.repo)
       // The creator signs in with the server's own token, which carries no name: keep the one their app sends.
-      const by = who.owner && label(input.by, 200)
+      const by = who.owner && !who.id && label(input.by, 200)
       if (by) await pool.query(`insert into team_settings (key, value) values ('creator_name', $1) on conflict (key) do update set value = excluded.value`, [by])
       if (input.id) {
         const row = await find(input.id)

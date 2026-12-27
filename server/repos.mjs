@@ -24,13 +24,17 @@ export function accepts(rules, key) {
   return rules.some((r) => (r.endsWith('/*') ? k.startsWith(r.slice(0, -1)) && k.length > r.length - 1 : k === r))
 }
 
-/** The rules as SQL arguments: exact repo keys, and LIKE patterns for owner rules (with _ and % escaped). */
+/** The rules as SQL arguments: exact repo keys, and what the keys of an owner rule start with ('host/owner/'). */
 export function ruleSql(rules) {
   return {
     exact: rules.filter((r) => !r.endsWith('/*')),
-    like: rules.filter((r) => r.endsWith('/*')).map((r) => r.slice(0, -1).replace(/[\\_%]/g, (c) => `\\${c}`) + '_%')
+    owners: rules.filter((r) => r.endsWith('/*')).map((r) => r.slice(0, -1))
   }
 }
+
+/** SQL: whether `repo` is under one of the owners in this parameter. */
+export const underOwner = (param) =>
+  `exists (select 1 from unnest(${param}::text[]) as o(value) where substr(repo, 1, length(o.value)) = o.value and length(repo) > length(o.value))`
 
 /** The rules, read from the database and kept for a few seconds (several server instances may share one database). */
 export class RepoRules {

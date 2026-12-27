@@ -231,3 +231,70 @@ describe('a swarm', () => {
     expect(paused).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a held group', () => {
+  it('is not started while the others are, until it is resumed', async () => {
+    const { o, create } = setup([], { maxParallel: 4 })
+    o.add([task('one'), task('two')])
+    o.add([task('three')])
+    const [one, two, three] = o.queue().tasks
+    expect(one.batch).toBe(two.batch)
+    expect(three.batch).not.toBe(one.batch)
+    o.hold([one.id, two.id], true)
+    await o.tick()
+    expect(create).toHaveBeenCalledTimes(1)
+    o.hold([one.id, two.id], false)
+    await o.tick()
+    expect(create).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('a lead that split its job', () => {
+  let ahead = 0
+  const later = async (o: Orchestrator) => {
+    const at = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue((ahead = Math.max(ahead, at) + 60_000))
+    await o.tick()
+    clock.mockRestore()
+  }
+
+  it('stays open until its workers are done, without holding their slot', async () => {
+    const sessions: Session[] = []
+    const { o } = setup(sessions, { maxParallel: 1 }, { uncommitted: async () => false })
+    o.add([task('lead')])
+    await o.advance()
+    const lead = sessions[0]
+    o.add([{ ...task('part'), parent: lead.id }])
+    Object.assign(lead, { status: 'waiting', attention: 'done' })
+    await later(o)
+    expect(o.queue().tasks.map((t) => t.status)).toEqual(['running', 'running'])
+    Object.assign(sessions[1], { status: 'exited', exitCode: 0 })
+    await later(o)
+    expect(o.queue().tasks.map((t) => t.status)).toEqual(['running', 'done'])
+    await later(o)
+    expect(o.queue().tasks[0].status).toBe('done')
+  })
+
+  it('is closed when its session ends, whatever its workers are doing', async () => {
+    const sessions: Session[] = []
+    const { o } = setup(sessions)
+    o.add([task('lead')])
+    await o.advance()
+    o.add([{ ...task('part'), parent: sessions[0].id }], 'proposed')
+    Object.assign(sessions[0], { status: 'exited', exitCode: 0 })
+    await later(o)
+    expect(o.queue().tasks[0].status).toBe('done')
+  })
+
+  it('has its held workers released when you resume the swarm', async () => {
+    const sessions = [session('lead', { status: 'running', attention: undefined })]
+    const { o } = setup(sessions, { maxParallel: 1, swarmTokens: 0, swarmMinutes: 0 })
+    o.add([{ ...task('api'), parent: 'lead' }, { ...task('form'), parent: 'lead' }])
+    await o.tick()
+    await o.tick()
+    o.hold(o.queue().tasks.map((t) => t.id), true)
+    o.pauseSwarm('lead')
+    o.allowMore('lead')
+    expect(o.queue().tasks.some((t) => t.held)).toBe(false)
+  })
+})

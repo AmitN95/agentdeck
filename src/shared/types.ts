@@ -549,6 +549,10 @@ export interface QueueTask extends TaskProposal {
   moreTickets?: string[]
   /** The session that proposed it (its swarm's lead), told when it finishes. */
   parent?: string
+  /** Tasks added together, shown and managed as one group. */
+  batch?: string
+  /** A person paused its group: it is not started until resumed. */
+  held?: boolean
   /** When a swarm worker was asked to commit work it had left uncommitted. */
   reminded?: number
   /** It came from a queue shared with your team, and you approved it. */
@@ -937,6 +941,8 @@ export interface Api {
   sharedQueueSuggest(tasks: string[], people: Person[]): Promise<{ assignees: string[]; by: 'claude' | 'split' }>
   queueApprove(id: string): Promise<void>
   queueRemove(id: string): Promise<void>
+  /** Pauses or resumes these tasks only. Agents already running are not stopped. */
+  queueHold(ids: string[], held: boolean): Promise<void>
   queuePause(paused: boolean): Promise<void>
   /** Gives a paused swarm another full time and token allowance. */
   swarmAllow(leadId: string): Promise<void>
@@ -956,6 +962,8 @@ export interface Api {
   /** Writes a window error to the log file. */
   reportError(text: string): void
   openLogs(): void
+  /** Shows the folder to import into Atomic Chat, so its own agent chats follow the lesson rule. */
+  showAtomicPackage(): void
   settings(): Promise<{ settings: Settings; login: LoginSupport }>
   setSettings(patch: Partial<Settings>): Promise<Settings>
   onSettings(cb: (s: Settings) => void): () => void
@@ -1187,6 +1195,10 @@ export interface TeamInfo {
   secondPerson?: boolean
   /** What this server can do beyond the basics; an older server says nothing. */
   features?: string[]
+  /** The service that hosts this team decides who is in it, so nobody is invited, promoted or removed from the app. */
+  hostMembers?: boolean
+  /** False when the service that hosts this team has no board page to open. */
+  boardPage?: false
 }
 
 /** A skill, tool or initial context that a newer approval replaced. */

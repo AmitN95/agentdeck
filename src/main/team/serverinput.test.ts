@@ -46,3 +46,18 @@ describe('what the team server does with input it does not trust', () => {
     expect(cleanQueue(queue('qwen3:8b'))).not.toBeNull()
   })
 })
+
+describe('a mark on a lesson', () => {
+  it('names its session as text, or not at all', async () => {
+    type Lessons = { lessonRoutes: (deps: object) => { mark: (who: object, said: object) => Promise<unknown> } }
+    const { lessonRoutes } = (await import('../../../server/lessons.mjs' as string)) as Lessons
+    const pool = { query: async () => ({ rows: [] }) }
+    class Refused extends Error {
+      constructor(public status: number, message: string) {
+        super(message)
+      }
+    }
+    const { mark } = lessonRoutes({ pool, HttpError: Refused, uid: (v: string) => v, ownerOf: () => 'm' })
+    await expect(mark({}, { lesson: 'l', mark: 'helped', session: { a: 1 } })).rejects.toThrow('invalid session')
+  })
+})

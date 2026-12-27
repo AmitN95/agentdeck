@@ -997,7 +997,7 @@ export const boost = 2
       <article class="slide">
         <h3>Host it anywhere. Or nowhere.</h3>
         <p>No account, no telemetry. Your code stays in git; a team only shares titles, statuses and lessons.</p>
-        <div class="demo chips"><span>This computer</span><span>Your own machine over SSH</span><span>Railway</span><span>Google Cloud</span><span>AWS</span><span>Supabase</span></div>
+        <div class="demo chips"><span>This computer</span><span>Your own machine over SSH</span><span>Railway</span><span>Google Cloud</span><span>AWS</span><span>Supabase</span><span>Inside your own service</span></div>
       </article>
     </div>
   </div>
@@ -1077,18 +1077,23 @@ export const boost = 2
     </article>
     <article class="tile">
       <h3>A task queue</h3>
-      <p>Any project and any model, one task per line. Run one at a time or in parallel, each on its own branch, with an optional token limit.</p>
+      <p>Any project and any model, one task per line. Run them in parallel, cap the tokens, and pause one batch without touching the rest.</p>
       <div class="viz chips"><span>running 3</span><span>queued 12</span></div>
     </article>
     <article class="tile">
       <h3>Agents split the job</h3>
-      <p>An agent proposes subtasks. Nothing runs until you approve, and their reports come back to it.</p>
+      <p>An agent proposes subtasks. Nothing runs until you approve. The workers can message each other, and their reports come back to it.</p>
       <div class="viz chips"><span>propose_tasks</span><span>you approve</span></div>
     </article>
     <article class="tile">
       <h3>Done means done</h3>
       <p>Set a check such as your tests. It runs when an agent finishes, and failures go straight back to it.</p>
       <div class="viz chips"><span>npm test</span><span>3 tries</span></div>
+    </article>
+    <article class="tile">
+      <h3>Lessons every agent keeps</h3>
+      <p>Each starts with the project's approved lessons. One that changed the code is asked, once, to save what it learned.</p>
+      <div class="viz chips"><span>save_lesson</span><span>no_lesson</span></div>
     </article>
     <article class="tile">
       <h3>No silent collisions</h3>
@@ -1121,8 +1126,8 @@ export const boost = 2
     </article>
     <article class="tile">
       <h3>Local models</h3>
-      <p>Run models on your own machine through Ollama. Pick a default agent, and a model per session.</p>
-      <div class="viz chips"><span>claude</span><span>codex</span><span>gemini</span><span>ollama</span></div>
+      <p>Run models on your own machine through Ollama or Atomic Chat. Pick a default agent, and a model per session.</p>
+      <div class="viz chips"><span>claude</span><span>codex</span><span>gemini</span><span>ollama</span><span>atomic</span></div>
     </article>
     <article class="tile">
       <h3>Updates itself</h3>

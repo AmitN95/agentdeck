@@ -26,11 +26,16 @@ const open = (patch: Partial<Settings> = {}, api: Record<string, unknown> = {}) 
   return { calls, onClose }
 }
 const tab = (name: string) => screen.getByRole('tab', { name })
+const openUpdates = (...args: Parameters<typeof open>) => {
+  const made = open(...args)
+  fireEvent.click(tab('Updates'))
+  return made
+}
 
 describe('Settings dialog', () => {
-  it('has six tabs and starts on General', () => {
+  it('has seven tabs and starts on General', () => {
     open()
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Notifications', 'Connections', 'Backup & recovery', 'Appearance', 'Accessibility'])
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Notifications', 'Connections', 'Backup & recovery', 'Appearance', 'Accessibility', 'Updates'])
     expect(tab('General').getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-general')
   })
@@ -38,7 +43,7 @@ describe('Settings dialog', () => {
   it('saves the swarm limits, never below zero', () => {
     const settingsSet = vi.fn(() => Promise.resolve())
     open({}, { setSettings: settingsSet, saveSettings: settingsSet })
-    for (const name of ['Minutes', 'Tokens']) {
+    for (const name of ['Swarm time limit (minutes)', 'Swarm token limit']) {
       const box = screen.getByLabelText(name, { selector: 'input' })
       fireEvent.change(box, { target: { value: '-5' } })
       fireEvent.blur(box)
@@ -137,13 +142,13 @@ describe('Settings dialog', () => {
   })
 
   it('a development build says updates are off and cannot be checked', async () => {
-    open()
+    openUpdates()
     expect(await screen.findByText(/Development build: updates are off/)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Check now' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('copies diagnostics for a bug report and says so', async () => {
-    const { calls } = open({}, { diagnostics: vi.fn(() => Promise.resolve('AgentDeck 0.1.0\nTeams: none')) })
+    const { calls } = openUpdates({}, { diagnostics: vi.fn(() => Promise.resolve('AgentDeck 0.1.0\nTeams: none')) })
     await userEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics' }))
     expect(calls.copy).toHaveBeenCalledWith('AgentDeck 0.1.0\nTeams: none')
     expect(await screen.findByText(/Copied\. Paste it into your issue/)).toBeTruthy()
@@ -161,16 +166,17 @@ describe('Settings dialog', () => {
       await userEvent.click(screen.getByRole('switch', { name }))
       expect(calls.setSettings).toHaveBeenCalledWith(patch)
     }
-    await screen.findByText(/AgentDeck 0.1.0/)
     await flip(/Open at login/, { openAtLogin: !DEFAULT_SETTINGS.openAtLogin })
     await flip(/Show in the menu bar/, { tray: !DEFAULT_SETTINGS.tray })
-    await flip(/Check for updates/, { checkUpdates: !DEFAULT_SETTINGS.checkUpdates })
-    await flip(/Download and install updates/, { autoUpdate: !DEFAULT_SETTINGS.autoUpdate })
     await userEvent.click(tab('Notifications'))
     await flip(/A session finished/, { notifyDone: !DEFAULT_SETTINGS.notifyDone })
     await flip(/Team activity and invitations/, { notifyTeam: !DEFAULT_SETTINGS.notifyTeam })
     await flip(/New team lessons/, { notifyLessons: !DEFAULT_SETTINGS.notifyLessons })
     await flip(/Tool ideas/, { notifyTools: !DEFAULT_SETTINGS.notifyTools })
+    await userEvent.click(tab('Updates'))
+    await screen.findByText(/AgentDeck 0.1.0/)
+    await flip(/Check for updates/, { checkUpdates: !DEFAULT_SETTINGS.checkUpdates })
+    await flip(/Download and install updates/, { autoUpdate: !DEFAULT_SETTINGS.autoUpdate })
   })
 
   describe('updates', () => {
@@ -183,25 +189,25 @@ describe('Settings dialog', () => {
       [{ mode: 'manual', state: 'idle' }, /nothing is installed until you say so/],
       [{ mode: 'auto', state: 'idle' }, /download by themselves/]
     ])('says where it stands: %j', async (u, text) => {
-      open({ autoUpdate: true }, status(u))
+      openUpdates({ autoUpdate: true }, status(u))
       expect(await screen.findByText(text)).toBeTruthy()
     })
 
     it('offers the one button that fits: restart, update or check', async () => {
-      const ready = open({}, { ...status({ mode: 'auto', state: 'ready', version: '0.2.0' }), installUpdate: vi.fn(() => Promise.resolve()) })
+      const ready = openUpdates({}, { ...status({ mode: 'auto', state: 'ready', version: '0.2.0' }), installUpdate: vi.fn(() => Promise.resolve()) })
       await userEvent.click(await screen.findByRole('button', { name: 'Restart to update' }))
       expect(ready.calls.installUpdate).toHaveBeenCalled()
     })
 
     it('an available update on a copy that cannot update itself says to download it', async () => {
-      open({}, status({ mode: 'manual', state: 'available', version: '0.2.0' }))
+      openUpdates({}, status({ mode: 'manual', state: 'available', version: '0.2.0' }))
       expect(await screen.findByRole('button', { name: 'Download' })).toBeTruthy()
       expect(screen.getByText(/0.2.0 is out/)).toBeTruthy()
     })
 
     it('checks now when asked', async () => {
       const checkForUpdates = vi.fn(() => Promise.resolve({ current: '0.1.0', mode: 'auto', state: 'none' }))
-      open({}, { ...status({ mode: 'auto', state: 'idle' }), checkForUpdates })
+      openUpdates({}, { ...status({ mode: 'auto', state: 'idle' }), checkForUpdates })
       await userEvent.click(await screen.findByRole('button', { name: 'Check now' }))
       expect(checkForUpdates).toHaveBeenCalled()
       expect(await screen.findByText(/latest version/)).toBeTruthy()
@@ -216,5 +222,12 @@ describe('Remote control setting', () => {
     expect(calls.setSettings).toHaveBeenCalledWith({ remoteControlDefault: true })
     await userEvent.click(screen.getByRole('switch', { name: /Lessons in agents started outside AgentDeck/ }))
     expect(calls.setSettings).toHaveBeenCalledWith({ lessonsEverywhere: true })
+  })
+
+  it('shows the folder to add to Atomic Chat once the switch is on', async () => {
+    const showAtomicPackage = vi.fn()
+    open({ lessonsEverywhere: true }, { showAtomicPackage })
+    await userEvent.click(screen.getByRole('button', { name: 'Show the folder' }))
+    expect(showAtomicPackage).toHaveBeenCalled()
   })
 })
