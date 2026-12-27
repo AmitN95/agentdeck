@@ -44,3 +44,13 @@ it('keeps the finished parts of a swarm when the finished tasks are cleared', as
   expect(api.queueRemove).toHaveBeenCalledWith('loose')
   expect(api.queueRemove).not.toHaveBeenCalledWith('part')
 })
+
+it('shows a task that only waits for you once, not also as an empty batch', async () => {
+  const task = (id: string, status: string, batch: string) => ({ id, title: `Task ${id}`, prompt: id, status, batch, repo: '/r' })
+  stubApi({ settings: vi.fn(() => Promise.resolve({ settings: {} })), queue: vi.fn(() => Promise.resolve({ tasks: [task('a', 'failed', '1'), task('b', 'proposed', '2')], paused: false, spentTokens: 0 })) })
+  render(<Queue compact sessions={[]} onOpen={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: /Task queue/ }))
+  await screen.findByRole('button', { name: 'Approve Task b' })
+  expect(screen.queryByRole('button', { name: /^Delete Task/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Pause Task/ })).toBeNull()
+})
