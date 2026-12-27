@@ -1245,3 +1245,8 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .queue button.queue-icon { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 7px; }
 .queue button.queue-icon.approve { color: var(--green); border-color: color-mix(in srgb, var(--green) 50%, transparent); }
 .queue button.queue-icon.danger { color: #e5534b; border-color: color-mix(in srgb, #e5534b 40%, transparent); }
+
+/* Several lines to paste at once, such as environment variables. */
+.copy code.lines {
+  white-space: pre;
+}

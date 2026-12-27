@@ -24,6 +24,7 @@ Everything the app does, in detail. New here? Start with the [README](../README.
 - **Team board** (self-hosted team servers, not Supabase): a web page the server serves at `/board`, showing who is on which ticket, its pull request and checks, and its history. Open it from **Team → Open team board**. No titles, prompts or code; sharing token counts is each person's choice, off by default. [Details](board.md)
 - **Admins**: whoever created the team is its creator and can make members admins (and take it back). Admins invite and remove members and approve shared tools, skills and context; only the creator manages admins.
 - **MCP endpoint** on every team server: remote agents do what a person in AgentDeck does.
+- **Claude in the browser**: Claude Code on the web sessions show in the team with their state and use its lessons; claude.ai chats use them through a custom connector. [More](browser.md)
 - **Your own hardware**: put the team server on a remote computer you reach over SSH. AgentDeck installs it there, keeps it closed to the network, and connects through an encrypted tunnel that reopens after sleep or a network change.
 
 **Parallel work**

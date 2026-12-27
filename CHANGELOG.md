@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Claude in the browser:** **Team → your team → Connect a remote agent** now sets a project up for Claude Code on the web
+  (its sessions show in the team with their state, and use its lessons) and gives the steps to add the team to claude.ai as
+  a custom connector. Your team server has to be on a public HTTPS address. [docs/browser.md](docs/browser.md)
+
 ## 0.14.0
 
 - **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.

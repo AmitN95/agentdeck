@@ -216,3 +216,35 @@ describe('the team’s lessons', () => {
     expect(calls().map((c) => c.path)).toEqual(['/v1/presence'])
   })
 })
+
+describe('in Claude Code on the web', () => {
+  const web = { ...env, CLAUDE_CODE_REMOTE: 'true' }
+
+  it('names the session for where it runs and tells the agent it is already listed', async () => {
+    const { deps, sent } = setup()
+    const line = await report(event('SessionStart'), web, deps)
+    expect(sent()[0].body[0].machine).toBe('Claude Code on the web')
+    expect(line).toContain('do not call start_session')
+    expect(line).toContain('github.com/acme/app')
+  })
+
+  it('says it without a ticket too, and only at the start', async () => {
+    const { deps } = setup()
+    const noTicket = { ...deps, gitOf: (_cwd: string, ...args: string[]) => (args[0] === 'remote' ? 'git@github.com:Acme/App.git' : 'main') }
+    expect(await report(event('SessionStart'), web, noTicket)).toContain('already lists this session')
+    expect(await report(event('UserPromptSubmit'), web, noTicket)).toBeUndefined()
+  })
+
+  it('says why a session is not listed', async () => {
+    const { deps, request } = setup()
+    request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    expect(await report(event('SessionStart'), web, deps)).toContain('could not be reached')
+    request.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) } as never)
+    expect(await report(event('SessionStart'), web, deps)).toContain('answered 401')
+    // Elsewhere, and on later events, it stays out of the way.
+    request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await expect(report(event('UserPromptSubmit'), web, deps)).rejects.toThrow('ECONNREFUSED')
+    request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await expect(report(event('SessionStart'), env, deps)).rejects.toThrow('ECONNREFUSED')
+  })
+})

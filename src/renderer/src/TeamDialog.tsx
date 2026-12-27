@@ -2,14 +2,14 @@ import { useDialog } from './dialog'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useState } from 'react'
 import { teamSetupPrompt } from './prompts'
+import { BrowserChats } from './BrowserChats'
+import { Copy } from './Copy'
+import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
 import type { Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
 
 type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway' | 'cloud'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string } | { name: 'join' } | { name: 'create'; where?: Where } | { name: 'manual' }
-
-const cleanError = (e: unknown) =>
-  (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** Your teams: see each one, add more (join with an invite code or create one), invite and remove people. */
 export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?: Screen }) {
@@ -312,25 +312,6 @@ function plainHttp(code: string): boolean {
   } catch {
     return false
   }
-}
-
-function Copy({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className="copy">
-      <code>{text}</code>
-      <button
-        type="button"
-        onClick={() => {
-          void window.api.copy(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
-        }}
-      >
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  )
 }
 
 function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' | 'railway'; pre: Prerequisites | null; dir: string; user: string; onDone: () => void }) {
@@ -841,6 +822,8 @@ function ConnectAgent({ teamId }: { teamId: string }) {
           <Copy text={claude} />
           <label>Other MCP clients (JSON config)</label>
           <Copy text={json} />
+          {/* Never your own token: these go to a cloud environment and to claude.ai. */}
+          {!shown.own && <BrowserChats url={ep.url} token={shown.token} />}
         </>
       ) : (
         <button type="button" className="fit" onClick={show}>Show connection commands</button>

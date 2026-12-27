@@ -156,6 +156,10 @@ The command carries an agent token: the agent shows under your name, can only su
 
 An agent can only change its own sessions. Give a shared or CI agent its own invite, so you can remove it on its own.
 
+### Claude in the browser
+
+Claude Code on the web and claude.ai chats can join the team too. **Team → your team → Connect a remote agent** adds the setup files to a project for the web, and gives you the address and token for a claude.ai custom connector. Your server has to be on a public HTTPS address. [How, and what each can do](docs/browser.md).
+
 ### Every agent reads lessons and writes them
 
 This does not depend on the model choosing to. AgentDeck uses each tool's own hooks:
