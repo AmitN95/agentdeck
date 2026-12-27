@@ -73,7 +73,7 @@ export const hashFor = (q: Pick<SharedQueue, 'repo' | 'tasks'>, me: string, clai
 const current = (q: Pick<SharedQueue, 'repo' | 'tasks'>, me: string, hash: string) => hash === hashFor(q, me) || hash === hashFor(q, me, true)
 
 /** Only what may run: a real agent (never a shell), a clean model name. */
-const runnable = (t: SharedTask) => ['claude', 'ollama', 'codex', 'gemini'].includes(t.agent) && (!t.model || MODEL_NAME.test(t.model)) && !!t.prompt.trim()
+const runnable = (t: SharedTask) => ['claude', 'ollama', 'atomic', 'codex', 'gemini'].includes(t.agent) && (!t.model || MODEL_NAME.test(t.model)) && !!t.prompt.trim()
 
 export class SharedQueues {
   private sent = new Map<string, string>()

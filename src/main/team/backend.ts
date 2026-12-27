@@ -61,15 +61,17 @@ export interface AddResult {
 export const PRESENCE_TTL_MS = 60_000
 
 /**
- * A server or Supabase table set up before Ollama refuses it, and with it the whole batch. It runs Claude Code, so an
- * older one is told that.
+ * A server or Supabase table set up before Ollama or Atomic Chat refuses them, and with them the whole batch. Both run
+ * Claude Code, so an older one is told that.
  */
+const local = (r: { agent?: string }) => r.agent === 'ollama' || r.agent === 'atomic'
+
 export async function acceptingOllama<T extends { agent?: string }, R>(rows: T[], send: (rows: T[]) => Promise<R>): Promise<R> {
   try {
     return await send(rows)
   } catch (e) {
-    if (!/invalid agent|agent_check/.test((e as Error).message) || !rows.some((r) => r.agent === 'ollama')) throw e
-    return send(rows.map((r) => (r.agent === 'ollama' ? { ...r, agent: 'claude' } : r)))
+    if (!/invalid agent|agent_check/.test((e as Error).message) || !rows.some(local)) throw e
+    return send(rows.map((r) => (local(r) ? { ...r, agent: 'claude' } : r)))
   }
 }
 

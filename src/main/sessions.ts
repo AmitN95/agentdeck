@@ -63,6 +63,7 @@ import { copyIncluded } from './worktree-files'
 import { freeSlot, portEnv } from './ports'
 import { CHECK_LOG, SUBTASKS_FILE, TEAMWORK_FILE, BOARD_FILE, type Host } from './orchestrator'
 import { agentCommand, remoteName, ollamaEnv, ollamaModels } from './commands'
+import { atomicDown, atomicEnv, atomicModels } from './atomic'
 
 export class SessionManager extends EventEmitter {
   private sessions: Session[] = loadSessions()
@@ -323,6 +324,10 @@ export class SessionManager extends EventEmitter {
       // A local model is required: take the newest one Ollama has.
       model = (await ollamaModels())[0] ?? ''
       if (!model) throw new Error('Ollama has no models, or is not running. Start it and pull one, e.g. `ollama pull qwen3-coder`.')
+    }
+    if (input.agent === 'atomic' && !model) {
+      model = (await atomicModels())[0] ?? ''
+      if (!model) throw new Error(atomicDown())
     }
     let baseBranch = input.baseBranch || (await g.currentBranch(repo))
     // A detached HEAD: compare against the commit itself, as "HEAD" would mean the session's own branch.
@@ -659,6 +664,7 @@ export class SessionManager extends EventEmitter {
     session.slot ??= freeSlot(this.sessions)
     const setup = this.setups.get(session.id)
     this.setups.delete(session.id)
+    const local = session.agent === 'ollama' ? ollamaEnv() : session.agent === 'atomic' ? await atomicEnv(session.model) : {}
     // A login shell gives the agent the same PATH the user has in their terminal.
     const proc = pty.spawn(userShell(), shellArgs(setup ? withSetup(setup, cmd) : cmd), {
       name: 'xterm-256color',
@@ -671,7 +677,7 @@ export class SessionManager extends EventEmitter {
         ...portEnv(session),
         COLORTERM: 'truecolor',
         ...launch?.env,
-        ...(session.agent === 'ollama' ? ollamaEnv() : {}),
+        ...local,
         AGENTDECK_SESSION: session.id,
         AGENTDECK_CONTEXT: join(session.worktree, '.agentdeck'),
         // The project's accepted tools (see .agentdeck/TOOLS.md).
@@ -686,7 +692,7 @@ export class SessionManager extends EventEmitter {
     proc.onData((data) => {
       live.backlog = (live.backlog + data).slice(-BACKLOG_LIMIT)
       this.emit('data', session.id, data)
-      if ((session.agent === 'claude' || session.agent === 'ollama') && onlyDecoration(data)) return
+      if (usesClaude(session.agent) && onlyDecoration(data)) return
       live.said = (live.said + data).slice(-20_000)
       live.lastOutput = Date.now()
       if (session.status !== 'running') {

@@ -49,7 +49,7 @@ const acceptedOnly = async (rows, keyOf, applies = () => true) => {
   return rows.filter((_, i) => ok[i])
 }
 
-const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'shell', 'mcp'])
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
 const STATUSES = new Set(['running', 'waiting', 'exited'])
 const MAX_BODY = 1_000_000
 

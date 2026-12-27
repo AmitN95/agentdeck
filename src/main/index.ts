@@ -9,6 +9,7 @@ import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, saf
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
+import { atomicDown, atomicEnv, atomicModels } from './atomic'
 import { Projects } from './projects'
 import { SharedQueues, suggest } from './sharedqueue'
 import { Github } from './github'
@@ -115,6 +116,11 @@ const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
   ask: async (config, prompt) => {
     const claude = await resolveAgent('claude')
     if (!claude) throw new Error('Claude Code is not installed.')
+    if (config.agent === 'atomic') {
+      const local = config.model ?? (await atomicModels())[0]
+      if (!local) throw new Error(atomicDown())
+      return askAgent(claude, local, prompt, await atomicEnv(local))
+    }
     if (config.agent !== 'ollama') return askAgent(claude, config.model, prompt)
     const model = config.model ?? (await ollamaModels())[0]
     if (!model) throw new Error('Ollama has no models, or is not running.')
@@ -1029,7 +1035,7 @@ function reportDamage(): void {
   inbox.add({ kind: 'update', title: 'AgentDeck found damaged files', body: `${lines.join(' ')} If a session is missing, look under Settings, Backup & recovery.`, command: { type: 'settings', tab: 'data' } })
 }
 ipcMain.handle('agents', () => agentAvailability())
-ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'claude' ? CLAUDE_MODELS : []))
+ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'atomic' ? atomicModels() : agent === 'claude' ? CLAUDE_MODELS : []))
 /** After any change to the set of teams: sync, and rebuild every session's LEARNINGS.md. */
 async function teamsChanged() {
   sessions.reassignOrphans()

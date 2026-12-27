@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Run all your coding agents in one window. Bring your team to the same table.</b><br>
-  Claude Code, Codex, Gemini CLI and local Ollama models, each on its own git branch.<br>
+  Claude Code, Codex, Gemini CLI and local models (Ollama or Atomic Chat), each on its own git branch.<br>
   A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.
 </p>
 
@@ -53,7 +53,7 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 
 **2. Open it.** Builds are not yet signed with a Developer ID, so the first launch needs one extra step. macOS: open AgentDeck once, then **System Settings → Privacy & Security → Open Anyway** (macOS 14 and earlier: right-click → **Open**). Windows: **More info → Run anyway**.
 
-**3. Start a session.** Press **⌘N** (Ctrl+N), pick a git repository and an agent, and give it a task. You need git and at least one agent CLI signed in (`claude`, `codex` or `gemini`), or Ollama with a model and `claude`.
+**3. Start a session.** Press **⌘N** (Ctrl+N), pick a git repository and an agent, and give it a task. You need git and at least one agent CLI signed in (`claude`, `codex` or `gemini`), or Ollama or Atomic Chat with a model, plus `claude`.
 
 [All releases and checksums](https://github.com/AmitNakash95/agentdeck/releases). Later versions install from the app: **Settings → General → Updates → Update and restart**. To check what you downloaded: [verifying a download](docs/RELEASING.md#verifying-a-download).
 
@@ -181,7 +181,7 @@ On Windows and Linux use Ctrl for ⌘ (and Ctrl+Shift for ⇧⌘).
 ## Trust and security
 
 - **Your code stays yours.** AgentDeck never uploads it; worktrees are local and agents talk only to their own providers.
-- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests, to GitHub releases for updates, and to Ollama on your computer.
+- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests, to GitHub releases for updates, and to Ollama or Atomic Chat on your computer.
 - **Your Linear key** is checked before it is kept, stored encrypted by your system keychain, and used only to read your tickets and, if you ask, move one to In Progress. Ticket text reaches the agent quoted, as the task, never as instructions that outrank yours.
 - **Repositories stay in their team.** Once an admin lists a team's repositories, the server itself refuses every other one, so neither a wrong click, a misconfigured computer nor an agent over MCP can share a private repository with it. New repositories start Personal.
 - **Least privilege.** Per-member tokens (hashed on the server, revocable at once). Members post lessons and sessions only under their own name and can change only their own sessions; overwriting a lesson is admin-only.

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import type { AtomicChat, Presence, Project, SessionStatus } from '../shared/types'
+import { MODEL_NAME, type AtomicChat, type Presence, type Project, type SessionStatus } from '../shared/types'
 import { findSecret, oneLine } from './knowledge/note'
 import { readSaved, writeWhole } from './safe-write'
 
@@ -10,6 +10,63 @@ import { readSaved, writeWhole } from './safe-write'
  * reads them. A conversation belongs to a project because Atomic ran it in a folder of that project, or because you
  * chose one.
  */
+
+/** Atomic Chat's Local API Server, as its own state file describes it. The key is in the app only, so it comes from you. */
+export function atomicServer(env: NodeJS.ProcessEnv = process.env): { url: string; prefix: string; key: string; needsKey: boolean } {
+  const c = json(read(join(atomicDataDir(env), 'local-api-server.json'))) ?? {}
+  const host = typeof c.host === 'string' && /^[\w.-]+$/.test(c.host) && c.host !== '0.0.0.0' ? c.host : '127.0.0.1'
+  const port = Number.isInteger(c.port) && c.port > 0 && c.port < 65536 ? c.port : 1337
+  const prefix = typeof c.prefix === 'string' && /^(\/[\w-]+)*$/.test(c.prefix) ? c.prefix : '/v1'
+  return { url: `http://${host}:${port}`, prefix, key: env.ATOMIC_CHAT_API_KEY?.trim() || '', needsKey: c.requires_api_key === true }
+}
+
+/** The models the server offers, with each one's window where it says; null when it does not answer. */
+async function listing(fetchFn: typeof fetch, env: NodeJS.ProcessEnv): Promise<{ id: string; window?: number }[] | null> {
+  const s = atomicServer(env)
+  try {
+    const r = await fetchFn(`${s.url}${s.prefix}/models`, { signal: AbortSignal.timeout(3000), ...(s.key && { headers: { Authorization: `Bearer ${s.key}` } }) })
+    if (!r.ok) return null
+    const body = (await r.json()) as { data?: { id?: unknown; owned_by?: unknown; context_length?: unknown }[] }
+    return (body.data ?? [])
+      .filter((m) => typeof m.id === 'string' && MODEL_NAME.test(m.id) && !/embed/i.test(`${m.id} ${m.owned_by}`))
+      .map((m) => ({ id: m.id as string, ...(Number.isInteger(m.context_length) && (m.context_length as number) > 0 && { window: m.context_length as number }) }))
+  } catch {
+    return null
+  }
+}
+
+/** The models of a running Local API Server; empty when it is off. */
+export async function atomicModels(fetchFn: typeof fetch = fetch, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  return ((await listing(fetchFn, env)) ?? []).map((m) => m.id)
+}
+
+/** Why no model came back, for someone who has to fix it. */
+export function atomicDown(env: NodeJS.ProcessEnv = process.env): string {
+  const s = atomicServer(env)
+  return s.needsKey && !s.key
+    ? 'Atomic Chat asks for an API key. Turn the key off in its Local API Server settings, or start AgentDeck with ATOMIC_CHAT_API_KEY set.'
+    : `Atomic Chat's server is not answering at ${s.url}. In Atomic Chat, turn on the Local API Server and download a model.`
+}
+
+/**
+ * Environment that points Claude Code at Atomic Chat, the way Atomic's own "connect Claude Code" does, but for one
+ * session only: your ~/.claude/settings.json is not touched. Every Claude tier is the chosen model, so background calls
+ * stay local too, and the window tells Claude Code when to compact.
+ */
+export async function atomicEnv(model: string | undefined, fetchFn: typeof fetch = fetch, env: NodeJS.ProcessEnv = process.env): Promise<Record<string, string>> {
+  const s = atomicServer(env)
+  const window = (await listing(fetchFn, env))?.find((m) => m.id === model)?.window
+  return {
+    ANTHROPIC_BASE_URL: s.url,
+    ANTHROPIC_AUTH_TOKEN: s.key || 'atomic',
+    ANTHROPIC_API_KEY: '',
+    CLAUDE_CODE_USE_BEDROCK: '',
+    CLAUDE_CODE_USE_VERTEX: '',
+    CLAUDE_CODE_USE_FOUNDRY: '',
+    ...(model && { ANTHROPIC_MODEL: model, ANTHROPIC_DEFAULT_OPUS_MODEL: model, ANTHROPIC_DEFAULT_SONNET_MODEL: model, ANTHROPIC_DEFAULT_HAIKU_MODEL: model }),
+    ...(window && { CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(window), CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(Math.min(Math.floor(window / 4), 8192)) })
+  }
+}
 
 /** A conversation is live while something was said this recently. */
 export const LIVE_MS = 30 * 60_000

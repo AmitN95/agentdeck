@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- **Atomic Chat:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
+- **Atomic Chat as an agent:** start a session, a queued task or the supervisor on a model served by Atomic Chat's
+  Local API Server, the same way as with Ollama. Update the team server (or run `supabase/schema.sql` again) to list
+  these sessions as Atomic Chat.
+- **Fix:** team servers refused Ollama sessions, so teammates did not see them.
+- **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
   your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
 
 ## 0.12.0

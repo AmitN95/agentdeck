@@ -69,6 +69,8 @@ async function sharedBehaviour(label: string, config: TeamConfig, badConfig: Tea
   // Sent straight to the backend: the server itself takes an Ollama session, not only the client's fallback.
   await a.publish([session('s1', repo), session('s2', repo, 'waiting'), session('other', 'github.com/acme/elsewhere'), { ...session('o1', 'github.com/acme/ollama'), agent: 'ollama' }])
   check((await b.presence(['github.com/acme/ollama']))[0]?.agent === 'ollama', `${label}: an Ollama session is listed as Ollama`)
+  await a.publish([session('s1', repo), session('s2', repo, 'waiting'), session('other', 'github.com/acme/elsewhere'), { ...session('a1', 'github.com/acme/atomic'), agent: 'atomic' }])
+  check((await b.presence(['github.com/acme/atomic']))[0]?.agent === 'atomic', `${label}: an Atomic Chat session is listed as Atomic Chat`)
   const pb = await b.presence([repo])
   check(pb.length === 2 && pb.every((p) => p.user === 'dana' && p.machine === 'laptop-a'), `${label}: B sees A's 2 sessions on the repo`)
   check((await a.presence([repo])).length === 0, `${label}: A does not see its own sessions as teammates`)

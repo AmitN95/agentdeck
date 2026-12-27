@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { MODEL_NAME, type AgentId } from '../shared/types'
+import { MODEL_NAME, usesClaude, type AgentId } from '../shared/types'
 import { CONTEXT_POINTER, CONTEXT_WAIT } from '../shared/context'
 import { invoke, quoteArg, quoteText } from './platform'
 
@@ -75,7 +75,7 @@ export function agentCommand(agent: AgentId, bin: string, resume: boolean, cwd: 
   const lead = initial && (agent === 'codex' || agent === 'gemini') ? CONTEXT_POINTER : ''
   const message = lead ? (prompt ? `${lead}\n\n${prompt}` : `${lead} ${CONTEXT_WAIT}`) : prompt
   const first = message && !resume ? ` ${quoteText(message)}` : ''
-  if (agent === 'claude' || agent === 'ollama') {
+  if (usesClaude(agent)) {
     const hint =
       'Lessons from earlier sessions on this repo are in .agentdeck/LEARNINGS.md, tools made for it (if any) in .agentdeck/TOOLS.md, and team skills (if any) in .agentdeck/SKILLS.md. Read them before you start. The branch and pull request of this session, and what to do with them, are in .agentdeck-session.md.'
     const cont = resume && hasClaudeConversation(cwd) ? ' --continue' : ''

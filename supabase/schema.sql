@@ -26,9 +26,9 @@ create table if not exists presence (
 create index if not exists presence_repo on presence (repo, updated_at);
 -- Ollama sessions. Run this file again on an existing project.
 alter table learnings drop constraint if exists learnings_agent_check;
-alter table learnings add constraint learnings_agent_check check (agent in ('claude', 'codex', 'gemini', 'ollama', 'shell'));
+alter table learnings add constraint learnings_agent_check check (agent in ('claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell'));
 alter table presence drop constraint if exists presence_agent_check;
-alter table presence add constraint presence_agent_check check (agent in ('claude', 'codex', 'gemini', 'ollama', 'shell'));
+alter table presence add constraint presence_agent_check check (agent in ('claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell'));
 -- The tickets each session works on. Run this file again on an existing project.
 alter table presence add column if not exists tickets text[] not null default '{}';
 

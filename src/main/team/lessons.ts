@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { staysInside } from '../safe-write'
 import { dirname, join } from 'node:path'
-import type { AgentId } from '../../shared/types'
+import { usesClaude, type AgentId } from '../../shared/types'
 import type { Extras } from '../commands'
 import { quoteArg, which } from '../platform'
 import { excludeInRepo } from '../git'
@@ -54,7 +54,7 @@ export class LessonsService {
    * an agent that cannot take a server on its command line). Always on: there is no setting that turns this off.
    */
   async extras(w: Who): Promise<Extras | null> {
-    if (w.agent !== 'claude' && w.agent !== 'ollama' && w.agent !== 'codex' && w.agent !== 'gemini') return null
+    if (w.agent === 'shell') return null
     const script = this.installScript()
     const node = await this.findNode()
     if (!script || !node) return this.overHttp(w)
@@ -78,7 +78,7 @@ export class LessonsService {
 
   /** No `node` on this machine (Claude Code's native installer brings none): the app serves the tools itself. */
   private async overHttp(w: Who): Promise<Extras | null> {
-    if ((w.agent !== 'claude' && w.agent !== 'ollama') || !w.team) return null
+    if (!usesClaude(w.agent) || !w.team) return null
     const server = await this.http.register(w.team, { repo: w.repoKey, agent: w.agent, session: w.sessionId })
     const file = this.sessionFile(w.sessionId)
     // The file holds this session's token: for this user only.

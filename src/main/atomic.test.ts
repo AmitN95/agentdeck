@@ -2,11 +2,54 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AtomicChoices, atomicChats, atomicConversation, atomicDataDir, atomicPresence, AtomicThreads, LIVE_MS, type AtomicProject } from './atomic'
+import { atomicDown, atomicEnv, atomicModels, atomicServer, AtomicChoices, atomicChats, atomicConversation, atomicDataDir, atomicPresence, AtomicThreads, LIVE_MS, type AtomicProject } from './atomic'
 
 let dir: string
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'atomic-'))))
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+describe('Atomic Chat as an agent', () => {
+  const state = (c: object) => writeFileSync(join(dir, 'local-api-server.json'), JSON.stringify(c))
+  const serving = (data: object[], seen: string[] = []) =>
+    (async (url: string, init?: RequestInit) => {
+      seen.push(`${url} ${new Headers(init?.headers).get('authorization') ?? ''}`)
+      return new Response(JSON.stringify({ data }))
+    }) as typeof fetch
+
+  it('reads where the Local API Server listens, and never a host that would leave the URL', () => {
+    state({ host: '0.0.0.0', port: 4000, prefix: '/v1', requires_api_key: true })
+    expect(atomicServer({ AGENTDECK_ATOMIC_DIR: dir })).toEqual({ url: 'http://127.0.0.1:4000', prefix: '/v1', key: '', needsKey: true })
+    state({ host: 'evil.test/x?', port: 'no', prefix: 'x y' })
+    expect(atomicServer({ AGENTDECK_ATOMIC_DIR: dir })).toMatchObject({ url: 'http://127.0.0.1:1337', prefix: '/v1' })
+  })
+
+  it('offers the chat models, and points every Claude tier and the window at the chosen one', async () => {
+    const env = { AGENTDECK_ATOMIC_DIR: dir, ATOMIC_CHAT_API_KEY: 'k1' }
+    const seen: string[] = []
+    const fetchFn = serving([{ id: 'qwen3-coder', context_length: 65536 }, { id: 'bge', owned_by: 'embedding' }, { id: 'has space' }], seen)
+    expect(await atomicModels(fetchFn, env)).toEqual(['qwen3-coder'])
+    expect(seen[0]).toBe('http://127.0.0.1:1337/v1/models Bearer k1')
+    expect(await atomicEnv('qwen3-coder', fetchFn, env)).toMatchObject({
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:1337',
+      ANTHROPIC_AUTH_TOKEN: 'k1',
+      ANTHROPIC_API_KEY: '',
+      ANTHROPIC_MODEL: 'qwen3-coder',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'qwen3-coder',
+      CLAUDE_CODE_MAX_CONTEXT_TOKENS: '65536',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '8192'
+    })
+  })
+
+  it('says why there is no model when the server is off or wants a key', async () => {
+    const env = { AGENTDECK_ATOMIC_DIR: dir }
+    const off = (async () => Promise.reject(new Error('refused'))) as typeof fetch
+    expect(await atomicModels(off, env)).toEqual([])
+    expect(await atomicEnv('m', off, env)).not.toHaveProperty('CLAUDE_CODE_MAX_CONTEXT_TOKENS')
+    expect(atomicDown(env)).toContain('Local API Server')
+    state({ requires_api_key: true })
+    expect(atomicDown(env)).toContain('ATOMIC_CHAT_API_KEY')
+  })
+})
 
 const said = (role: string, ...texts: string[]) => JSON.stringify({ role, content: texts.map((value) => ({ type: 'text', text: { value, annotations: [] } })) })
 function thread(id: string, lines: string[], meta: object = {}, ageMs = 0): void {

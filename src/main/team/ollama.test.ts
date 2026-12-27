@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { acceptingOllama } from './backend'
 
 describe('an Ollama session on an older team server', () => {
+  it('is the same for an Atomic Chat session', async () => {
+    const send = async (r: { agent: string }[]) => {
+      if (r.some((x) => x.agent === 'atomic')) throw new Error('team answered 400: invalid agent')
+      return r.map((x) => x.agent)
+    }
+    await expect(acceptingOllama([{ agent: 'atomic' }], send)).resolves.toEqual(['claude'])
+  })
+
   const rows = [{ agent: 'codex' }, { agent: 'ollama' }]
 
   it('is sent as Claude Code, which it runs, only after the server refuses it', async () => {

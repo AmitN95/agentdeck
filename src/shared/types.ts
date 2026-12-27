@@ -1,7 +1,7 @@
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'shell'
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'atomic' | 'shell'
 
 export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   claude: { label: 'Claude Code', command: 'claude' },
@@ -9,11 +9,15 @@ export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   gemini: { label: 'Gemini CLI', command: 'gemini' },
   // A local model from Ollama, driven by Claude Code's agent loop (Ollama speaks the Anthropic API).
   ollama: { label: 'Ollama (local)', command: 'claude' },
+  // The same, with the model served by Atomic Chat's Local API Server.
+  atomic: { label: 'Atomic Chat (local)', command: 'claude' },
   shell: { label: 'Shell', command: '' }
 }
 
 /** Agents whose conversations are Claude Code transcripts (metrics, search, handoff and tools read them). */
-export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama'
+export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama' || a === 'atomic'
+/** A model served on this computer: one has to be chosen, and Claude's own aliases mean nothing to it. */
+export const usesLocalModel = (a: AgentId): boolean => a === 'ollama' || a === 'atomic'
 
 /** A model name an agent CLI accepts: opus, gpt-5-codex, qwen3-coder:30b, hf.co/org/model:Q4_K_M. */
 export const MODEL_NAME = /^\w[\w.:/@-]{0,99}$/
