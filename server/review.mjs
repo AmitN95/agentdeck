@@ -1,5 +1,6 @@
-// Suggested lessons and the decision history, shared by the REST routes (index.mjs) and the MCP tools (mcp.mjs).
+// Suggested lessons and the decision history, shared by the REST routes (core.mjs) and the MCP tools (mcp.mjs).
 // Same rules as src/shared/review.ts: keep the two in step.
+import { randomUUID } from 'node:crypto'
 
 const wordsOf = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => !['a', 'an', 'the'].includes(w))
 const CHANGES_MEANING = /\d|^(not|no|never|without|only|except|dont|don|doesn|isn|cannot|can|t|לא|אל|בלי|רק)$/
@@ -20,14 +21,20 @@ export function sameLesson(candidate, existing) {
   return i === a.length && !left.some((w) => CHANGES_MEANING.test(w))
 }
 
-/** One entry of the history. id: given for entries from a client (re-sending one is harmless), made here otherwise. */
+/**
+ * One entry of the history, as a statement. id: given for entries from a client (re-sending one is harmless), made here otherwise.
+ * lesson: written only while that lesson is still as it was read, for an entry that goes with a change to it.
+ */
+export function historyEntry(e, lesson) {
+  const values = [e.id ?? randomUUID(), e.repo, e.kind, e.subject, e.text ?? '', e.before ?? null, e.actor, e.by, e.agent ?? null, e.session ?? null, e.at ?? new Date().toISOString()]
+  const columns = 'insert into decisions (id, repo, kind, subject, text, before_text, actor, actor_type, agent, session, created_at)'
+  const entry = '$1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, least($11::timestamptz, now())'
+  if (!lesson) return [`${columns} values (${entry}) on conflict (id) do nothing`, values]
+  return [`${columns} select ${entry} where exists (select 1 from learnings where id = $12 and text = $13 and status is not distinct from $14)`, [...values, lesson.id, lesson.text, lesson.status]]
+}
+
 export async function record(db, e) {
-  await db.query(
-    `insert into decisions (id, repo, kind, subject, text, before_text, actor, actor_type, agent, session, created_at)
-     values (coalesce($1::uuid, gen_random_uuid()), $2, $3, $4, $5, $6, $7, $8, $9, $10, least($11::timestamptz, now()))
-     on conflict (id) do nothing`,
-    [e.id ?? null, e.repo, e.kind, e.subject, e.text ?? '', e.before ?? null, e.actor, e.by, e.agent ?? null, e.session ?? null, e.at ?? new Date().toISOString()]
-  )
+  await db.query(...historyEntry(e))
 }
 
 /**

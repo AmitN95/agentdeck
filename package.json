@@ -19,6 +19,7 @@
     "e2e:recovery": "node scripts/e2e-recovery.mjs",
     "e2e:profiles": "node scripts/e2e-profiles.mjs",
     "test:team": "node scripts/team-test/run.mjs",
+    "test:team:d1": "node scripts/team-test/run.mjs d1",
     "simulate:team": "node scripts/simulate-team.mjs",
     "test": "vitest run",
     "check": "npm run typecheck && npm test",

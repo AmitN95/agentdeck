@@ -1193,6 +1193,10 @@ export interface TeamInfo {
   secondPerson?: boolean
   /** What this server can do beyond the basics; an older server says nothing. */
   features?: string[]
+  /** The service that hosts this team decides who is in it, so nobody is invited, promoted or removed from the app. */
+  hostMembers?: boolean
+  /** False when the service that hosts this team has no board page to open. */
+  boardPage?: false
 }
 
 /** A skill, tool or initial context that a newer approval replaced. */

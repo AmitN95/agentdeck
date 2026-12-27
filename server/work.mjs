@@ -13,6 +13,9 @@ export const reasonOf = (status, reason) => (status === 'waiting' && REASONS.inc
 /** A model name as the agent reports it (claude-opus-5-6, gpt-5-codex, qwen3-coder:30b). Anything else is dropped. */
 export const modelOf = (m) => (typeof m === 'string' && /^\w[\w.:/@-]{0,99}$/.test(m) ? m : null)
 
+/** What a session is listed under. A host that lists only ticket work shows the ticket: a title and a branch name can hold a prompt. */
+export const listedAs = (ticketsOnly, { title, branch, tickets }) => (ticketsOnly ? { title: tickets.join(', '), branch: '' } : { title, branch })
+
 /** A Linear ticket (ENG-12) or a GitHub issue (owner/name#12). */
 export const TICKET = /^([A-Za-z][A-Za-z0-9_]{0,30}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/
 
@@ -40,15 +43,16 @@ export const eventRow = (r) => ({
   ...(r.mark ? { mark: r.mark } : {})
 })
 
-export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
+export function work({ pool, webhookUrl, webhookSecret, background = () => {}, send = fetch }) {
   /** Best effort: a consumer that was down catches up with GET /v1/events. */
   const deliver = (event) => {
     if (!webhookUrl) return
     const body = JSON.stringify({ version: EVENTS_VERSION, events: [event] })
     const signature = webhookSecret ? { 'x-agentdeck-signature': `sha256=${createHmac('sha256', webhookSecret).update(body).digest('hex')}` } : {}
-    void Promise.resolve(send(webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json', ...signature }, body, signal: AbortSignal.timeout(5000) })).then((r) => r?.body?.cancel()).catch((e) =>
+    const sent = Promise.resolve(send(webhookUrl, { method: 'POST', headers: { 'content-type': 'application/json', ...signature }, body, signal: AbortSignal.timeout(5000) })).then((r) => r?.body?.cancel()).catch((e) =>
       console.error('webhook:', e.message)
     )
+    background(sent)
   }
 
   async function record(type, { repo, user, session, agent, status = null, reason = null, model = null, tickets = [], pr = null, lessons = null, mark = null }) {
@@ -67,7 +71,7 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
     const { rows } = await pool.query(
       `insert into ticket_claims (ticket, repo, member, user_name, session, agent) values ($1, $2, $3, $4, $5, $6)
        on conflict (ticket) do update set repo = $2, member = $3, user_name = $4, session = $5, agent = $6, renewed_at = now(),
-         claimed_at = case when ticket_claims.member = $3 then ticket_claims.claimed_at else now() end
+         claimed_at = case when ticket_claims.member = $3 then least(ticket_claims.claimed_at, now() - interval '1 millisecond') else now() end
        where ticket_claims.member = $3 or not ticket_claims.${LIVE}
        returning claimed_at = now() as fresh`,
       [ticket, s.repo, s.member, s.user, s.session, s.agent]
@@ -119,13 +123,13 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
       }))
     },
 
-    /** Events after a number, oldest first; `ticket` narrows them to one ticket's history. */
     /** The newest event's number: lower than a reader's own place means this is another, or restored, database. */
     async latest() {
       const { rows } = await pool.query('select coalesce(max(seq), 0) as seq from work_events')
       return Number(rows[0].seq)
     },
 
+    /** Events after a number, oldest first; `ticket` narrows them to one ticket's history. */
     async events({ after = 0, limit = 500, ticket }) {
       const { rows } = await pool.query(
         `select * from work_events where seq > $1 and ($2::text is null or $2 = any(tickets)) order by seq limit $3`,

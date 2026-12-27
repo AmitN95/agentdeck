@@ -27,3 +27,10 @@ export function pathsClash(paths) {
   if (new Set(lower).size !== lower.length) return true
   return lower.some((p) => lower.some((q) => q.startsWith(`${p}/`)))
 }
+
+/** A document as text for the database. Postgres keeps no NUL character in one, so it is refused here and every storage answers the same. */
+export const stored = (doc) =>
+  JSON.stringify(doc, (key, v) => {
+    if (key.includes('\0') || (typeof v === 'string' && v.includes('\0'))) throw Object.assign(new Error('a NUL character cannot be stored'), { code: '22P05' })
+    return v
+  })

@@ -6,7 +6,7 @@
 //   claude mcp add --transport http agentdeck https://<server>/mcp --header "Authorization: Bearer <token>"
 
 import { lessonMeta } from './lessons.mjs'
-import { MAX_LISTED, TICKET, REASONS, modelOf, reasonOf } from './work.mjs'
+import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
 import { oneLine } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, verdict } from './review.mjs'
@@ -22,7 +22,7 @@ export function normalizeRepo(input) {
   const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(u)
   if (scp) u = `${scp[1]}/${scp[2]}`
   else u = u.replace(/^[a-z+]+:\/\//i, '').replace(/^[^/]*@/, '').replace(/:\d+(?=\/)/, '')
-  return u.replace(/\/+$/, '').toLowerCase()
+  return u.replace(/(?<!\/)\/+$/, '').toLowerCase()
 }
 
 const repo = {
@@ -79,7 +79,6 @@ const TOOLS = [
         agent: { type: 'string', enum: ['claude', 'codex', 'gemini', 'shell', 'other'], default: 'other' },
         status: { type: 'string', enum: ['running', 'waiting'], default: 'running', description: 'waiting = needs a person.' },
         reason,
-        model,
         model,
         ticket: { type: 'string', maxLength: 220, description: 'The Linear ticket (ENG-12) or GitHub issue (owner/name#12) it works on. Claims it for you.' },
         ttl_minutes: ttl
@@ -172,8 +171,13 @@ const optionalLine = (v, name, max = 500) => (v === undefined || v === null || v
 const minutes = (v) => Math.min(240, Math.max(1, Math.round(Number(v)) || 30))
 const day = (d) => new Date(d).toISOString().slice(0, 10)
 
-/** Builds the /mcp handler. Returns (body, who, headers) => [status, body | undefined]. */
-export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted` }) {
+/**
+ * Builds the /mcp handler. Returns (body, who, headers, { base, ran }) => [status, body | undefined]. `base` is the address this server
+ * was asked at, when the host knows it, and `ran` is filled with the names of the tools that did what was asked, never what was given to them.
+ */
+export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false, ticketsOnly = false }) {
+  // Where the host decides who is in the team, there is nobody to invite or remove here.
+  const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   /** A repository this team accepts, or a tool error saying it does not. */
   const accepted = async (key) => {
     if (!(await acceptRepo(key))) throw new ToolError(`Refused: ${repoRefusal(key)}.`)
@@ -199,7 +203,8 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     branch: row.branch
   })
   // A remote session stays listed by stamping updated_at so it is "fresh" (within LIVE_MS) for ttl minutes.
-  const stamp = 'now() + make_interval(mins => $1) - interval \'60 seconds\''
+  const stamp = "now() + $1 * interval '1 second'"
+  const listedFor = (mins) => (mins - LIVE_MS / 60_000) * 60
 
   async function owned(id, who) {
     const { rows } = await pool.query('select * from presence where id = $1', [need(id, 'session_id', 64)])
@@ -257,13 +262,15 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       const mins = minutes(a.ttl_minutes)
       const ticket = optional(a.ticket, 'ticket')
       if (ticket && !TICKET.test(ticket)) throw new ToolError('"ticket" should be a Linear id (ENG-12) or a GitHub issue (owner/name#12)')
+      if (ticketsOnly && !ticket) throw new ToolError(`${teamName} lists only work on a ticket. Give "ticket", or do the work without registering it.`)
+      const as = listedAs(ticketsOnly, { title: line(a.title, 'title'), branch: optionalLine(a.branch, 'branch') ?? '', tickets: [ticket] })
       const agent = AGENT_IDS.has(a.agent) ? a.agent : 'mcp'
       const why = reasonOf(status, a.reason)
       const uses = modelOf(a.model)
       await pool.query(
         `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason, model)
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
-        [mins, id, key, who.name, `remote · ${oneLine(client)}`, line(a.title, 'title'), optionalLine(a.branch, 'branch') ?? '', agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
+        [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' })
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []
@@ -274,7 +281,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       const lessonsGiven = given.length ? { lessons: given } : {}
       if (holder) return ok(`Registered (session_id ${id}), but ${holder.user} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: holder.user, ...lessonsGiven })
       return ok(
-        `Registered "${oneLine(a.title)}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${notes}`,
+        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${notes}`,
         { session_id: id, repo: key, ttl_minutes: mins, ...lessonsGiven }
       )
     },
@@ -286,11 +293,16 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       // Kept while it waits and nothing else is said; gone as soon as it runs.
       const why = reasonOf(status, a.reason ?? row.reason)
       const uses = modelOf(a.model) ?? row.model ?? null
+      const as = listedAs(ticketsOnly, {
+        title: optionalLine(a.title, 'title') ?? row.title,
+        branch: a.branch === undefined ? row.branch : (optionalLine(a.branch, 'branch') ?? ''),
+        tickets: row.tickets
+      })
       await pool.query(`update presence set status = $2, title = $3, branch = $4, reason = $6, model = $7, updated_at = ${stamp} where id = $5`, [
-        mins,
+        listedFor(mins),
         status,
-        optionalLine(a.title, 'title') ?? row.title,
-        a.branch === undefined ? row.branch : (optionalLine(a.branch, 'branch') ?? ''),
+        as.title,
+        as.branch,
         row.id,
         why,
         uses
@@ -346,7 +358,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       return ok(`Saved as a suggestion for ${teamName}. A person reviews it first; sessions on ${key} read it once it is approved.`)
     },
 
-    async invite_member(a, who, _client, headers) {
+    async invite_member(a, who, _client, headers, base) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can invite members.')
       const name = line(a.name, 'name', 200)
       const token = `adm_${randomBytes(24).toString('base64url')}`
@@ -354,7 +366,7 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(token)])
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
-      const url = publicUrl || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
+      const url = publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
       const code = 'adk1_' + Buffer.from(JSON.stringify({ u: url, t: token, k: kind, n: teamName })).toString('base64url')
       return ok(
         `Invited ${name} (member_id ${id}). Send privately; it works as their password.\nAgentDeck: Team → Add a team → Join a team → ${code}\nMCP token: ${token}`,
@@ -364,8 +376,8 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
 
     async remove_member(a, who) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can remove members.')
-      const target = need(a.member_id, 'member_id', 64)
-      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(target)) return ok('No active member with that id.')
+      const target = need(a.member_id, 'member_id', 64).toLowerCase()
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(target)) return ok('No active member with that id.')
       const found = await pool.query('select role from members where id = $1 and revoked_at is null', [target])
       if (found.rows[0]?.role === 'admin' && !who.owner) throw new ToolError("Only the team's creator can remove an admin.")
       const { rowCount } = await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [target])
@@ -397,12 +409,14 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
       case 'ping':
         return reply({})
       case 'tools/list':
-        return reply({ tools: TOOLS })
+        return reply({ tools: offered })
       case 'tools/call': {
-        const tool = typeof params?.name === 'string' && Object.hasOwn(tools, params.name) ? tools[params.name] : undefined
+        const tool = offered.some((t) => t.name === params?.name) ? tools[params.name] : undefined
         if (!tool) return fail(-32602, `Unknown tool: ${params.name}`)
         try {
-          return reply(await tool(params.arguments ?? {}, who, state.client, headers))
+          const answer = reply(await tool(params.arguments ?? {}, who, state.client, headers, state.base))
+          state.ran.push(params.name)
+          return answer
         } catch (e) {
           if (e instanceof ToolError) return reply({ ...ok(e.message), isError: true })
           throw e
@@ -413,11 +427,15 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     }
   }
 
-  return async function handleRequest(body, who, headers) {
-    const state = { client: String(headers['user-agent'] ?? 'MCP client').split(/[\s/]/)[0].slice(0, 80) || 'MCP client' }
+  return async function handleRequest(body, who, headers, { base, ran = [] } = {}) {
+    const state = { base, ran, client: String(headers['user-agent'] ?? 'MCP client').split(/[\s/]/)[0].slice(0, 80) || 'MCP client' }
     const batch = Array.isArray(body)
     if (batch && body.length > 20) return [400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'at most 20 messages per batch' } }]
-    const out = (await Promise.all((batch ? body : [body]).map((m) => handle(m, who, state, headers)))).filter(Boolean)
+    // Every message is let finish, so that `ran` is whole even when one of them breaks.
+    const done = await Promise.allSettled((batch ? body : [body]).map((m) => handle(m, who, state, headers)))
+    const broken = done.find((d) => d.status === 'rejected')
+    if (broken) throw broken.reason
+    const out = done.map((d) => d.value).filter(Boolean)
     if (!out.length) return [202, undefined]
     return [200, batch ? out : out[0]]
   }

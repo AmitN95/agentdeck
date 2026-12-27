@@ -68,6 +68,8 @@ jobs:
       - run: npm ci
       - name: Team server, GCP/AWS/Railway mode, Supabase REST, invites, multiple teams, offline outbox
         run: npm run test:team
+      - name: The same tests on Cloudflare D1's storage
+        run: npm run test:team:d1
 
   infra:
     name: Server, deploy scripts and Terraform

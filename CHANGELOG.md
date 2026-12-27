@@ -4,6 +4,15 @@
 
 - **Manage queued work by batch:** tasks added together are one card in the queue, like a swarm, with its own pause/resume
   and delete. Proposals are approved with ✓ or declined with ✕.
+- **Run the team server inside your own service:** its rules no longer depend on Node's HTTP server or on Postgres, so a
+  web service can host them under its own address, sign people in its own way, and keep the data in Cloudflare D1 (experimental).
+  It can also choose to list only sessions on a ticket, without their titles and branch names.
+  [docs/hosting.md](docs/hosting.md) says how. Docker, Railway, Google Cloud, AWS and Supabase teams work as before, with
+  nothing to change.
+- **Teams whose host decides who is in them** show their members without Invite, Make admin and Remove.
+- **Fix:** a pull request that had not changed was added to a ticket's history again whenever its session reported
+  something else, such as new token counts. Update the team server to stop it.
+- A time sent to the team server must be a date. Words Postgres happened to read as one, such as `yesterday`, are refused.
 
 - **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
   lessons, and one that changed the repository is sent back once until it saves a lesson or says there is none

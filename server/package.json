@@ -5,6 +5,21 @@
   "description": "Self-hosted team server for AgentDeck: shared learnings and live session presence.",
   "type": "module",
   "main": "index.mjs",
+  "exports": {
+    ".": "./core.mjs",
+    "./d1": "./d1.mjs",
+    "./postgres": "./postgres.mjs",
+    "./http": "./http.mjs",
+    "./migrations/*": "./migrations/*",
+    "./web/*": "./web/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "*.mjs",
+    "schema.sql",
+    "migrations",
+    "web"
+  ],
   "scripts": {
     "start": "node index.mjs"
   },

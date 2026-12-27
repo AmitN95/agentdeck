@@ -1,0 +1,1032 @@
+// The team server's rules, without a host: shared lessons, live sessions, tickets, the board, skills, tools and queues.
+// It reads no environment, opens no port and starts no timer, so the same rules run anywhere JavaScript does.
+// index.mjs hosts it on Node and Postgres (Docker, and every cloud in deploy/); docs/hosting.md says how to host it elsewhere.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { Buffer } from 'node:buffer'
+import { mcp } from './mcp.mjs'
+import { normalizeRule, refusal, RepoRules, ruleSql, underOwner } from './repos.mjs'
+import { queueRoutes } from './queues.mjs'
+import { agentRoutes, profileRoutes } from './agents.mjs'
+import { MAX_LISTED, TICKET, listedAs, modelOf, reasonOf, work } from './work.mjs'
+import { board } from './board.mjs'
+import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
+import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
+import { lessonMeta, lessonRoutes } from './lessons.mjs'
+import { badValue, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
+
+const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
+const STATUSES = new Set(['running', 'waiting', 'exited'])
+const MAX_BODY = 1_000_000
+
+function admin(who, what = 'manage members') {
+  if (who.role !== 'admin') throw new HttpError(403, `only the team admin can ${what}`)
+}
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+const sha256 = (t) => createHash('sha256').update(t).digest('hex')
+
+/** Who owns a presence row: the member's id, or 'admin'. */
+export const ownerOf = (who) => who.id ?? 'admin'
+
+async function body(req) {
+  let size = 0
+  const chunks = []
+  for await (const c of req) {
+    size += c.length
+    if (size > MAX_BODY) throw new HttpError(413, 'body too large')
+    chunks.push(c)
+  }
+  let data
+  try {
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new HttpError(400, 'invalid JSON')
+  }
+  // Every route takes an object or a list.
+  if (data === null || typeof data !== 'object') throw new HttpError(400, 'invalid JSON')
+  return data
+}
+
+const str = (v, name, max = 500) => {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw new HttpError(400, `invalid ${name}`)
+  return v
+}
+/** A name or title, kept on one line. */
+const line = (v, name, max = 500) => str(oneLine(str(v, name, max)), name, max)
+/** An id the database stores as a uuid: anything else is the caller's mistake (400), never a database error (500). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const uid = (v, name = 'id') => {
+  if (typeof v !== 'string' || !UUID.test(v)) throw new HttpError(400, `invalid ${name}`)
+  return v.toLowerCase()
+}
+/** Lessons per page when listing a whole team (backups). */
+const LESSON_PAGE = 2000
+const oneOf = (v, set, name) => {
+  if (!set.has(v)) throw new HttpError(400, `invalid ${name}`)
+  return v
+}
+const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:(Z)|([+-]\d{2}):?(\d{2})?)?)?$/i
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*'
+/** "Jan 1, 2026", "Thu, 1 Jan 2026", "2026/1/1", "1/31/2026": Date also makes a day out of "1" or "room 12". */
+const OTHER_DATE = new RegExp(`^(?:[a-z]{3,9},? )?(?:\\d{1,2} ${MONTH}|${MONTH} \\d{1,2}),? \\d{4}\\b|^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}\\b|^\\d{1,2}/\\d{1,2}/\\d{4}\\b`, 'i')
+const NAMES_ZONE = /\b(?:z|gmt|utc|[ecmp][sd]t)\b|:\d{2} ?[+-]\d{2}/i
+/**
+ * A time in the one form every store keeps in order. ISO 8601 is what the app sends, and only days that exist: not 2026-02-30.
+ * Other forms a date can be written in ("Jan 1 2026") are read too. UTC when it names no zone.
+ */
+const time = (v, name) => {
+  if (typeof v !== 'string') throw new HttpError(400, `invalid ${name}`)
+  const iso = ISO_TIME.exec(v)
+  let at
+  if (iso) {
+    const [, day, hours = '00:00', , offset, minutes = '00'] = iso
+    if (new Date(`${day}T00:00Z`).toJSON()?.startsWith(day)) at = new Date(`${day}T${hours}${offset ? `${offset}:${minutes}` : 'Z'}`)
+  } else if (OTHER_DATE.test(v)) at = new Date(NAMES_ZONE.test(v) ? v : `${v} UTC`)
+  if (!(at?.getUTCFullYear() >= 1 && at.getUTCFullYear() <= 9999)) throw new HttpError(400, `invalid ${name}`)
+  return at.toISOString()
+}
+/** Where a page of a backup starts: after the id the previous page ended with, or (anything that is not an id) at the lowest. */
+const pageAfter = (url) => {
+  const given = url.searchParams.get('after') ?? ''
+  return UUID.test(given) ? given.toLowerCase() : '00000000-0000-0000-0000-000000000000'
+}
+
+// No status key for an approved lesson: the same shape as before suggestions existed.
+const learningRow = (r) => ({
+  id: r.id,
+  repo: r.repo,
+  text: r.text,
+  author: r.author,
+  session: r.session,
+  agent: r.agent,
+  createdAt: r.created_at.toISOString(),
+  ...(r.status ? { status: r.status } : {}),
+  ...r.meta
+})
+const DECISION_KINDS = new Set(['suggested', 'saved', 'approved', 'edited', 'rejected', 'removed', 'decision'])
+const presenceRow = (r) => ({
+  id: r.id,
+  repo: r.repo,
+  user: r.user_name,
+  machine: r.machine,
+  title: r.title,
+  branch: r.branch,
+  agent: r.agent,
+  status: r.status,
+  ...(r.reason ? { reason: r.reason } : {}),
+  ...(r.model ? { model: r.model } : {}),
+  updatedAt: r.updated_at.toISOString(),
+  ...(r.tickets?.length ? { tickets: r.tickets } : {})
+})
+
+const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
+const SKILL_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
+const SKILL_MAX_FILES = 40
+const SKILL_MAX_CHARS = 400_000
+
+/** A skill folder as sent: a name, a one-line description and its text files, SKILL.md among them. */
+function skillInput(s) {
+  const name = str(s?.name, 'name', 64)
+  if (!SKILL_NAME.test(name)) throw new HttpError(400, 'name: lowercase letters, digits and dashes')
+  const description = line(s?.description ?? '', 'description', 500)
+  if (!Array.isArray(s?.files) || !s.files.length || s.files.length > SKILL_MAX_FILES) throw new HttpError(400, `files: 1 to ${SKILL_MAX_FILES}`)
+  let chars = 0
+  const files = s.files.map((f) => {
+    const path = str(f?.path, 'path', 200)
+    if (!SKILL_PATH.test(path) || path.split('/').some((p) => p.startsWith('.'))) throw new HttpError(400, `bad file path ${path}`)
+    if (typeof f.content !== 'string') throw new HttpError(400, 'file content must be text')
+    chars += f.content.length
+    return { path, content: f.content }
+  })
+  if (chars > SKILL_MAX_CHARS) throw new HttpError(400, 'skill too large')
+  if (!files.some((f) => f.path === 'SKILL.md')) throw new HttpError(400, 'a skill needs a SKILL.md')
+  if (pathsClash(files.map((f) => f.path))) throw new HttpError(400, 'duplicate file paths')
+  return { name, description, files }
+}
+
+const skillRow = (r) => ({
+  id: r.id,
+  name: r.name,
+  description: r.description,
+  files: r.files,
+  author: r.author,
+  status: r.status,
+  createdAt: r.created_at.toISOString(),
+  decidedBy: r.decided_by ?? undefined,
+  mine: undefined
+})
+
+const TOOL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
+// The same deny list the tool drafts use: no fetch-and-run, no piping downloads into a shell.
+const TOOL_DENY = /(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b|\beval\s+"?\$\((curl|wget)/
+
+function toolInput(t) {
+  const type = t?.type === 'command' ? 'command' : t?.type === 'note' ? 'note' : null
+  if (!type) throw new HttpError(400, 'type: command or note')
+  const name = str(t?.name, 'name', 64)
+  if (!TOOL_NAME.test(name)) throw new HttpError(400, 'name: lowercase letters, digits, dots, dashes and underscores')
+  const content = str(t?.content, 'content', 100_000)
+  if (type === 'command' && TOOL_DENY.test(content)) throw new HttpError(400, 'a command may not download and run code')
+  return {
+    type,
+    name,
+    content,
+    description: line(t?.description ?? '', 'description', 500),
+    repoKey: str(t?.repoKey, 'repoKey', 300),
+    repoName: line(t?.repoName ?? '', 'repoName', 200)
+  }
+}
+
+const toolRow = (r, who) => ({
+  id: r.id,
+  repoKey: r.repo_key,
+  repoName: r.repo_name,
+  type: r.type,
+  name: r.name,
+  description: r.description,
+  content: r.content,
+  sha256: r.sha256,
+  author: r.author,
+  status: r.status,
+  createdAt: r.created_at.toISOString(),
+  decidedBy: r.decided_by ?? undefined,
+  mine: r.author_id === ownerOf(who)
+})
+
+const tickets = (v) => {
+  if (v === undefined) return []
+  if (!Array.isArray(v) || v.length > 20 || v.some((t) => typeof t !== 'string' || !TICKET.test(t))) throw new HttpError(400, 'invalid tickets')
+  return v
+}
+
+const AGENT_PREFIX = 'agent_'
+const FEED_PREFIX = 'feed_'
+
+const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
+// Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
+const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
+const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
+
+const PAGE_HEADERS = {
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'cache-control': 'no-cache'
+}
+
+/**
+ * Failed sign-ins per client address: after 30 in a minute, further requests from it are refused for the rest of
+ * that minute. A valid token is still accepted, so this slows noise rather than guessing: tokens are long and random. (Behind a proxy every client shares the proxy's address; the limit
+ * is generous enough for a team.)
+ */
+export function failedSignIns(max = 30) {
+  const failures = new Map()
+  return {
+    limited(address) {
+      const f = failures.get(address)
+      return !!f && f.until > Date.now() && f.count >= max
+    },
+    failed(address) {
+      const now = Date.now()
+      const f = failures.get(address)
+      if (!f || f.until < now) failures.set(address, { count: 1, until: now + 60_000 })
+      else f.count++
+      if (failures.size > 10_000) failures.clear()
+    }
+  }
+}
+
+/**
+ * A team server for a host to run. Only `pool` is required.
+ *
+ * pool: where everything is kept. `query(text, params)` answers { rows, rowCount }; `batch(statements, { lock })` runs several
+ *   [text, params] together or not at all, one holder of a lock at a time. See postgres.mjs and d1.mjs.
+ * adminTokens: the creator's own tokens. Members' tokens are kept in the database.
+ * signIn(token): a host's own sign-in, asked about a token AgentDeck does not know. Answers { id, name, role, owner } for someone
+ *   in the members table, or null.
+ * keyStands(hash): whether the host's own token with this SHA-256 (hex) still signs somebody in. Agent, feed and board tokens made
+ *   with one are asked about here each time, so they end with it.
+ * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here, and everyone's sessions
+ *   are listed under the name the host gives them.
+ * ticketsOnly: only sessions on a ticket are listed, under the ticket instead of their title and branch.
+ * pages: the board's page, { '/board': { type, text } }.
+ * attempts: counts wrong tokens (failedSignIns by default, in memory).
+ * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
+ * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
+ *   agent did over MCP, by name: not what was refused.
+ */
+export function teamServer({
+  pool,
+  adminTokens = [],
+  signIn = async () => null,
+  keyStands = async () => true,
+  hostMembers = false,
+  ticketsOnly = false,
+  teamName = 'AgentDeck team',
+  publicUrl,
+  kind = 'selfhosted',
+  version = '',
+  pages = {},
+  webhookUrl,
+  webhookSecret,
+  attempts = failedSignIns(),
+  background = () => {},
+  onAnswer = () => {},
+  onError = (e) => console.error(e)
+}) {
+  const tokens = adminTokens.map((t) => Buffer.from(t))
+  if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
+  const repoRules = new RepoRules(pool)
+
+  /** Refuses a repository this team does not accept (403). */
+  async function acceptRepo(key) {
+    if (!(await repoRules.accepts(key))) throw new HttpError(403, refusal(key))
+  }
+  /** Drops rows of repositories the team no longer accepts (written before its admin listed them). */
+  const acceptedOnly = async (rows, keyOf, applies = () => true) => {
+    const rules = await repoRules.list()
+    if (!rules.length) return rows
+    const ok = await Promise.all(rows.map((r) => (applies(r) ? repoRules.accepts(keyOf(r)) : true)))
+    return rows.filter((_, i) => ok[i])
+  }
+
+  /** Who may approve and reject suggested lessons: 'admin' (the default) or 'members'. Set by the team's creator. */
+  async function reviewBy() {
+    const { rows } = await pool.query("select value from team_settings where key = 'review_by'")
+    return rows[0]?.value === 'members' ? 'members' : 'admin'
+  }
+
+  /** Whether a lesson a person saves waits for somebody else, as an agent's does. Set by the team's creator. */
+  async function secondPerson() {
+    const { rows } = await pool.query("select value from team_settings where key = 'second_person'")
+    return rows[0]?.value === 'on'
+  }
+
+  /** A lesson's optional details as sent, or a 400 naming the bad one. */
+  async function metaOf(input) {
+    const { meta, error } = lessonMeta(input)
+    if (error) throw new HttpError(400, error)
+    for (const repo of meta?.repos ?? []) await acceptRepo(repo)
+    return meta
+  }
+
+  /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
+  async function identify(req, address) {
+    const raw = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
+    // A valid token always works: the limit below is only for wrong ones, so one bad client cannot lock out the others.
+    const who = raw ? await lookup(raw) : null
+    if (who) return who
+    if (await attempts.limited(address)) throw new HttpError(429, 'too many failed sign-ins; try again in a minute')
+    await attempts.failed(address)
+    return null
+  }
+
+  async function lookup(raw) {
+    const given = Buffer.from(raw)
+    if (tokens.some((t) => t.length === given.length && timingSafeEqual(t, given))) return { role: 'admin', name: 'admin', owner: true, adminHash: sha256(raw) }
+    if (teamBoard.isKey(raw)) return teamBoard.identify(raw)
+    if (raw.startsWith(AGENT_PREFIX) || raw.startsWith(FEED_PREFIX)) return agent(raw)
+    const { rows } = await pool.query('select id, name, role from members where token_hash = $1 and revoked_at is null', [sha256(raw)])
+    if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id }
+    const theirs = await signIn(raw)
+    return theirs && { ...theirs, keyHash: sha256(raw) }
+  }
+
+  /**
+   * An agent's token (see POST /v1/agent-token): its owner's name, never their rights, and only the routes in AGENT_ROUTES.
+   * It stops working when the member is removed, the admin token it was made with is changed, or the host's own token it was made
+   * with ends.
+   */
+  async function agent(raw) {
+    const { rows } = await pool.query(
+      'select a.member_id, a.admin_hash, a.kind, a.name as admin_name, m.name from agent_tokens a left join members m on m.id = a.member_id and m.revoked_at is null where a.token_hash = $1',
+      [sha256(raw)]
+    )
+    const a = rows[0]
+    if (!a) return null
+    const scope = a.kind === 'feed' ? { feed: true } : { agent: true }
+    if (a.member_id) return a.name && (!a.admin_hash || (await keyStands(a.admin_hash))) ? { role: 'member', name: a.name, id: a.member_id, ...scope } : null
+    return tokens.some((t) => sha256(t) === a.admin_hash) ? { role: 'member', name: a.admin_name, ...scope } : null
+  }
+
+  /** What can be approved, and what makes two versions the same thing: approving one replaces the other. */
+  const APPROVED = { tool: ['team_tools', 'repo_key, name'], set: ['initial_context', 'scope'], skill: ['skills', 'name'] }
+
+  /**
+   * Approving a tool, a set or a skill replaces the approved one with the same name (on that project, or for that scope), together
+   * or not at all. Two approvals at once would each miss the other's row and both stay approved: the second waits for the first.
+   * Approved first, then the old one replaced: if this one was withdrawn meanwhile, nothing changes and the old one stays.
+   */
+  async function putInForce(what, id, by) {
+    const [table, same] = APPROVED[what]
+    const [done] = await pool.batch(
+      [
+        [`update ${table} set status = 'approved', decided_by = $2, decided_at = now() where id = $1 returning id`, [id, by]],
+        [`update ${table} set status = 'superseded' where status = 'approved' and id <> $1 and (${same}) = (select ${same} from ${table} where id = $1)`, [id]]
+      ],
+      { lock: `agentdeck:approve:${what}` }
+    )
+    if (!done.rows.length) throw new HttpError(404, `no such ${what}`)
+  }
+
+  async function listSavers() {
+    const { rows } = await pool.query('select id from team_savers order by id')
+    return rows.map((r) => r.id)
+  }
+
+  /** A member's proposals wait for an admin, and each can be large: a limit keeps the list readable and the database small. */
+  async function roomToPropose(table, who) {
+    if (who.role === 'admin') return
+    const { rows } = await pool.query(`select count(*)::int as n from ${table} where author_id = $1 and status = 'proposed'`, [ownerOf(who)])
+    if (rows[0].n >= 50) throw new HttpError(429, 'you have 50 proposals waiting; an admin needs to review some first')
+  }
+
+  /** Where the host decides who is in the team, it is done there. */
+  function ownMembers() {
+    if (hostMembers) throw new HttpError(409, `${teamName} gets its members from the service that hosts it; add, change or remove people there`)
+  }
+
+  const log = work({ pool, webhookUrl, webhookSecret, background })
+
+  /** Whose name a session is listed under. The creator's token has no name of its own, so an admin's app says it. */
+  const listedUnder = (who, given, name = 'user') => (who.role === 'admin' && !hostMembers ? line(given, name, 200) : who.name)
+
+  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
+
+  const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid })
+
+  /** Takes sessions off the list: your own, or anyone's for the admin. */
+  async function unlist(ids, who) {
+    const { rows } = await pool.query('delete from presence where id = any($1) and (owner = $2 or owner is null or $3) returning *', [ids, ownerOf(who), who.role === 'admin'])
+    await log.ended(rows)
+  }
+
+  /** A token with less than its maker's rights. Stored hashed; the newest twenty of each kind per person stay. */
+  async function mint(req, who, prefix, kind) {
+    const { name } = await body(req)
+    const token = `${prefix}${randomBytes(24).toString('base64url')}`
+    // The token it is made with, when that is not a member's own: the creator's, or the host's.
+    const madeWith = who.keyHash ?? who.adminHash ?? null
+    await pool.query('insert into agent_tokens (token_hash, member_id, admin_hash, name, kind) values ($1, $2, $3, $4, $5)', [sha256(token), who.id ?? null, madeWith, who.id ? '' : line(name || 'admin', 'name'), kind])
+    await pool.query('delete from agent_tokens where kind = $2 and member_id is not distinct from $1 and token_hash not in (select token_hash from agent_tokens where kind = $2 and member_id is not distinct from $1 order by created_at desc limit 20)', [who.id ?? null, kind])
+    return token
+  }
+
+  const routes = {
+    ...teamBoard.routes,
+    ...lessons.routes,
+    // A token to give a remote agent, instead of your own.
+    'POST /v1/agent-token': async (req, _url, who) => ({ token: await mint(req, who, AGENT_PREFIX, 'agent') }),
+
+    // A token for another tool that follows the work: it reads the claims and the events, and can do nothing else.
+    'POST /v1/feed-token': async (req, _url, who) => {
+      admin(who)
+      return { token: await mint(req, who, FEED_PREFIX, 'feed') }
+    },
+    'DELETE /v1/feed-token': async (_req, _url, who) => {
+      admin(who)
+      const { rowCount } = await pool.query("delete from agent_tokens where kind = 'feed'")
+      return { revoked: rowCount }
+    },
+
+    ...queueRoutes({ pool, body, HttpError, acceptRepo, newId: randomUUID, creator: adminTokens.length > 0 }),
+    ...agentRoutes({ pool, body, HttpError }),
+    ...profileRoutes({ pool, body, HttpError }),
+    // The repositories this team accepts. Everyone may read them (AgentDeck refuses a session before it is shared);
+    // only the admin changes them.
+    'GET /v1/repos': async () => ({ rules: await repoRules.list() }),
+
+    'POST /v1/repos': async (req, _url, who) => {
+      admin(who, 'choose which repositories the team accepts')
+      const { pattern } = await body(req)
+      const rule = normalizeRule(pattern)
+      if (!rule) throw new HttpError(400, 'a repository is host/owner/name (or a remote URL); every repository of an owner is host/owner/*')
+      await pool.query('insert into repo_rules (pattern, created_by) values ($1, $2) on conflict (pattern) do nothing', [rule, who.name])
+      repoRules.forget()
+      return { rules: await repoRules.list() }
+    },
+
+    'POST /v1/repos/remove': async (req, _url, who) => {
+      admin(who, 'choose which repositories the team accepts')
+      const { pattern } = await body(req)
+      await pool.query('delete from repo_rules where pattern = $1', [str(pattern, 'pattern', 300)])
+      repoRules.forget()
+      return { rules: await repoRules.list() }
+    },
+
+    // Token savers the admin switched on for the team: ids only (the scripts are built into each member's app).
+    'GET /v1/savers': async () => ({ savers: await listSavers() }),
+
+    'POST /v1/savers': async (req, _url, who) => {
+      admin(who, 'switch token savers on for the team')
+      const { id, on } = await body(req)
+      const key = str(id, 'id', 40)
+      if (!/^[a-z][a-z0-9-]*$/.test(key)) throw new HttpError(400, 'a saver id is lowercase letters, digits and dashes')
+      if (on === true) await pool.query('insert into team_savers (id, enabled_by) values ($1, $2) on conflict (id) do nothing', [key, who.name])
+      else await pool.query('delete from team_savers where id = $1', [key])
+      return { savers: await listSavers() }
+    },
+
+    // Initial context: a preprompt and reference files for the team or one project, given to every new session. Members
+    // see the approved sets and their own proposals; the admin sees every proposal and decides.
+    'GET /v1/context': async (_req, _url, who) => {
+      const { rows } =
+        who.role === 'admin'
+          ? await pool.query("select * from initial_context where status <> 'superseded' order by scope, created_at limit 2000")
+          : await pool.query("select * from initial_context where status = 'approved' or (author_id = $1 and status = 'proposed') order by scope, created_at limit 2000", [ownerOf(who)])
+      return (await acceptedOnly(rows, (r) => (r.scope === TEAM_SCOPE ? 'any' : r.scope), (r) => r.scope !== TEAM_SCOPE)).map((r) => contextRow(r, ownerOf(who)))
+    },
+
+    // The admin's set is approved at once; a member's waits for the admin. One proposal per member and scope.
+    'POST /v1/context': async (req, _url, who) => {
+      let set
+      try {
+        set = contextInput(await body(req))
+      } catch (e) {
+        throw e instanceof ContextError ? new HttpError(400, e.message) : e
+      }
+      if (set.scope !== TEAM_SCOPE) await acceptRepo(set.scope)
+      const id = randomUUID()
+      await pool.query("delete from initial_context where scope = $1 and author_id = $2 and status = 'proposed'", [set.scope, ownerOf(who)])
+      await roomToPropose('initial_context', who)
+      await pool.query(
+        "insert into initial_context (id, scope, mode, prompt, files, author, author_id, status) values ($1, $2, $3, $4, $5, $6, $7, 'proposed')",
+        [id, set.scope, set.mode, set.prompt, stored(set.files), who.name, ownerOf(who)]
+      )
+      if (who.role === 'admin') await putInForce('set', id, who.name)
+      return { id, status: who.role === 'admin' ? 'approved' : 'proposed' }
+    },
+
+    'POST /v1/context/decide': async (req, _url, who) => {
+      admin(who, 'approve initial context')
+      const { id, approve } = await body(req)
+      const cid = uid(id)
+      if (approve === true) await putInForce('set', cid, who.name)
+      else await pool.query("delete from initial_context where id = $1 and status = 'proposed'", [cid])
+      return { ok: true }
+    },
+
+    // The admin removes any set (it stops reaching new sessions at the next sync); a member can withdraw their proposal.
+    'POST /v1/context/remove': async (req, _url, who) => {
+      const { id } = await body(req)
+      const cid = uid(id)
+      if (who.role === 'admin') await pool.query('delete from initial_context where id = $1', [cid])
+      else await pool.query("delete from initial_context where id = $1 and status = 'proposed' and author_id = $2", [cid, ownerOf(who)])
+      return { ok: true }
+    },
+
+    // Team skills. Members see approved skills and their own proposals; the admin sees every proposal.
+    'GET /v1/skills': async (_req, _url, who) => {
+      const { rows } =
+        who.role === 'admin'
+          ? await pool.query("select * from skills where status <> 'superseded' order by name, created_at limit 1000")
+          : await pool.query("select * from skills where status = 'approved' or (author_id = $1 and status = 'proposed') order by name, created_at limit 1000", [ownerOf(who)])
+      return rows.map((r) => ({ ...skillRow(r), mine: r.author_id === ownerOf(who) }))
+    },
+
+    // Share a skill: the admin's is approved at once; a member's waits for the admin.
+    'POST /v1/skills': async (req, _url, who) => {
+      const s = skillInput(await body(req))
+      const id = randomUUID()
+      await roomToPropose('skills', who)
+      await pool.query(
+        "insert into skills (id, name, description, files, author, author_id, status) values ($1, $2, $3, $4, $5, $6, 'proposed')",
+        [id, s.name, s.description, stored(s.files), who.name, ownerOf(who)]
+      )
+      if (who.role === 'admin') await putInForce('skill', id, who.name)
+      return { id, status: who.role === 'admin' ? 'approved' : 'proposed' }
+    },
+
+    'POST /v1/skills/decide': async (req, _url, who) => {
+      admin(who, 'approve skills')
+      const { id, approve } = await body(req)
+      const sid = uid(id)
+      if (approve === true) await putInForce('skill', sid, who.name)
+      else await pool.query("delete from skills where id = $1 and status = 'proposed'", [sid])
+      return { ok: true }
+    },
+
+    // The admin removes any skill; a member can withdraw their own proposal.
+    'POST /v1/skills/remove': async (req, _url, who) => {
+      const { id } = await body(req)
+      const sid = uid(id)
+      if (who.role === 'admin') await pool.query('delete from skills where id = $1', [sid])
+      else await pool.query("delete from skills where id = $1 and status = 'proposed' and author_id = $2", [sid, ownerOf(who)])
+      return { ok: true }
+    },
+
+    // Team tools, like skills: members see approved tools and their own proposals; the admin sees every proposal.
+    'GET /v1/tools': async (_req, _url, who) => {
+      const { rows } =
+        who.role === 'admin'
+          ? await pool.query("select * from team_tools where status <> 'superseded' order by repo_key, name, created_at limit 2000")
+          : await pool.query("select * from team_tools where status = 'approved' or (author_id = $1 and status = 'proposed') order by repo_key, name, created_at limit 2000", [ownerOf(who)])
+      return rows.map((r) => toolRow(r, who))
+    },
+
+    'POST /v1/tools': async (req, _url, who) => {
+      const t = toolInput(await body(req))
+      await acceptRepo(t.repoKey)
+      const id = randomUUID()
+      await roomToPropose('team_tools', who)
+      await pool.query(
+        "insert into team_tools (id, repo_key, repo_name, type, name, description, content, sha256, author, author_id, status) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'proposed')",
+        [id, t.repoKey, t.repoName, t.type, t.name, t.description, t.content, sha256(t.content), who.name, ownerOf(who)]
+      )
+      if (who.role === 'admin') await putInForce('tool', id, who.name)
+      return { id, status: who.role === 'admin' ? 'approved' : 'proposed' }
+    },
+
+    'POST /v1/tools/decide': async (req, _url, who) => {
+      admin(who, 'approve tools')
+      const { id, approve } = await body(req)
+      const tid = uid(id)
+      if (approve === true) await putInForce('tool', tid, who.name)
+      else await pool.query("delete from team_tools where id = $1 and status = 'proposed'", [tid])
+      return { ok: true }
+    },
+
+    // The admin retires any tool (it stops on every machine at the next sync); a member can withdraw their proposal.
+    'POST /v1/tools/remove': async (req, _url, who) => {
+      const { id } = await body(req)
+      const tid = uid(id)
+      if (who.role === 'admin') await pool.query('delete from team_tools where id = $1', [tid])
+      else await pool.query("delete from team_tools where id = $1 and status = 'proposed' and author_id = $2", [tid, ownerOf(who)])
+      return { ok: true }
+    },
+
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+
+    // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
+    'GET /v1/versions': async (_req, _url, who) => {
+      admin(who, 'see old versions')
+      const { rows } = await pool.query(
+        `select 'skill' as kind, id, name, substr(coalesce((select f.value->>'content' from jsonb_array_elements(files) as f(value) where f.value->>'path' = 'SKILL.md' limit 1), ''), 1, 4000) as preview, author, created_at from skills where status = 'superseded'
+         union all select 'tool', id, repo_name || ': ' || name, substr(content, 1, 4000), author, created_at from team_tools where status = 'superseded'
+         union all select 'context', id, case when scope = $1 then 'Team initial context' else 'Initial context for ' || scope end, substr(prompt, 1, 4000), author, created_at from initial_context where status = 'superseded'
+         order by created_at desc limit 200`,
+        [TEAM_SCOPE]
+      )
+      return rows.map((r) => ({ kind: r.kind, id: r.id, name: r.name, preview: r.preview, author: r.author, createdAt: r.created_at.toISOString() }))
+    },
+
+    // Restoring approves it again, which keeps the one it replaces.
+    'POST /v1/versions/restore': async (req, _url, who) => {
+      admin(who, 'restore old versions')
+      const { kind, id } = await body(req)
+      const kinds = { skill: 'skill', tool: 'tool', context: 'set' }
+      const what = Object.hasOwn(kinds, kind) && kinds[kind]
+      if (!what) throw new HttpError(400, 'invalid kind')
+      const vid = uid(id)
+      if (!(await pool.query(`select 1 from ${APPROVED[what][0]} where id = $1 and status = 'superseded'`, [vid])).rowCount) throw new HttpError(404, 'no such old version')
+      await putInForce(what, vid, who.name)
+      return { ok: true }
+    },
+
+    // Who approves suggested lessons: the admins (default) or every member. Opening it up is the creator's call alone,
+    // like making someone an admin.
+    'POST /v1/settings/review': async (req, _url, who) => {
+      if (!who.owner) throw new HttpError(403, "only the team's creator can change who approves lessons")
+      const { reviewBy: value, secondPerson: second } = await body(req)
+      const set = (key, v) => pool.query('insert into team_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, v])
+      if (value === undefined && typeof second !== 'boolean') throw new HttpError(400, 'invalid reviewBy')
+      if (value !== undefined) await set('review_by', oneOf(value, new Set(['admin', 'members']), 'reviewBy'))
+      if (typeof second === 'boolean') await set('second_person', second ? 'on' : 'off')
+      return { ok: true, reviewBy: await reviewBy(), secondPerson: await secondPerson() }
+    },
+
+    // Members: an admin invites people (each gets a personal token, shown once) and can revoke them.
+    'POST /v1/members': async (req, _url, who) => {
+      admin(who)
+      ownMembers()
+      const { name } = await body(req)
+      const token = `adm_${randomBytes(24).toString('base64url')}`
+      const id = randomUUID()
+      const clean = line(name, 'name', 200)
+      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, clean, sha256(token)])
+      return { id, name: clean, token }
+    },
+
+    'GET /v1/members': async (_req, _url, who) => {
+      admin(who)
+      const { rows } = await pool.query(
+        'select id, name, role, created_at, revoked_at from members order by revoked_at nulls first, created_at desc limit 500'
+      )
+      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at }))
+    },
+
+    'POST /v1/members/revoke': async (req, _url, who) => {
+      admin(who)
+      ownMembers()
+      const { id } = await body(req)
+      // An admin removes members; removing another admin is up to the team's creator.
+      const { rows } = await pool.query('select role from members where id = $1 and revoked_at is null', [uid(id)])
+      if (rows[0]?.role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can remove an admin")
+      await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [uid(id)])
+      return { ok: true }
+    },
+
+    // Making someone an admin (or a member again) is the creator's call alone: the holder of the server's own admin token.
+    'POST /v1/members/role': async (req, _url, who) => {
+      if (!who.owner) throw new HttpError(403, "only the team's creator can make someone an admin")
+      ownMembers()
+      const { id, role } = await body(req)
+      if (role !== 'admin' && role !== 'member') throw new HttpError(400, "role is 'admin' or 'member'")
+      const { rowCount } = await pool.query('update members set role = $2 where id = $1 and revoked_at is null', [uid(id), role])
+      if (!rowCount) throw new HttpError(404, 'no active member with that id')
+      return { ok: true }
+    },
+
+    'GET /v1/learnings': async (_req, url, who) => {
+      // review=1: suggested and rejected lessons too (the app's Review screen). Without it only approved lessons are sent, so an
+      // AgentDeck from before suggestions existed never puts a suggestion into a session.
+      // A feed token reads what is approved, never what is waiting.
+      const only = url.searchParams.get('review') === '1' && !who.feed ? '' : 'and status is null'
+      // all=1: every lesson in the team, for backups.
+      // Pages by id (after = the last id of the previous page) so a backup is complete however many lessons there are.
+      if (url.searchParams.get('all') === '1') {
+        const after = pageAfter(url)
+        // Filtered in the query, so every page is full and paging by the last id stays complete.
+        const rules = await repoRules.list()
+        const { exact, owners } = ruleSql(rules)
+        const { rows } = await pool.query(
+          `select * from learnings where id > $1::uuid ${only} ${rules.length ? `and (repo = any($3) or ${underOwner('$4')})` : ''} order by id limit $2`,
+          rules.length ? [after, LESSON_PAGE, exact, owners] : [after, LESSON_PAGE]
+        )
+        return rows.map(learningRow)
+      }
+      const repo = str(url.searchParams.get('repo'), 'repo')
+      if (!(await repoRules.accepts(repo))) return []
+      // The newest 2000 (oldest first), so a busy repository never loses its latest lessons.
+      const { rows } = await pool.query(`select * from (select * from learnings where (repo = $1 or meta->'repos' ? $1) ${only} order by created_at desc limit 2000) recent order by created_at`, [repo])
+      // How many sessions were given a lesson and called it wrong, until someone says it is right.
+      const marked = await pool.query('select lesson, count(*)::int as n from lesson_given where mark = $1 and not kept and lesson = any($2) group by lesson', ['wrong', rows.map((r) => r.id)])
+      const wrong = new Map(marked.rows.map((r) => [r.lesson, r.n]))
+      return rows.map((r) => ({ ...learningRow(r), ...(wrong.has(r.id) ? { wrong: wrong.get(r.id) } : {}) }))
+    },
+
+    'POST /v1/learnings': async (req, _url, who) => {
+      const l = await body(req)
+      // Overwriting a lesson (restoring a backup over a changed one) is the admin's call; adding is everyone's.
+      if (l.replace === true) admin(who, 'overwrite lessons')
+      await acceptRepo(line(l.repo, 'repo'))
+      // A member's lessons carry their own name; only the admin restoring a backup keeps the names in it. No dates
+      // in the future (they would outrank newer lessons).
+      const author = l.replace === true ? line(l.author, 'author', 200) : listedUnder(who, l.author, 'author')
+      // Suggested: kept, but no session reads it until an admin approves. Only a restore may bring back a rejected one.
+      const sent = l.status === undefined || l.status === null ? null : oneOf(l.status, new Set(l.replace === true ? ['suggested', 'rejected'] : ['suggested']), 'status')
+      // Where the team asks for a second person, a person's own lesson waits too. A restore keeps what it had.
+      const status = sent ?? (l.replace !== true && (await secondPerson()) ? 'suggested' : null)
+      const meta = await metaOf(l)
+      const lesson = {
+        id: uid(l.id),
+        repo: line(l.repo, 'repo'),
+        text: str(l.text, 'text', 4000),
+        author,
+        session: line(l.session, 'session'),
+        agent: oneOf(l.agent, AGENTS, 'agent'),
+        createdAt: time(l.createdAt, 'createdAt')
+      }
+      // A suggestion sent again (an outbox retry) is stored already: nothing to check or add.
+      if (status === 'suggested' && l.replace !== true && !(await pool.query('select 1 from learnings where id = $1', [lesson.id])).rowCount) {
+        const v = await verdict(pool, lesson)
+        if (v !== 'ok') return { ok: true, skipped: v }
+      }
+      const { rowCount } = await pool.query(
+        `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
+         values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
+         on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
+        [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
+      )
+      // The history: who saved or suggested it. Written here, from the token, so it cannot be made up by the sender.
+      if (rowCount && l.replace !== true)
+        await record(pool, { repo: lesson.repo, kind: status ? 'suggested' : 'saved', subject: lesson.id, text: lesson.text, actor: author, by: status ? 'agent' : 'person', agent: lesson.agent, session: lesson.session })
+      return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
+    },
+
+    // An admin decides a suggested lesson: approve it (optionally with its text edited), or reject it. Rejecting an approved
+    // lesson removes it from every session. The text before an edit is kept in the history, which cannot be changed.
+    'POST /v1/learnings/decide': async (req, _url, who) => {
+      if (who.role !== 'admin' && (await reviewBy()) !== 'members') throw new HttpError(403, 'only the team admin can approve or reject suggested lessons')
+      const sent = await body(req)
+      const { id, action, text } = sent
+      // Details sent with an approval replace the lesson's; without them they stay as they are.
+      const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta)
+      const second = await secondPerson()
+      oneOf(action, new Set(['approve', 'reject']), 'action')
+      const edited = text === undefined || text === null ? null : str(text, 'text', 4000)
+      const lid = uid(id)
+      // Read, decided here, and written only if the lesson is still as it was read: two people deciding at once each get their turn.
+      for (let turn = 0; turn < 100; turn++) {
+        const row = (await pool.query('select * from learnings where id = $1', [lid])).rows[0]
+        if (!row) throw new HttpError(404, 'no lesson with that id')
+        await acceptRepo(row.repo)
+        if (action === 'approve' && row.status && second && row.author_id === ownerOf(who)) throw new HttpError(409, 'someone else has to approve your own lesson')
+        let kind = null
+        if (action === 'reject') {
+          if (row.status !== 'rejected') kind = row.status ? 'rejected' : 'removed'
+        } else if (edited !== null && norm(edited) !== norm(row.text)) kind = 'edited'
+        else if (row.status) kind = 'approved'
+        const text = action === 'approve' && edited !== null ? edited : row.text
+        const asRead = 'id = $1 and text = $2 and status is not distinct from $3'
+        const read = [row.id, row.text, row.status]
+        const statements = [[`select id from learnings where ${asRead} for update`, read]]
+        if (action === 'approve' && meta !== undefined) statements.push([`update learnings set meta = $4 where ${asRead}`, [...read, meta]])
+        // Approving again says the lesson is right, whatever sessions marked it.
+        if (action === 'approve') statements.push([`update lesson_given set kept = true where lesson = (select id from learnings where ${asRead})`, read])
+        if (kind) {
+          const entry = { repo: row.repo, kind, subject: row.id, text, ...(kind === 'edited' ? { before: row.text } : {}), actor: who.name, by: 'person', agent: row.agent, session: row.session }
+          statements.push(historyEntry(entry, row))
+          statements.push([`update learnings set status = $4, text = $5 where ${asRead}`, [...read, action === 'reject' ? 'rejected' : null, text]])
+        }
+        const [still] = await pool.batch(statements)
+        if (still.rows.length) return { ok: true, kind }
+      }
+      throw new HttpError(409, 'this lesson is being changed by someone else; try again')
+    },
+
+    'GET /v1/decisions': async (_req, url) => {
+      const given = url.searchParams.get('since')
+      const since = given ? time(given, 'since') : '1970-01-01T00:00:00Z'
+      if (url.searchParams.get('all') === '1') {
+        const from = pageAfter(url)
+        const rules = await repoRules.list()
+        const { exact, owners } = ruleSql(rules)
+        const { rows } = await pool.query(
+          `select * from decisions where id > $1::uuid and created_at >= $2 ${rules.length ? `and (repo = any($4) or ${underOwner('$5')})` : ''} order by id limit $3`,
+          rules.length ? [from, since, LESSON_PAGE, exact, owners] : [from, since, LESSON_PAGE]
+        )
+        return rows.map(decisionRow)
+      }
+      const repo = str(url.searchParams.get('repo'), 'repo')
+      if (!(await repoRules.accepts(repo))) return []
+      const { rows } = await pool.query('select * from (select * from decisions where repo = $1 and created_at >= $2 order by created_at desc limit 2000) recent order by created_at', [repo, since])
+      return rows.map(decisionRow)
+    },
+
+    // Project decisions an agent or a person wrote down. Lesson entries are written by the server itself; only the admin
+    // restoring a backup may send those, with their names.
+    'POST /v1/decisions': async (req, _url, who) => {
+      const d = await body(req)
+      await acceptRepo(line(d.repo, 'repo'))
+      const kind = oneOf(d.kind, DECISION_KINDS, 'kind')
+      if (kind !== 'decision' && who.role !== 'admin') throw new HttpError(403, 'only the team admin can add this kind of entry')
+      await record(pool, {
+        id: uid(d.id),
+        repo: line(d.repo, 'repo'),
+        kind,
+        subject: str(d.subject, 'subject', 200),
+        text: typeof d.text === 'string' ? str(d.text, 'text', 4000) : '',
+        before: d.before === undefined ? undefined : str(d.before, 'before', 4000),
+        actor: who.role === 'admin' ? line(d.actor, 'actor', 200) : who.name,
+        by: oneOf(d.by, new Set(['person', 'agent']), 'by'),
+        agent: d.agent === undefined ? undefined : line(d.agent, 'agent', 40),
+        session: d.session === undefined ? undefined : line(d.session, 'session'),
+        at: time(d.at, 'at')
+      })
+      return { ok: true }
+    },
+
+    'PUT /v1/presence': async (req, _url, who) => {
+      const rows = await body(req)
+      if (!Array.isArray(rows) || rows.length > 500) throw new HttpError(400, 'expected an array of sessions')
+      for (const p of rows) await acceptRepo(str(p?.repo, 'repo'))
+      const unlisted = []
+      for (const p of rows) {
+        const s = {
+          session: str(p.id, 'id', 64),
+          repo: line(p.repo, 'repo'),
+          user: listedUnder(who, p.user),
+          agent: oneOf(p.agent, AGENTS, 'agent'),
+          status: oneOf(p.status, STATUSES, 'status'),
+          tickets: tickets(p.tickets),
+          member: ownerOf(who)
+        }
+        s.reason = reasonOf(s.status, p.reason)
+        s.model = modelOf(p.model)
+        // A hook reporter says how long to keep the session listed, as it only speaks when something happens.
+        const ttl = p.ttlMinutes === undefined ? 1 : p.ttlMinutes
+        if (!Number.isInteger(ttl) || ttl < 1 || ttl > 240) throw new HttpError(400, 'invalid ttlMinutes')
+        if (ticketsOnly && !s.tickets.length) {
+          unlisted.push(s.session)
+          continue
+        }
+        const as = listedAs(ticketsOnly, { title: line(p.title, 'title'), branch: line(p.branch, 'branch'), tickets: s.tickets })
+        const before = (await pool.query('select status, reason, model, tickets from presence where id = $1', [s.session])).rows[0]
+        // One member cannot fill the list and push everyone else off it.
+        if (!before && who.role !== 'admin' && (await log.listed(s.member)) >= MAX_LISTED) continue
+        const { rowCount } = await pool.query(
+          // A row belongs to whoever created it; others (except the admin) cannot change it. Members appear under
+          // their own name.
+          `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason, model)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, now() + $12 * interval '1 second', $9, $11, $13, $14)
+           on conflict (id) do update set repo = $2, user_name = $3, machine = $4, title = $5, branch = $6,
+             agent = $7, status = $8, updated_at = now() + $12 * interval '1 second', tickets = $11, reason = $13, model = $14
+           where presence.owner = $9 or presence.owner is null or $10`,
+          [s.session, s.repo, s.user, line(p.machine, 'machine', 200), as.title, as.branch, s.agent, s.status, s.member, who.role === 'admin', s.tickets, (ttl - 1) * 60, s.reason, s.model]
+        )
+        if (rowCount) await log.seen(s, before)
+      }
+      // One that left its ticket is no longer listed.
+      if (unlisted.length) await unlist(unlisted, who)
+      return { ok: true }
+    },
+
+    'DELETE /v1/presence': async (req, _url, who) => {
+      const ids = await body(req)
+      if (!Array.isArray(ids) || ids.length > 500 || ids.some((i) => typeof i !== 'string')) throw new HttpError(400, 'expected an array of ids')
+      await unlist(ids, who)
+      return { ok: true }
+    },
+
+    'GET /v1/claims': async (_req, _url, who) => acceptedOnly(await log.claims(ownerOf(who)), (c) => c.repo),
+
+    // By ticket, or everything one session holds: your own claims, or anyone's for the admin.
+    'POST /v1/claims/release': async (req, _url, who) => {
+      const { ticket, session } = await body(req)
+      if (ticket === undefined && session === undefined) throw new HttpError(400, 'expected a ticket or a session')
+      const released = await log.release(
+        { ticket: ticket === undefined ? undefined : str(ticket, 'ticket', 220), session: session === undefined ? undefined : str(session, 'session', 64) },
+        ownerOf(who),
+        who.role === 'admin'
+      )
+      return { released }
+    },
+
+    // The team's history, for other tools: pass the last `seq` you saw as `after`.
+    'GET /v1/events': async (_req, url) => {
+      const after = Number(url.searchParams.get('after') ?? 0)
+      const limit = Number(url.searchParams.get('limit') ?? 500)
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new HttpError(400, 'invalid after or limit')
+      const events = await log.events({ after, limit, ticket: url.searchParams.get('ticket') ?? undefined })
+      return { version: 1, events: await acceptedOnly(events, (e) => e.repo), next: events.at(-1)?.seq ?? after, latest: await log.latest() }
+    },
+
+    'GET /v1/presence': async (_req, url) => {
+      const repos = url.searchParams.getAll('repo')
+      const since = time(url.searchParams.get('since') ?? new Date(Date.now() - 60_000).toISOString(), 'since')
+      // all=1: every live session in the team, on any project (people and remote agents).
+      const all = url.searchParams.get('all') === '1'
+      if (!repos.length && !all) return []
+      const { rows } = await pool.query(
+        all
+          ? 'select * from presence where updated_at >= $1 order by updated_at desc limit 5000'
+          : 'select * from presence where repo = any($2) and updated_at >= $1 order by updated_at desc limit 5000',
+        all ? [since] : [since, repos]
+      )
+      return (await acceptedOnly(rows, (r) => r.repo)).map(presenceRow)
+    }
+  }
+
+  const handleMcp = mcp({
+    pool,
+    log,
+    lessons,
+    acceptRepo: (key) => repoRules.accepts(key),
+    repoRefusal: refusal,
+    teamName,
+    // For invite codes made over MCP: where members reach this server, and how it is hosted.
+    publicUrl,
+    kind,
+    version,
+    hostMembers,
+    ticketsOnly
+  })
+
+  /** Answers one request. `call` is filled in with who asked and for what. */
+  async function answer(req, address, call) {
+    const url = requestUrl(req.url)
+    // Turned into text here, inside the try below: an answer too big to be a string then fails like any error.
+    const send = (status, data, headers = {}) => ({ status, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(data) })
+    try {
+      if (!url) return send(400, { error: 'bad request' })
+      call.path = url.pathname
+      if (url.pathname === '/health') return send(200, { ok: true })
+      const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
+      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
+      if (url.pathname === '/mcp') {
+        // Streamable HTTP without server-sent streams: POST in, JSON out. GET (a stream) is not offered.
+        if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }
+        const who = (call.who = await identify(req, address))
+        if (!who) return send(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer realm="agentdeck"' })
+        // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
+        if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
+        const asked = await body(req)
+        call.tools = []
+        const [status, out] = await handleMcp(asked, who, req.headers, { base: call.base, ran: call.tools })
+        return out === undefined ? { status, headers: {} } : send(status, out)
+      }
+      const asked = `${req.method} ${url.pathname}`
+      const route = Object.hasOwn(routes, asked) && routes[asked]
+      if (!route) return send(404, { error: 'not found' })
+      const who = (call.who = await identify(req, address))
+      if (!who) return send(401, { error: 'invalid token' })
+      if (who.agent && !AGENT_ROUTES.has(asked)) return send(403, { error: 'an agent token cannot do this' })
+      if (who.feed && !FEED_ROUTES.has(asked)) return send(403, { error: 'a feed token only reads claims and events' })
+      // A board sign-in reads the board, and a link code does nothing but become one.
+      if ((who.board && !BOARD_ROUTES.has(asked)) || (who.link && asked !== 'POST /v1/board/session')) return send(403, { error: 'this sign-in only reads the board' })
+      return send(200, await route(req, url, who))
+    } catch (e) {
+      if (e instanceof HttpError) return send(e.status, { error: e.message })
+      if (badValue(e)) return send(400, { error: 'invalid value' })
+      onError(e)
+      return send(500, { error: 'internal error' })
+    }
+  }
+
+  /** One request in Node's shape: { method, url, headers, and the body to iterate }. Answers { status, headers, body }. */
+  async function handle(req, { address, base } = {}) {
+    const call = { who: null, method: req.method, path: null, base }
+    const out = await answer(req, address, call)
+    // The work is done and saved by now, so a host that cannot write it down does not turn the answer into an error.
+    try {
+      const { who, method, path, tools } = call
+      const { keyHash, adminHash, ...asked } = who ?? {}
+      await onAnswer({ who: who && asked, method, path, tools, address, status: out.status })
+    } catch (e) {
+      onError(e)
+    }
+    return out
+  }
+
+  return {
+    handle,
+
+    /** The same for a web standard Request, where `prefix` is the path this server is under. Answers a Response. */
+    async fetch(request, { prefix: under = '', address } = {}) {
+      const url = new URL(request.url)
+      const prefix = under.replace(/(?<!\/)\/+$/, '')
+      const inside = `${url.pathname}/`.startsWith(`${prefix}/`)
+      const out = await handle(
+        {
+          method: request.method,
+          url: inside ? (url.pathname.slice(prefix.length) || '/') + url.search : '/not-found',
+          headers: Object.fromEntries(request.headers),
+          async *[Symbol.asyncIterator]() {
+            if (request.body) yield* request.body
+          }
+        },
+        { address, base: url.origin + prefix }
+      )
+      return new Response(out.body, { status: out.status, headers: out.headers })
+    },
+
+    /** Every route: what it is, whether it changes anything, which limited sign-ins may use it, and `run(req, url, who)`. */
+    routes: Object.entries(routes).map(([asked, run]) => {
+      const [method, path] = asked.split(' ')
+      return { method, path, writes: method !== 'GET', agent: AGENT_ROUTES.has(asked), feed: FEED_ROUTES.has(asked), board: BOARD_ROUTES.has(asked), run }
+    }),
+
+    /** What is on which ticket, and what happened (work.mjs), for a host that shows it itself. */
+    work: log,
+
+    /** For the host to run about once an hour: rows nobody refreshed for a day are gone for good. */
+    cleanUp: () => pool.query("delete from presence where updated_at < now() - interval '1 day'")
+  }
+}

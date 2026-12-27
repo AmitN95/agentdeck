@@ -47,8 +47,8 @@ export function column({ pr, sessions, held }) {
   return held || pr?.state === 'draft' ? 'working' : 'idle'
 }
 
-export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens }) {
-  const { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
+export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
+  const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
     if (!Number.isInteger(v) || v < 0 || v > 1e12) throw new HttpError(400, 'invalid tokens')
@@ -71,8 +71,8 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const raw = prefix + randomBytes(32).toString('base64url')
     await pool.query('delete from board_keys where expires_at < now()')
     await pool.query(
-      'insert into board_keys (hash, member_id, admin_hash, name, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))',
-      [sha256(raw), who.id ?? null, who.id ? null : who.adminHash, who.name, seconds]
+      "insert into board_keys (hash, member_id, admin_hash, name, expires_at) values ($1, $2, $3, $4, now() + $5 * interval '1 second')",
+      [sha256(raw), who.id ?? null, who.keyHash ?? who.adminHash ?? null, who.name, seconds]
     )
     return raw
   }
@@ -88,8 +88,9 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     if (!k) return null
     const who = { role: 'member', name: k.name, [link ? 'link' : 'board']: true }
     if (k.member_id) {
+      if (k.admin_hash && !(await keyStands(k.admin_hash))) return null
       const m = (await pool.query('select name from members where id = $1 and revoked_at is null', [k.member_id])).rows[0]
-      return m ? { ...who, id: k.member_id, name: m.name } : null
+      return m ? { ...who, id: k.member_id, name: m.name, ...(k.admin_hash && { keyHash: k.admin_hash }) } : null
     }
     // Made with the admin token: changing that token ends it.
     return adminTokens.some((t) => sha256(t) === k.admin_hash) ? { ...who, adminHash: k.admin_hash } : null
@@ -100,9 +101,9 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const since = `now() - interval '${DAYS} days'`
     const [claims, live, reported, events] = await Promise.all([
       log.claims(mine),
-      pool.query(`select * from presence where updated_at >= now() - interval '1 minute' and tickets <> '{}' limit 5000`).then((r) => r.rows),
+      pool.query(`select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $1 limit 5000`, [[]]).then((r) => r.rows),
       pool.query(`select * from session_work where updated_at >= ${since} order by updated_at limit 20000`).then((r) => r.rows),
-      pool.query(`select repo, tickets, at from work_events where at >= ${since} and tickets <> '{}' order by seq desc limit 5000`).then((r) => r.rows)
+      pool.query(`select repo, tickets, at from work_events where at >= ${since} and tickets <> $1 order by seq desc limit 5000`, [[]]).then((r) => r.rows)
     ])
 
     const found = new Map()
@@ -137,7 +138,7 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
     const counted = await acceptedOnly(reported.filter((r) => r.tokens), (r) => r.repo)
     return {
       you: who.name,
-      team: process.env.TEAM_NAME ?? 'AgentDeck team',
+      team: teamName,
       days: DAYS,
       tickets: list.sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 500),
       totals: {
@@ -157,7 +158,7 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
         const w = {
           session: str(p?.id, 'id', 64),
           repo: line(p.repo, 'repo'),
-          user: who.role === 'admin' ? line(p.user, 'user', 200) : who.name,
+          user: listedUnder(who, p.user),
           agent: oneOf(p.agent, AGENTS, 'agent'),
           tickets: tickets(p.tickets),
           // An agent's token shares its counts; where a pull request stands is for a person's sign-in to say.
@@ -179,7 +180,8 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
            where session_work.member = $3`,
           [w.session, w.repo, member, w.user, w.agent, w.tickets, w.pr && JSON.stringify(w.pr), w.tokens && JSON.stringify(w.tokens)]
         )
-        if (w.pr && JSON.stringify(before?.pr ?? null) !== JSON.stringify(w.pr)) await log.record('pr.updated', { ...w, pr: w.pr })
+        // Field by field: a database may hand an object back with its keys in another order.
+        if (w.pr && Object.entries(w.pr).some(([k, v]) => before?.pr?.[k] !== v)) await log.record('pr.updated', { ...w, pr: w.pr })
       }
       return { ok: true }
     },

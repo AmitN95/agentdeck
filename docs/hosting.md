@@ -1,0 +1,114 @@
+# Hosting the team server yourself
+
+Most teams don't need this page. `server/setup.sh`, the buttons in the app and the scripts in `deploy/` run the team
+server on Docker and Postgres, and that stays the default.
+
+This page is for a web service that wants to be the team server itself: under its own address, with its own sign-in, on
+its own database. The app, the hook reporter and MCP agents connect to it the same way, with an address and a token.
+
+**D1 storage is experimental.** It is tested on a stand-in over SQLite, not yet on Cloudflare itself, and may change.
+Postgres is the supported storage.
+
+| | AgentDeck's own server | Your service |
+|---|---|---|
+| Runs on | Docker, or any cloud in `deploy/` | anything that runs JavaScript, such as Cloudflare Workers |
+| Database | Postgres | Postgres, or Cloudflare D1 (experimental) |
+| Sign-in | tokens AgentDeck makes | those, your own, or both |
+| Rules, routes, board, MCP | `server/core.mjs` | the same file |
+
+## The smallest host
+
+```js
+import { teamServer } from 'agentdeck-server'
+import { d1 } from 'agentdeck-server/d1'
+
+let team
+const server = (env) => (team ??= teamServer({ pool: d1(env.DB), adminTokens: [env.TEAM_TOKEN], teamName: 'Acme' }))
+
+export default {
+  fetch: (request, env) => server(env).fetch(request, { address: request.headers.get('cf-connecting-ip') }),
+  scheduled: (_event, env) => server(env).cleanUp()
+}
+```
+
+The package is not on npm yet: take the `server/` folder of a release tag, unchanged. On Workers, turn on the
+`nodejs_compat` flag (the server uses `node:crypto` and `node:buffer`) and apply `server/migrations/d1/` as D1 migrations.
+
+When the database already has a table with one of these names, give ours another: `d1(env.DB, { tables: { members:
+'deck_members' } })`, and write your copy of the migrations with `renamed(sql, tables)`, which `d1.mjs` exports.
+
+`server/index.mjs` is the full example: the same call with Postgres, a port and a timer.
+
+## What the host gives it
+
+Only `pool` is required.
+
+| Option | What it is |
+|---|---|
+| `pool` | Where everything is kept: `d1(binding)`, `await postgres({ url })`, or your own (below) |
+| `adminTokens` | The creator's tokens, 16 characters or more (a shorter one is an error). Leave it out if your own sign-in names an owner |
+| `signIn(token)` | Your sign-in, asked about a bearer token AgentDeck does not know. Answers `{ id, name, role, owner }` or `null`. `id` is that person's row in `members`; `role` is `admin` or `member`; an `owner` can also change the team's settings |
+| `keyStands(hash)` | Whether your own token with this SHA-256 (hex) still signs somebody in. The agent, feed and board tokens a person makes are tied to the token they made them with, and end when this answers `false`. Without it they end when the person's row is revoked |
+| `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Everyone's sessions and lessons, an admin's too, are listed under the name `signIn` gives; only an admin restoring a backup keeps the names in it. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
+| `ticketsOnly` | `true` to list only sessions on a ticket, under the ticket: no title and no branch name is kept, and a session without a ticket is not kept at all. The computer's name stays while the session is listed, as the app tells its own sessions by it. A lesson a person or an agent saves keeps the title of the session it came from |
+| `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP. By default the address the request came to |
+| `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk; on Workers, put the files in your bundle as text. Without it the app doesn't offer the board |
+| `attempts` | Counts wrong tokens per address: `{ limited(address), failed(address) }`. By default in memory, 30 a minute |
+| `webhookUrl`, `webhookSecret` | [The webhook](events.md) |
+| `background(promise)` | Work that outlives its request. On Workers, pass `waitUntil` |
+| `onAnswer({ who, address, method, path, tools, status })` | Told about each answered request, for your own audit log. `address` is what you called `fetch` with. `tools` names what an agent did over MCP, never what it sent and not what was refused. Never holds the token, nor its hash. If it fails, `onError` is told and the answer stays as it was |
+| `onError(error)` | An unexpected error; `console.error` by default |
+
+`signIn` and `onAnswer` may be asynchronous, and the answer waits for them.
+
+## What it gives the host
+
+- `fetch(request, { prefix, address })` answers a web standard `Request` with a `Response`. `prefix` is the path the server
+  is under, such as `/api/agentdeck`; people then connect to `https://hub.example.com/api/agentdeck`. `address` is the
+  client's address, for the wrong-token limit.
+- `handle(req, { address })` is the same for a Node request, and answers `{ status, headers, body }`.
+- `cleanUp()` removes sessions nobody refreshed for a day. Run it about once an hour.
+- `routes` lists every route with its `method`, `path`, whether it `writes`, and which limited sign-ins may use it
+  (`agent`, `feed`, `board`), so you can check them against your own rules.
+- `work` reads who is on which ticket (`claims`) and what happened (`events`), for a page of your own.
+
+## Storage
+
+A storage has two functions:
+
+- `query(text, params)` answers `{ rows, rowCount }`.
+- `batch(statements, { lock })` runs several `[text, params]` in one transaction and answers their results in order. Two
+  batches with the same `lock` never run at the same time.
+
+The queries are written once, in the small part of Postgres's SQL that `d1.mjs` can turn into SQLite's. It refuses
+anything else, so a query that would work on only one of them fails the tests.
+
+**Tables.** `postgres()` applies `schema.sql` each time it starts. On D1 the host applies the files in
+`server/migrations/d1/`, in order and once each. A released file never changes; a new version adds another.
+
+**Limits on D1.** A Worker may make about 1,000 database queries for one request on Cloudflare's paid plan and 50 on the
+free one. A computer's report of its live sessions makes two to six for each session, so one report may hold about 150
+sessions on the paid plan and 8 on the free one. A value may be 2 MB and a database 10 GB.
+
+## Checking a host
+
+The team tests are the same for every host:
+
+```bash
+npm run test:team                                    # AgentDeck's own server, in Docker
+npm run test:team:d1                                 # D1's storage, on a stand-in over SQLite
+TEAM_TEST_D1=./open.mjs npm run test:team:d1         # a real D1: open() answers the database, with its tables made
+TEAM_TEST_URL=https://… npm run test:team -- url     # a server that is already running
+```
+
+The last one signs in with the admin token in `scripts/team-test/stacks.ts` and fills the server with test data, so point
+it at an empty test server, never at your team's. It expects AgentDeck's own members, so it is not for a server with
+`hostMembers`.
+
+## Security
+
+- Serve it over HTTPS only. Tokens are the sign-in.
+- `signIn` decides who gets in. Answer `null` for anyone who has left, and never answer a wider role than the token has.
+- If your tokens can end or be revoked, give `keyStands` too, so what was made with one ends with it.
+- The board page sends its own strict `content-security-policy`. If your service adds headers to every answer, keep these.
+- Backups are yours: `server/backup.sh` is for the Docker server.
