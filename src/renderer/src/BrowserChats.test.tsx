@@ -19,12 +19,12 @@ describe('connecting Claude in the browser', () => {
   it('says when a browser could not reach the server', () => {
     stubApi({})
     for (const [url, said] of [
-      ['http://localhost:8787/mcp', 'your own network'],
-      ['http://team.example.com/mcp', 'not HTTPS'],
-      ['https://team.example.com:8787/mcp', 'port 443']
-    ]) {
+      ['http://localhost:8787/mcp', /your own network/],
+      ['http://team.example.com/mcp', /not HTTPS/],
+      ['https://team.example.com:8787/mcp', /port 443/]
+    ] as const) {
       show(url)
-      expect(screen.getByText(new RegExp(said))).toBeTruthy()
+      expect(screen.getByText(said)).toBeTruthy()
       cleanup()
     }
   })
