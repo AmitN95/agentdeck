@@ -12,7 +12,9 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
           'knowledge-mcp': resolve(__dirname, 'src/main/knowledge/mcp-main.ts'),
-          'lessons-mcp': resolve(__dirname, 'src/main/team/mcp-main.ts')
+          'lessons-mcp': resolve(__dirname, 'src/main/team/mcp-main.ts'),
+          // What every agent's lesson hooks run.
+          'lessons-hook': resolve(__dirname, 'src/main/team/hook-main.ts')
         }
       }
     }

@@ -953,6 +953,17 @@ async function diagnostics(): Promise<string> {
 }
 ipcMain.handle('clipboard:write', (_e, text: string) => clipboard.writeText(String(text).slice(0, 100_000)))
 ipcMain.handle('settings:get', () => ({ settings, login: loginSupport() }))
+/** The lesson hooks in your own agents' settings: rewritten on every start, so a moved app or node still works. */
+async function applyEverywhere(on: boolean): Promise<void> {
+  try {
+    const failed = (await lessons.everywhere(on)).filter((r) => !r.ok)
+    if (failed.length) throw new Error(`Could not change ${failed.map((f) => f.file).join(', ')}: it is not plain JSON, or cannot be written.`)
+  } catch (e) {
+    console.error('Lesson hooks:', (e as Error).message)
+    void dialog.showMessageBox({ type: 'warning', message: 'Lessons in outside agents', detail: (e as Error).message })
+  }
+}
+
 function updateSettings(patch: Partial<Settings>): Settings {
   const next = sanitize({ ...settings, ...patch })
   if (patch.backupSchedule && patch.backupSchedule !== 'off') setTimeout(() => void backups.tick(settings), 0)
@@ -961,6 +972,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
   if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
+  if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
   if (prev.autoUpdate !== next.autoUpdate) void updates?.setAuto(next.autoUpdate)
   saveSettings(next)
@@ -1350,6 +1362,8 @@ app.whenReady().then(() => {
   apply(null, settings)
   refreshMenu(true)
   void watchTeam() // baseline: only what happens from now on is news
+  // A second instance (tests, demos) never touches your agents' settings.
+  if (settings.lessonsEverywhere && !process.env.AGENTDECK_HOME) void applyEverywhere(true)
   finder.deliverAll()
   scanTools(20_000)
   setTimeout(() => void syncSkills(), 15_000)

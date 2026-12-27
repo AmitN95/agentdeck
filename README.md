@@ -153,6 +153,22 @@ The command carries an agent token: the agent shows under your name, can only su
 
 An agent can only change its own sessions. Give a shared or CI agent its own invite, so you can remove it on its own.
 
+### Every agent reads lessons and writes them
+
+This does not depend on the model choosing to. AgentDeck uses each tool's own hooks:
+
+- **At the start**, the session is given the project's approved lessons.
+- **At the end of a turn that changed the repository**, the agent is sent back once until it calls `save_lesson`, or `no_lesson` with why there is nothing new. It is never looped: a second refusal is let through.
+
+| Agent | Sessions AgentDeck starts | Sessions you start elsewhere (Settings switch, off by default) |
+|---|---|---|
+| Claude Code, Ollama | On | Claude Code: on |
+| Codex | On after you trust the hooks once (`/hooks`); until then the lessons come from the MCP server and the rule is only asked | Same |
+| Gemini CLI | On | On |
+| Plain shell, other tools | Not enforced: there is nothing to hook | Not enforced |
+
+The hooks need Node.js on your `PATH`, except for Claude Code and Ollama sessions AgentDeck starts. Lessons are still suggestions until a person approves them.
+
 `team_lessons` and `save_lesson` are not remote-only: every local session AgentDeck starts (Claude Code, Codex, Gemini CLI, a local Ollama model) already has its own copy of these two tools for its project's team, with nothing to turn on (Codex and Gemini CLI need Node.js on your `PATH` for them). This endpoint is for agents outside AgentDeck itself.
 
 ## Everything else

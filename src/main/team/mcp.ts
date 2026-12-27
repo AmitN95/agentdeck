@@ -1,6 +1,7 @@
 import type { AgentId } from '../../shared/types'
 import { approvedOnly } from '../../shared/review'
 import type { Team } from './index'
+import { answerGate, lessonsBlock } from './gate'
 import { cleanProposals, PROPOSAL_LIMITS, propose, readView, searchHistory } from '../parallel'
 
 /**
@@ -12,6 +13,8 @@ import { cleanProposals, PROPOSAL_LIMITS, propose, readView, searchHistory } fro
 
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05']
 export const SERVER_NAME = 'agentdeck-lessons'
+
+export const rule = 'AgentDeck rule: this session changed the repository but has not answered for its lesson. Call save_lesson (a trap, a command that works, a decision; not task status), or no_lesson with why there is nothing new. Then finish as you were going to.'
 
 /** Who a tool call is from: the project, the agent, and the session (used as the lesson's `session` when no `task` is given). */
 export interface Context {
@@ -42,6 +45,13 @@ export const TOOLS = [
       },
       ['text']
     ),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+  },
+  {
+    name: 'no_lesson',
+    title: 'Nothing new to save',
+    description: 'Say that this task taught nothing new about the project. AgentDeck asks every session that changed the repository for either this or save_lesson.',
+    inputSchema: obj({ reason: { type: 'string', maxLength: 500, description: 'Why there is nothing new, in a few words.' } }, ['reason']),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
@@ -99,11 +109,18 @@ export async function callTool(team: Team, ctx: Context, name: string, a: Record
       if (!body) return text('"text" is required.', true)
       const task = a.task === undefined ? '' : String(a.task).trim()
       const r = await team.suggestLesson({ repo, text: body.slice(0, 4000), agent: ctx.agent, session: task || ctx.session })
+      // Known already or rejected counts too: the agent did its part.
+      answerGate(team.dir, ctx.session)
       if ('skipped' in r) {
         if (r.skipped === 'rejected') return text('Not saved: a person already rejected this lesson. Do not suggest it again.')
         return text('Not saved: this lesson is already saved or waiting for review.')
       }
       return text(`Saved as a suggestion. A person reviews it first (Tools → Lesson review); sessions on ${repo} read it once approved.`)
+    }
+    if (name === 'no_lesson') {
+      if (!String(a.reason ?? '').trim()) return text('"reason" is required.', true)
+      answerGate(team.dir, ctx.session)
+      return text('Noted.')
     }
     if (name === 'parallel_work') {
       const { others } = readView(team.dir, ctx.session)
@@ -135,12 +152,23 @@ export async function handle(team: Team, ctx: Context, msg: Rpc): Promise<unknow
   switch (msg.method) {
     case 'initialize': {
       const want = String((msg.params as { protocolVersion?: string } | undefined)?.protocolVersion ?? '')
+      // Claude Code is given the lessons by a hook. Others may not run one (not trusted yet), so their server says them.
+      const lessons =
+        ctx.agent === 'claude' || ctx.agent === 'ollama'
+          ? ''
+          : await Promise.resolve()
+              .then(() => team.learnings(ctx.repo))
+              .then(
+                (l) => `\n\n${lessonsBlock(ctx.repo, l)}`,
+                () => ''
+              )
       return reply({
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
         capabilities: { tools: {} },
         serverInfo: { name: SERVER_NAME, version: '1' },
         instructions:
-          "Save anything that cost you time to discover with save_lesson; a person reviews it first (Tools → Lesson review) and it reaches future sessions once approved. team_lessons reads what's already approved for a project. Before you start, also read .agentdeck/LEARNINGS.md, .agentdeck/TOOLS.md, .agentdeck/SKILLS.md and .agentdeck-session.md, where they exist."
+          "Save anything that cost you time to discover with save_lesson; a person reviews it first (Tools → Lesson review) and it reaches future sessions once approved. team_lessons reads what's already approved for a project. Before you start, also read .agentdeck/LEARNINGS.md, .agentdeck/TOOLS.md, .agentdeck/SKILLS.md and .agentdeck-session.md, where they exist. After you change the repository, call save_lesson or no_lesson before you end your turn." +
+          lessons
       })
     }
     case 'ping':

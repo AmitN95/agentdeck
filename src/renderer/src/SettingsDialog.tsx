@@ -94,6 +94,12 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         checked={settings.remoteControlDefault}
                         onChange={(v) => set({ remoteControlDefault: v })}
                       />
+                      <Toggle
+                        label="Lessons in agents started outside AgentDeck"
+                        hint="Sessions here always get the project's lessons and are asked to save one. This adds the same hooks to your own Claude Code, Codex and Gemini CLI settings. Turning it off removes them. Codex asks you to trust them once (/hooks)."
+                        checked={settings.lessonsEverywhere}
+                        onChange={(v) => set({ lessonsEverywhere: v })}
+                      />
                     </section>
                     <UpdatesSection settings={settings} set={set} />
                   </>

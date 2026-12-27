@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
+  lessons, and one that changed the repository is sent back once until it saves a lesson or says there is none
+  (`save_lesson` / the new `no_lesson`). Claude Code, Ollama, Codex and Gemini CLI. A Settings switch does the same for
+  agents you start outside AgentDeck.
+
 ## 0.13.1
 
 - **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or

@@ -672,6 +672,7 @@ export class SessionManager extends EventEmitter {
         COLORTERM: 'truecolor',
         ...launch?.env,
         ...(session.agent === 'ollama' ? ollamaEnv() : {}),
+        ...lessonExtras?.env,
         AGENTDECK_SESSION: session.id,
         AGENTDECK_CONTEXT: join(session.worktree, '.agentdeck'),
         // The project's accepted tools (see .agentdeck/TOOLS.md).

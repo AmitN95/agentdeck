@@ -646,6 +646,8 @@ export interface Settings {
   queueTokenBudget: number
   /** Start every new Claude Code session with Remote Control on. */
   remoteControlDefault: boolean
+  /** Put the lesson hooks in each agent's own settings, so sessions started outside AgentDeck follow the rule too. */
+  lessonsEverywhere: boolean
   /** Each agent's default model ('' or missing: the agent's own default). */
   agentModels: Partial<Record<AgentId, string>>
   /** Check GitHub releases for a new version every 6 hours, and say when there is one. */
@@ -699,6 +701,7 @@ export interface KnowledgeStatus {
 export const DEFAULT_SETTINGS: Settings = {
   openAtLogin: false,
   remoteControlDefault: false,
+  lessonsEverywhere: false,
   repoSetup: {},
   repoCheck: {},
   maxParallel: 3,

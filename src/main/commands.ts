@@ -59,6 +59,8 @@ export const remoteName = (title: string) => title.replace(/\s+/g, ' ').replace(
 export interface Extras {
   flags: string
   hint: string
+  /** Variables the agent's process needs (its hooks read them). */
+  env?: Record<string, string>
 }
 
 /**

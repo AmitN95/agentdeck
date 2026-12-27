@@ -15,6 +15,16 @@ try {
     if (!out.includes('"serverInfo"')) throw new Error(`${name} did not answer: ${out}`)
     console.log(`smoke: ${name} starts`)
   }
+  // The hook every agent runs: in a repository it answers with the lessons and the rule.
+  cpSync('out/main/lessons-hook.js', join(dir, 'lessons-hook.js'))
+  const started = execFileSync(process.execPath, [join(dir, 'lessons-hook.js'), 'claude', 'start', '--home', join(dir, 'home')], {
+    input: JSON.stringify({ session_id: 'smoke', cwd: process.cwd() }),
+    env: { ...process.env, AGENTDECK_LESSONS: '', AGENTDECK_SESSION: '' },
+    encoding: 'utf8',
+    timeout: 20_000
+  })
+  if (!started.includes('additionalContext') || !started.includes('AgentDeck rule')) throw new Error(`lessons-hook.js did not answer: ${started}`)
+  console.log('smoke: lessons-hook.js answers')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

@@ -35,6 +35,7 @@ export function sanitize(raw: unknown): Settings {
     maxParallel: typeof r.maxParallel === 'number' && Number.isInteger(r.maxParallel) && r.maxParallel >= 1 && r.maxParallel <= 20 ? r.maxParallel : d.maxParallel,
     queueTokenBudget: typeof r.queueTokenBudget === 'number' && r.queueTokenBudget >= 0 && r.queueTokenBudget <= 1e10 ? Math.round(r.queueTokenBudget) : d.queueTokenBudget,
     remoteControlDefault: bool(r.remoteControlDefault, d.remoteControlDefault),
+    lessonsEverywhere: bool(r.lessonsEverywhere, d.lessonsEverywhere),
     theme: pick(r.theme, ['system', 'light', 'dark'] as const, d.theme),
     look: pick(r.look, ['glass', 'graphite', 'slate', 'sage', 'sand'] as const, d.look),
     textSize: pick(r.textSize, ['small', 'default', 'large', 'larger'] as const, d.textSize),
