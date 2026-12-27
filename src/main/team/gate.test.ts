@@ -144,8 +144,8 @@ describe('what could slip past', () => {
     symlinkSync(real, link)
     expect(editHooks(link, claudeHooks({ node: 'node', script: '/x/lessons-hook.js', home: '/x' }, true))).toBe(true)
     expect(lstatSync(link).isSymbolicLink()).toBe(true)
-    expect(statSync(real).mode & 0o777).toBe(0o600)
     expect(readFileSync(real, 'utf8')).toContain('lessons-hook.js')
+    expect(statSync(real).mode & 0o777).toBe(0o600)
     rmSync(dir, { recursive: true, force: true })
   })
 
