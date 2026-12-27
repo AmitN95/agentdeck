@@ -203,5 +203,7 @@ describe('Remote control setting', () => {
     const { calls } = open({}, { setSettings: vi.fn(() => Promise.resolve(DEFAULT_SETTINGS)) })
     await userEvent.click(screen.getByRole('switch', { name: /Remote control for every new session/ }))
     expect(calls.setSettings).toHaveBeenCalledWith({ remoteControlDefault: true })
+    await userEvent.click(screen.getByRole('switch', { name: /Lessons in agents started outside AgentDeck/ }))
+    expect(calls.setSettings).toHaveBeenCalledWith({ lessonsEverywhere: true })
   })
 })

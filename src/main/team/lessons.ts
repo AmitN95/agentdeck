@@ -59,11 +59,11 @@ export class LessonsService {
   }
 
   /** Puts the lesson hooks in (or out of) each agent's own settings, for sessions started outside AgentDeck. */
-  async everywhere(on: boolean): Promise<Everywhere[]> {
-    if (!on) return setEverywhere(null)
+  async everywhere(on: boolean, env?: NodeJS.ProcessEnv, userHome?: string): Promise<Everywhere[]> {
+    if (!on) return setEverywhere(null, env, userHome)
     const runner = await this.runner()
     if (!runner) throw new Error('This needs Node.js on your PATH, to run the hooks.')
-    return setEverywhere(runner)
+    return setEverywhere(runner, env, userHome)
   }
 
   /** What Pi (Atomic Chat's agent) loads to follow the same rule, or null. */

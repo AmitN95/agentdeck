@@ -29,7 +29,9 @@ export default defineConfig({
         'src/main/team/setup.ts',
         'src/main/knowledge/mcp-main.ts',
         // The 16-line process entry of the local lessons server, same reason as knowledge/mcp-main.ts: its logic is in mcp.ts, tested over a stream.
-        'src/main/team/mcp-main.ts'
+        'src/main/team/mcp-main.ts',
+        // The process entry of the lesson hooks: its logic is in hook.ts, and the build runs it (scripts/smoke-mcp.mjs).
+        'src/main/team/hook-main.ts'
       ],
       reporter: ['text-summary', 'text', 'json-summary'],
       thresholds: { lines: 98, functions: 98, branches: 88, statements: 98 }

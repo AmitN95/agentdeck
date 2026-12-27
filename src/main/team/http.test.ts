@@ -1,4 +1,9 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { startGate } from './gate'
 import { LessonsHttp } from './http'
 import type { Team } from './index'
 
@@ -20,5 +25,23 @@ describe('LessonsHttp', () => {
     expect((await call(url, headers, { jsonrpc: '2.0', method: 'notifications/initialized' })).status).toBe(202)
     await http.register(team, ctx)
     expect((await call(url, headers, save)).status).toBe(401)
+  })
+
+  it('answers the Stop hook of a machine with no node: sends the agent back once', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'http-stop-'))
+    try {
+      execFileSync('git', ['-C', repo, 'init', '-q'])
+      const team = { dir: join(repo, '..', `${Date.now()}-team`) } as unknown as Team
+      const { url, headers } = await http.register(team, ctx)
+      const stop = url.replace('/mcp', '/stop')
+      startGate(team.dir, ctx.session, repo)
+      writeFileSync(join(repo, 'new.txt'), 'x')
+      const first = await (await call(stop, headers, { cwd: repo, last_assistant_message: 'y'.repeat(100_000) })).json()
+      expect(first).toMatchObject({ decision: 'block', reason: expect.stringContaining('no_lesson') })
+      expect(await (await call(stop, headers, { cwd: repo, stop_hook_active: true })).json()).toEqual({})
+      rmSync(team.dir, { recursive: true, force: true })
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
   })
 })
