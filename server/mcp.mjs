@@ -80,7 +80,6 @@ const TOOLS = [
         status: { type: 'string', enum: ['running', 'waiting'], default: 'running', description: 'waiting = needs a person.' },
         reason,
         model,
-        model,
         ticket: { type: 'string', maxLength: 220, description: 'The Linear ticket (ENG-12) or GitHub issue (owner/name#12) it works on. Claims it for you.' },
         ttl_minutes: ttl
       },
