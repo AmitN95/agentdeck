@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Why a session is waiting:** remote agents and sessions listed by the hook reporter can say `approval`, `question`
+  or `error`. It shows on teammates' sessions and the board, and as `reason` in the event feed.
+- Update the team server, and copy the new `server/reporter.mjs` and its hooks (docs/events.md) to use it. Supabase
+  teams cannot list these sessions, so nothing changes for them.
+
 ## 0.12.0
 
 - **Richer lessons:** a title, where it was learned, the commit and day it was true, more repositories, and topics that

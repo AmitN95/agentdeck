@@ -121,7 +121,7 @@ export function board({ pool, log, body, HttpError, helpers, tokens: adminTokens
         if (r.member === mine && r.tokens) t.mine += Object.values(r.tokens).reduce((n, c) => n + total(c), 0)
       }
     }
-    for (const p of live) for (const name of p.tickets) ticket(name, p.repo, p.updated_at).sessions.push({ user: p.user_name, agent: p.agent, status: p.status })
+    for (const p of live) for (const name of p.tickets) ticket(name, p.repo, p.updated_at).sessions.push({ user: p.user_name, agent: p.agent, status: p.status, ...(p.reason && { reason: p.reason }) })
     for (const c of claims) ticket(c.ticket, c.repo, Date.parse(c.renewedAt)).holder = { user: c.user, mine: c.mine }
 
     const list = (await acceptedOnly([...found.values()], (t) => t.repo)).map((t) => ({

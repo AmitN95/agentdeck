@@ -5,6 +5,11 @@ import { createHmac } from 'node:crypto'
 /** Live sessions, and ticket claims, one member can have at once. */
 export const MAX_LISTED = 200
 
+/** Why a session waits, when its agent can say. A fixed set, so it can never carry text. */
+export const REASONS = ['approval', 'question', 'error']
+/** The reason to keep: one of the set, and only while waiting. Anything else is dropped, not refused. */
+export const reasonOf = (status, reason) => (status === 'waiting' && REASONS.includes(reason) ? reason : null)
+
 /** A Linear ticket (ENG-12) or a GitHub issue (owner/name#12). */
 export const TICKET = /^([A-Za-z][A-Za-z0-9_]{0,30}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/
 
@@ -24,6 +29,7 @@ export const eventRow = (r) => ({
   session: r.session,
   agent: r.agent,
   ...(r.status ? { status: r.status } : {}),
+  ...(r.reason ? { reason: r.reason } : {}),
   ...(r.tickets.length ? { tickets: r.tickets } : {}),
   ...(r.pr ? { pr: r.pr } : {}),
   ...(r.lessons ? { lessons: r.lessons } : {}),
@@ -41,10 +47,10 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
     )
   }
 
-  async function record(type, { repo, user, session, agent, status = null, tickets = [], pr = null, lessons = null, mark = null }) {
+  async function record(type, { repo, user, session, agent, status = null, reason = null, tickets = [], pr = null, lessons = null, mark = null }) {
     const { rows } = await pool.query(
-      'insert into work_events (type, repo, user_name, session, agent, status, tickets, pr, lessons, mark) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *',
-      [type, repo, user, session, agent, status, tickets, pr && JSON.stringify(pr), lessons, mark]
+      'insert into work_events (type, repo, user_name, session, agent, status, tickets, pr, lessons, mark, reason) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *',
+      [type, repo, user, session, agent, status, tickets, pr && JSON.stringify(pr), lessons, mark, reason]
     )
     deliver(eventRow(rows[0]))
   }
@@ -71,7 +77,7 @@ export function work({ pool, webhookUrl, webhookSecret, send = fetch }) {
     /** A session was seen (new, or with `before` as the row it replaces): records what changed and claims its tickets. */
     async seen(s, before) {
       if (!before) await record('session.started', s)
-      else if (before.status !== s.status || String(before.tickets) !== String(s.tickets)) await record('session.status', s)
+      else if (before.status !== s.status || (before.reason ?? null) !== (s.reason ?? null) || String(before.tickets) !== String(s.tickets)) await record('session.status', s)
       for (const t of s.tickets) await claim(t, s)
     },
 

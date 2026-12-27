@@ -431,6 +431,19 @@ if (process.env.SKIP_DOCKER) {
         await report({ session_id: 'ext', hook_event_name: 'SessionEnd' }, hookEnv, hook)
         check(!((await (await req(owner, '/v1/presence?repo=github.com/acme/tickets')).json()) as { id: string }[]).some((p) => p.id === 'hook-ext'), 'reporter: and leaves when it ends')
         await req(owner, '/v1/claims/release', 'POST', { ticket })
+        // Why a session waits: a fixed set, only while it waits, and in the feed.
+        const why = `ENG-${(Date.now() % 100_000) + 1}`
+        const say = async (status: string, reason?: unknown) => {
+          await req(member, '/v1/presence', 'PUT', [{ ...row('why', status, [why]), reason }])
+          const now = ((await (await req(owner, '/v1/presence?repo=github.com/acme/tickets')).json()) as { id: string; reason?: string }[]).find((p) => p.id === 'why')
+          return now?.reason ?? '-'
+        }
+        const listedWhy = [await say('waiting', 'approval'), await say('waiting', 'question'), await say('waiting', 'DROP TABLE'), await say('waiting', 'error'), await say('running', 'error'), await say('waiting')]
+        check(listedWhy.join() === 'approval,question,-,error,-,-', `reason: a fixed set, only while waiting (${listedWhy.join()})`)
+        const told = ((await (await req(owner, `/v1/events?ticket=${why}`)).json()) as { events: { type: string; reason?: string }[] }).events.filter((e) => e.type.startsWith('session.'))
+        check(told.map((e) => e.reason ?? '-').join() === 'approval,question,-,error,-,-' && !JSON.stringify(told).includes('DROP'), 'reason: each change is an event, and nothing else gets through')
+        await req(member, '/v1/presence', 'DELETE', ['why'])
+        await req(owner, '/v1/claims/release', 'POST', { ticket: why })
       }
 
       // Hostile input: refused with a reason, and the server stays up.
@@ -931,9 +944,11 @@ if (process.env.SKIP_DOCKER) {
       const onDesk = (await desk.presence('all')).find((p) => p.id === sid)
       check(onDesk?.repo === key && onDesk.user === 'Cloud agent' && onDesk.agent === 'claude' && onDesk.machine.startsWith('remote') && onDesk.branch === 'bot/deps',
         'mcp: a remote session shows in AgentDeck under its project, with user, agent and branch')
-      await call('update_session', { session_id: sid, status: 'waiting', title: 'Deps bump: needs review' })
+      await call('update_session', { session_id: sid, status: 'waiting', title: 'Deps bump: needs review', reason: 'question' })
+      await call('update_session', { session_id: sid })
+      check((await desk.presence([key])).find((p) => p.id === sid)?.reason === 'question', 'mcp: the reason stays while the session waits')
       const updated = (await desk.presence([key])).find((p) => p.id === sid)
-      check(updated?.status === 'waiting' && updated.title === 'Deps bump: needs review', 'mcp: status and title updates sync to the app')
+      check(updated?.status === 'waiting' && updated.reason === 'question' && updated.title === 'Deps bump: needs review', 'mcp: status and title updates sync to the app')
       check((await call('list_sessions', { repo: key })).structuredContent.sessions.some((s: { session_id: string }) => s.session_id === sid), 'mcp: list_sessions includes it')
       await desk.publish([{ ...session('dana-live', key), title: 'Dana in AgentDeck' }])
       check((await call('list_sessions', { repo: repoUrl })).content[0].text.includes('Dana in AgentDeck'), "mcp: the agent sees people's AgentDeck sessions")

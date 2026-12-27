@@ -32,6 +32,7 @@ Like agent tokens, it stops working when the member who made it is removed, or t
 | `type` | `session.started`, `session.status`, `session.ended`, `ticket.claimed`, `ticket.released`, `pr.updated`, `lessons.given`, `lesson.marked`. Ignore types you don't know |
 | `repo`, `user`, `session`, `agent` | Who and where |
 | `status` | `running`, `waiting` or `exited`, when known |
+| `reason` | Why a session is `waiting`, when its agent says: `approval`, `question` or `error`. Left out otherwise, and gone once it runs again. A change of reason is a `session.status` event |
 | `tickets` | Linear ids or GitHub issues, when the session has any |
 | `pr` | On `pr.updated`: `number`, `state`, `checks` |
 | `lessons`, `mark` | On `lessons.given` and `lesson.marked`: lesson ids, and `helped`, `not_needed` or `wrong`. A mark names no person or session |
@@ -75,7 +76,9 @@ Set `AGENTDECK_TOKEN` to the token in the team screen's **Connect a remote agent
 
 **Token counts.** With `AGENTDECK_TOKENS=1`, when the agent stops the hook adds up what the session's own record says each model used (from the moment you picked the ticket) and sends those numbers and the model names, nothing else. The [board](board.md) shows them to you per ticket, and to others only in totals large enough not to point at a person.
 
-It sends the repository, branch, computer name, agent, state and ticket id. It never sends prompts, replies or code, and it does nothing inside sessions AgentDeck started. When a session starts on a ticket someone else has, the agent is told.
+**Why it waits.** A permission request is `approval`; Claude Code's question tool or an MCP server asking for input is `question`; a turn ended by an API error is `error`. A finished turn has no reason. Codex only reports `approval`.
+
+It sends the repository, branch, computer name, agent, state, that reason and ticket id. It never sends prompts, replies or code, and it does nothing inside sessions AgentDeck started. When a session starts on a ticket someone else has, the agent is told.
 
 **Claude Code**, in `~/.claude/settings.json`:
 
@@ -83,6 +86,9 @@ It sends the repository, branch, computer name, agent, state and ticket id. It n
 {
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10 }] }],
+    "PreToolUse": [{ "matcher": "AskUserQuestion", "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10, "async": true }] }],
+    "Elicitation": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10, "async": true }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10, "async": true }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10 }] }],
     "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10, "async": true }] }],
     "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "node ~/agentdeck/reporter.mjs", "timeout": 10, "async": true }] }],
@@ -92,4 +98,4 @@ It sends the repository, branch, computer name, agent, state and ticket id. It n
 }
 ```
 
-**Codex**, in `~/.codex/hooks.json`: the same structure with `node ~/agentdeck/reporter.mjs codex` as the command. Then trust the hooks with `/hooks` in Codex.
+**Codex**, in `~/.codex/hooks.json`: the same structure with `node ~/agentdeck/reporter.mjs codex` as the command, without `PreToolUse`, `Elicitation` and `StopFailure`. Then trust the hooks with `/hooks` in Codex.

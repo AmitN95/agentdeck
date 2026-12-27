@@ -13,7 +13,14 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const STATES = { SessionStart: 'waiting', UserPromptSubmit: 'running', PostToolUse: 'running', PermissionRequest: 'waiting', Stop: 'waiting' }
+const STATES = { SessionStart: 'waiting', UserPromptSubmit: 'running', PostToolUse: 'running', PermissionRequest: 'waiting', Stop: 'waiting', Elicitation: 'waiting', StopFailure: 'waiting' }
+
+/** Why the session waits, only where the event itself says so. A finished turn and a new session give none. */
+function reasonFor({ hook_event_name: event, tool_name: tool }) {
+  if (event === 'StopFailure') return 'error'
+  if (event === 'Elicitation' || tool === 'AskUserQuestion') return 'question'
+  if (event === 'PermissionRequest') return 'approval'
+}
 /** Minutes a session stays listed after its last event: longer while it waits, when no events come. */
 const TTL = { running: 60, waiting: 240 }
 /** An unchanged state is sent again only after this long: tool events are frequent. */
@@ -178,13 +185,15 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     await api('/v1/presence', 'DELETE', [last.id ?? id])
     return
   }
-  const status = STATES[event]
+  // PreToolUse is only for the question tool: any other tool starting says nothing new.
+  const status = event === 'PreToolUse' ? (input.tool_name === 'AskUserQuestion' ? 'waiting' : undefined) : STATES[event]
+  const reason = status === 'waiting' ? reasonFor(input) : undefined
   const cwd = input.cwd
   const repo = status && cwd && repoKey(gitOf(cwd, 'remote', 'get-url', 'origin'))
   if (!repo) return pick?.ticket ? `AgentDeck: ${pick.ticket} is noted, but this folder has no git remote, so nothing is reported.` : undefined
   const branch = gitOf(cwd, 'branch', '--show-current')
   const ticket = chosen ? (chosen.ticket ?? undefined) : ticketOf(branch, env)
-  const seen = `${status} ${branch} ${ticket ?? ''}`
+  const seen = `${status} ${reason ?? ''} ${branch} ${ticket ?? ''}`
   if (event === 'Stop') {
     await share(repo)
     if (last.shared) keep(last)
@@ -199,6 +208,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     branch: branch || 'HEAD',
     agent,
     status,
+    ...(reason && { reason }),
     ttlMinutes: TTL[status],
     ...(ticket && { tickets: [ticket] })
   }

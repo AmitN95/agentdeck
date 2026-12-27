@@ -277,3 +277,7 @@ create table if not exists lesson_given (
 create index if not exists lesson_given_lesson on lesson_given (lesson);
 alter table work_events add column if not exists lessons uuid[];
 alter table work_events add column if not exists mark text;
+
+-- Why a waiting session waits: 'approval', 'question' or 'error', when its agent says.
+alter table presence add column if not exists reason text;
+alter table work_events add column if not exists reason text;

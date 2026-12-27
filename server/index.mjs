@@ -8,7 +8,7 @@ import { mcp } from './mcp.mjs'
 import { normalizeRule, refusal, RepoRules, ruleSql } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
-import { MAX_LISTED, TICKET, work } from './work.mjs'
+import { MAX_LISTED, TICKET, reasonOf, work } from './work.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, norm, record, verdict } from './review.mjs'
@@ -209,6 +209,7 @@ const presenceRow = (r) => ({
   branch: r.branch,
   agent: r.agent,
   status: r.status,
+  ...(r.reason ? { reason: r.reason } : {}),
   updatedAt: r.updated_at.toISOString(),
   ...(r.tickets?.length ? { tickets: r.tickets } : {})
 })
@@ -837,21 +838,22 @@ const routes = {
         tickets: tickets(p.tickets),
         member: ownerOf(who)
       }
+      s.reason = reasonOf(s.status, p.reason)
       // A hook reporter says how long to keep the session listed, as it only speaks when something happens.
       const ttl = p.ttlMinutes === undefined ? 1 : p.ttlMinutes
       if (!Number.isInteger(ttl) || ttl < 1 || ttl > 240) throw new HttpError(400, 'invalid ttlMinutes')
-      const before = (await pool.query('select status, tickets from presence where id = $1', [s.session])).rows[0]
+      const before = (await pool.query('select status, reason, tickets from presence where id = $1', [s.session])).rows[0]
       // One member cannot fill the list and push everyone else off it.
       if (!before && who.role !== 'admin' && (await log.listed(s.member)) >= MAX_LISTED) continue
       const { rowCount } = await pool.query(
         // A row belongs to whoever created it; others (except the admin) cannot change it. Members appear under
         // their own name.
-        `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(mins => $12 - 1), $9, $11)
+        `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, now() + make_interval(mins => $12 - 1), $9, $11, $13)
          on conflict (id) do update set repo = $2, user_name = $3, machine = $4, title = $5, branch = $6,
-           agent = $7, status = $8, updated_at = now() + make_interval(mins => $12 - 1), tickets = $11
+           agent = $7, status = $8, updated_at = now() + make_interval(mins => $12 - 1), tickets = $11, reason = $13
          where presence.owner = $9 or presence.owner is null or $10`,
-        [s.session, s.repo, s.user, line(p.machine, 'machine', 200), line(p.title, 'title'), line(p.branch, 'branch'), s.agent, s.status, s.member, who.role === 'admin', s.tickets, ttl]
+        [s.session, s.repo, s.user, line(p.machine, 'machine', 200), line(p.title, 'title'), line(p.branch, 'branch'), s.agent, s.status, s.member, who.role === 'admin', s.tickets, ttl, s.reason]
       )
       if (rowCount) await log.seen(s, before)
     }

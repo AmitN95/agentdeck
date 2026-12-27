@@ -1,7 +1,7 @@
 import { Queue } from './Queue'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useMemo, useState } from 'react'
-import { AGENTS, needsYou, sessionState, type ActivityEvent, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
+import { AGENTS, WAIT_REASON, needsYou, sessionState, type ActivityEvent, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
 
 /**
  * The overview: only what you would act on. What is waiting for you, what changed and needs review, who is on which
@@ -172,7 +172,7 @@ export function Dashboard({
                         <span className="person-title">{e.title}</span>
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
-                          {e.remote && ' · remote'} · {e.status}
+                          {e.remote && ' · remote'} · {e.reason ? WAIT_REASON[e.reason] : e.status}
                         </span>
                       </span>
                     </button>
@@ -302,6 +302,7 @@ function Panel({
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="empty-note">{children}</p>
 
 interface BoardEntry {
+  reason?: Presence['reason']
   id: string
   who: string
   title: string
@@ -320,7 +321,7 @@ function buildBoard(sessions: Session[], teammates: Presence[], insights: Insigh
   }
   for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, mine: true, remote: false })
   for (const t of teammates)
-    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, mine: false, remote: t.machine.startsWith('remote') })
+    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, reason: t.reason, mine: false, remote: t.machine.startsWith('remote') })
   return [...map.values()]
     .map((p) => ({
       ...p,
