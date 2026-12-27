@@ -1,7 +1,7 @@
 import { Queue } from './Queue'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useMemo, useState } from 'react'
-import { AtomicPanel } from './AtomicPanel'
+import { AtomicPanel, modelName } from './AtomicPanel'
 import { AGENTS, needsYou, sessionState, type ActivityEvent, type AtomicChat, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
 
 /**
@@ -176,6 +176,7 @@ export function Dashboard({
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
                           {e.remote && ' · remote'} · {e.status}
+                          {e.from && ` · ${e.from}`}
                         </span>
                       </span>
                     </button>
@@ -315,6 +316,7 @@ interface BoardEntry {
   remote: boolean
   /** Lives in another app: there is nothing to open here. */
   outside?: boolean
+  from?: string
 }
 
 /** Live sessions grouped by team and project; projects with the most people first. */
@@ -327,7 +329,7 @@ function buildBoard(sessions: Session[], teammates: Presence[], chats: AtomicCha
   }
   for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, mine: true, remote: false })
   for (const c of chats)
-    if (c.repoKey && c.status !== 'exited') at(c.teamId, c.repoKey).entries.push({ id: `atomic-${c.id}`, who: 'You', title: c.title, status: c.status, mine: true, remote: false, outside: true })
+    if (c.repoKey && c.status !== 'exited') at(c.teamId, c.repoKey).entries.push({ id: `atomic-${c.id}`, who: 'You', title: c.title, status: c.status, mine: true, remote: false, outside: true, from: ['Atomic Chat', modelName(c.model)].filter(Boolean).join(' · ') })
   for (const t of teammates)
     at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, mine: false, remote: t.machine.startsWith('remote') })
   return [...map.values()]

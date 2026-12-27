@@ -558,7 +558,15 @@ export interface QueueTask extends TaskProposal {
 export interface AtomicChat {
   id: string
   title: string
+  /** The model that last replied, else the one the conversation is set to. */
   model: string
+  /** The engine that ran it, such as llamacpp. */
+  provider: string
+  replies: number
+  /** Tokens the model wrote, over all replies. */
+  written: number
+  /** Tokens per second of the last reply; 0 when not recorded. */
+  speed: number
   /** When something was last said. */
   at: number
   status: SessionStatus

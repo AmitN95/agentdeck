@@ -39,14 +39,12 @@ export function AtomicPanel({ chats, onChange, hasTeam, now }: { chats: AtomicCh
       </header>
       <div className="panel-body">
         {chats.slice(0, 8).map((c) => (
-          <div key={c.id} className="row-item static">
+          <div key={c.id} className="row-item static atomic-row">
             <span className={`dot ${c.status === 'running' ? 'running' : ''}`} />
             <span className="row-main">
-              <strong>{c.title}</strong>
-              <span className="muted">
-                {c.status === 'running' ? 'Answering' : since(c.at, now)}
-                {c.model && ` · ${c.model.split('/').pop()}`}
-              </span>
+              <strong title={c.title}>{c.title}</strong>
+              {c.model && <span className="atomic-model">{modelName(c.model)}</span>}
+              <span className="muted">{details(c, now)}</span>
             </span>
             <select
               className="atomic-project"
@@ -70,6 +68,20 @@ export function AtomicPanel({ chats, onChange, hasTeam, now }: { chats: AtomicCh
       </div>
     </section>
   )
+}
+
+export const modelName = (id: string) => id.split('/').pop() ?? id
+
+function details(c: AtomicChat, now: number): string {
+  return [
+    c.status === 'running' ? 'Answering' : since(c.at, now),
+    c.provider,
+    c.replies && `${c.replies} ${c.replies === 1 ? 'reply' : 'replies'}`,
+    c.written && `${c.written >= 1000 ? `${Math.round(c.written / 1000)}k` : c.written} tokens written`,
+    c.speed && `${c.speed} tokens/s`
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 function since(at: number, now: number): string {

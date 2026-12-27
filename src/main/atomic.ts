@@ -50,6 +50,10 @@ export interface Thread {
   id: string
   title: string
   model: string
+  provider: string
+  replies: number
+  written: number
+  speed: number
   /** The folder an agent conversation worked in; empty for a plain chat. */
   cwd: string
   /** Its messages, which Build from past work reads. */
@@ -99,7 +103,7 @@ export class AtomicThreads {
     const thread: Thread = {
       id,
       title: oneLine(t.title).slice(0, 120) || 'Untitled chat',
-      model: oneLine(t.model?.id).slice(0, 120),
+      ...usage(lines, t.model),
       cwd: typeof t.metadata?.agent?.cwd === 'string' ? t.metadata.agent.cwd : '',
       file,
       at,
@@ -108,6 +112,34 @@ export class AtomicThreads {
     }
     this.cache.set(id, { stamp, thread })
     return thread
+  }
+}
+
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
+
+/** Which model answered and how much, from what Atomic records on each reply. */
+function usage(lines: string[], set: Record<string, any> | undefined): Pick<Thread, 'model' | 'provider' | 'replies' | 'written' | 'speed'> {
+  let model = ''
+  let provider = ''
+  let replies = 0
+  let written = 0
+  let speed = 0
+  for (const line of lines) {
+    const m = json(line)
+    if (m?.role !== 'assistant') continue
+    replies++
+    const meta = m.metadata
+    // A conversation can switch models half way: the last one that replied is the one to show.
+    if (typeof meta?.modelId === 'string') [model, provider] = [meta.modelId, String(meta.providerId ?? '')]
+    written += count(meta?.usage?.outputTokens)
+    speed = count(meta?.tokenSpeed?.tokenSpeed) || speed
+  }
+  return {
+    model: oneLine(model || set?.id).slice(0, 120),
+    provider: oneLine(provider || set?.provider).replace(/-upstream$/, '').slice(0, 40),
+    replies,
+    written,
+    speed: Math.round(speed)
   }
 }
 
@@ -177,6 +209,10 @@ export function atomicChats(threads: Thread[], projects: AtomicProject[], choice
         id: t.id,
         title: t.title,
         model: t.model,
+        provider: t.provider,
+        replies: t.replies,
+        written: t.written,
+        speed: t.speed,
         at: t.at,
         status: atomicStatus(t, now),
         auto,

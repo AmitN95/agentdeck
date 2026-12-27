@@ -33,6 +33,16 @@ describe('Atomic Chat conversations', () => {
     expect(new AtomicThreads(() => join(dir, 'nowhere')).list()).toEqual([])
   })
 
+  it('shows the model that last replied, and how much it wrote', () => {
+    const reply = (modelId: string, outputTokens: number, tokenSpeed: number) =>
+      JSON.stringify({ role: 'assistant', content: [], metadata: { modelId, providerId: 'llamacpp-upstream', usage: { outputTokens }, tokenSpeed: { tokenSpeed } } })
+    thread('switched', [said('user', 'a'), reply('org/first', 100, 30), said('user', 'b'), reply('org/second', 50, 12.4)])
+    thread('silent', [said('user', 'a')], { model: { id: 'org/set', provider: 'mlx' } })
+    const chats = Object.fromEntries(atomicChats(list(), [shop], {}).map((c) => [c.id, c]))
+    expect(chats.switched).toMatchObject({ model: 'org/second', provider: 'llamacpp', replies: 2, written: 150, speed: 12 })
+    expect(chats.silent).toMatchObject({ model: 'org/set', provider: 'mlx', replies: 0, written: 0, speed: 0 })
+  })
+
   it('finds the project from the folder an agent conversation worked in, and your choice wins', () => {
     thread('in', [said('user', 'a')], { metadata: { kind: 'agent', agent: { cwd: '/code/shop/src' } } })
     thread('tree', [said('user', 'a')], { metadata: { agent: { cwd: '/trees/shop/fix' } } })
