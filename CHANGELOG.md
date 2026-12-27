@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.
   Copy diagnostics moved with it.
@@ -22,7 +22,6 @@
 - **Fix:** a pull request that had not changed was added to a ticket's history again whenever its session reported
   something else, such as new token counts. Update the team server to stop it.
 - A time sent to the team server must be a date. Words Postgres happened to read as one, such as `yesterday`, are refused.
-
 - **Lessons in Atomic Chat's own agent tasks:** with the Settings switch on, add AgentDeck's package to Atomic Chat once, and
   the agent tasks you run there get the lessons and are sent back once until they save one or say there is none.
 - **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
@@ -37,15 +36,12 @@
 - **Fix:** team servers refused Ollama sessions, so teammates did not see them.
 - **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
   your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
-
 - **Easier-to-read tickets:** the description in Tickets is formatted (headings, lists, checkboxes, tables, code, links)
   in a wider pane, with the title and **Start session** always in view. The status is a colored pill, and the other
   details have icons.
-
 - **Task queue in the sidebar:** one bar showing what is running, next and waiting for you; it opens the queue in a panel
   above it, so the session list keeps the sidebar. In the panel, what needs you comes first, each swarm is one line with its
   progress until you open it, and long and finished lists stay folded.
-
 - **Swarm, first step:** when you approve an agent's subtasks, it and they can message each other (on this computer),
   and they are told of new messages when idle. A subtask is done only once its work is committed, and the proposer is
   asked to merge the branches. It pauses and asks you at a time or token limit (Settings → General). Open a swarm from the Task queue to read its messages, write to it, pause or stop it.
