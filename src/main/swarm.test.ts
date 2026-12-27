@@ -191,3 +191,15 @@ describe('a swarm under way', () => {
     vi.useRealTimers()
   })
 })
+
+describe('a question to everyone', () => {
+  it('holds its asker until someone answers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentdeck-swarm-'))
+    writeRosters(dir, 'l', [{ sessionId: 'l', name: 'lead' }, { sessionId: 'a', name: 'api' }] as never, false)
+    send(dir, 'a', 'all', 'question', 'Which port?', 1000)
+    expect(waitingOnPeer(dir, 'a', [], 2000)).toBe(true)
+    send(dir, 'l', 'api', 'answer', '8080', 3000)
+    read(dir, 'a')
+    expect(waitingOnPeer(dir, 'a', [], 4000)).toBe(false)
+  })
+})

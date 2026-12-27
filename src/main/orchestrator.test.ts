@@ -179,3 +179,55 @@ describe('the task queue', () => {
     expect(cleanProposals('nope')).toEqual([])
   })
 })
+
+describe('a swarm', () => {
+  const start = async (settings: Partial<Settings> = {}) => {
+    const sessions = [session('lead', { status: 'running', attention: undefined })]
+    let tokens = 0
+    const stop = vi.fn(async (_id: string) => {})
+    const paused = vi.fn()
+    const made = setup(sessions, { maxParallel: 4, swarmTokens: 0, swarmMinutes: 0, ...settings }, {
+      metrics: () => ({ tokens: { input: (tokens += 100), output: 0, cacheWrite: 0, cacheRead: 0 } }),
+      uncommitted: async () => false
+    })
+    Object.assign((made.o as unknown as { host: Host }).host, { stop, swarmPaused: paused })
+    made.o.add([{ ...task('api'), parent: 'lead' }, { ...task('form'), parent: 'lead' }])
+    await made.o.tick()
+    await made.o.tick()
+    return { ...made, sessions, stop, paused }
+  }
+
+  it('shows its members, takes the person\'s messages, pauses and stops', async () => {
+    const { o, sessions, stop, teamDir } = await start()
+    await o.tick()
+    const [view] = o.views()
+    expect(view.members.map((m) => m.state)).toEqual(['working', 'working', 'working'])
+    o.say('lead', 'all', 'Keep the API stable')
+    expect(o.views()[0].messages.map((m) => m.text)).toContain('Keep the API stable')
+    expect(() => o.say('lead', 'nobody', 'x')).toThrow(/takes no more messages/)
+    sessions[1].status = 'waiting'
+    sessions[1].attention = 'input'
+    sessions[2].status = 'exited'
+    expect(o.views()[0].members.map((m) => m.state)).toEqual(['working', 'needs you', 'stopped'])
+    sessions[1].attention = 'done'
+    expect(o.views()[0].members[1].state).toBe('waiting for a peer') // an unread message
+    await o.stopSwarm('lead')
+    expect(o.views()[0].use?.paused).toBe('you')
+    expect(stop.mock.calls.map((c) => c[0])).toEqual(['lead', sessions[1].id])
+    o.allowMore('lead')
+    expect(o.views()[0].use?.paused).toBeUndefined()
+    o.say('gone', 'all', 'x')
+    await o.stopSwarm('gone')
+    o.pauseSwarm('gone')
+    o.allowMore('gone')
+    expect(teamDir).toBeTruthy()
+  })
+
+  it('pauses at the token limit and tells you once', async () => {
+    const { o, paused } = await start({ swarmTokens: 50 })
+    await o.tick()
+    await o.tick()
+    expect(o.views()[0].use?.paused).toBe('tokens')
+    expect(paused).toHaveBeenCalledTimes(1)
+  })
+})

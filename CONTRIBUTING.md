@@ -34,7 +34,7 @@ npm run test:team   # team storage, invites, MCP, multiple teams (needs Docker)
 
 ## Where things are
 
-See "Under the hood" in the [README](README.md#under-the-hood).
+See "Under the hood" in the [README](README.md#under-the-hood). [AGENTS.md](AGENTS.md) is the short guide for coding agents.
 
 By contributing you agree that your contributions are licensed under the MIT License, and you agree to follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
