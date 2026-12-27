@@ -1120,7 +1120,7 @@ function NewSession({
           {agent !== 'shell' && (
             <>
               <label htmlFor="ns-model">
-                Model <span className="optional">{agent === 'ollama' ? 'one Ollama has pulled' : agent === 'atomic' ? 'one Atomic Chat serves, empty is the first' : `optional · empty is ${AGENTS[agent].label}'s default`}</span>
+                Model <span className="optional">{agent === 'ollama' ? 'one Ollama has pulled' : agent === 'atomic' ? 'one you have in Atomic Chat, empty is the newest' : `optional · empty is ${AGENTS[agent].label}'s default`}</span>
               </label>
               <div className="row field-row">
                 <input
@@ -1145,7 +1145,7 @@ function NewSession({
                 </button>
               </div>
               {agent === 'atomic' && installed?.atomic && models.length === 0 && (
-                <div className="muted">Atomic Chat is not serving a model yet. In Atomic Chat, download one and turn on the Local API Server (port 1337).</div>
+                <div className="muted">No model found. Download one in Atomic Chat.</div>
               )}
               {agent === 'ollama' && installed?.ollama && models.length === 0 && (
                 <div className="muted">Ollama is not running or has no models. Start it, then: <code>ollama pull qwen3-coder</code></div>

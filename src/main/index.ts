@@ -9,7 +9,8 @@ import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, saf
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
-import { atomicDown, atomicModels } from './atomic'
+import { atomicDown } from './atomic'
+import { availableModels, ensureModel, stopEngine } from './atomic-engine'
 import { askPi } from './pi'
 import { Projects } from './projects'
 import { SharedQueues, suggest } from './sharedqueue'
@@ -118,9 +119,9 @@ const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
     if (config.agent === 'atomic') {
       const pi = await resolveAgent('atomic')
       if (!pi) throw new Error('Atomic Chat is not installed.')
-      const local = config.model ?? (await atomicModels())[0]
+      const local = config.model ?? (await availableModels())[0]
       if (!local) throw new Error(atomicDown())
-      return askPi(pi, local, prompt)
+      return askPi(pi, local, await ensureModel(local), prompt)
     }
     const claude = await resolveAgent('claude')
     if (!claude) throw new Error('Claude Code is not installed.')
@@ -1038,7 +1039,7 @@ function reportDamage(): void {
   inbox.add({ kind: 'update', title: 'AgentDeck found damaged files', body: `${lines.join(' ')} If a session is missing, look under Settings, Backup & recovery.`, command: { type: 'settings', tab: 'data' } })
 }
 ipcMain.handle('agents', () => agentAvailability())
-ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'atomic' ? atomicModels() : agent === 'claude' ? CLAUDE_MODELS : []))
+ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'atomic' ? availableModels() : agent === 'claude' ? CLAUDE_MODELS : []))
 /** After any change to the set of teams: sync, and rebuild every session's LEARNINGS.md. */
 async function teamsChanged() {
   sessions.reassignOrphans()
@@ -1405,6 +1406,8 @@ app.whenReady().then(() => {
   void updates.setAuto(settings.autoUpdate)
   updates.schedule(settings.checkUpdates)
   createWindow()
+  // An engine left by a crash still holds its model in memory.
+  stopEngine()
   app.on('activate', () => showWindow())
 })
 app.on('second-instance', () => showWindow())
@@ -1415,6 +1418,7 @@ app.on('before-quit', () => {
   for (const s of sessions.list()) s.status = 'exited'
   void teams.publish(sessions.list())
   sessions.dispose()
+  stopEngine()
 })
 // SSH tunnels to remote team servers end with the app.
 app.on('will-quit', () => teams.close())

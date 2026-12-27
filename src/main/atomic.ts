@@ -45,7 +45,7 @@ export function atomicDown(env: NodeJS.ProcessEnv = process.env): string {
   const s = atomicServer(env)
   return s.needsKey && !s.key
     ? 'Atomic Chat asks for an API key. Turn the key off in its Local API Server settings, or start AgentDeck with ATOMIC_CHAT_API_KEY set.'
-    : `Atomic Chat's server is not answering at ${s.url}. In Atomic Chat, turn on the Local API Server and download a model.`
+    : 'There is no model to run. Download one in Atomic Chat (for an MLX model, also turn on its Local API Server).'
 }
 
 /** A conversation is live while something was said this recently. */

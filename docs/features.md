@@ -44,10 +44,12 @@ Everything the app does, in detail. New here? Start with the [README](../README.
 **Sessions**
 - Each session gets its own git worktree and branch (`agent/<task>-<id>` under `~/.agentdeck/worktrees`) in a real terminal (xterm.js + node-pty).
 - Pick the agent from a list, make one your **default**, and set a **model** per session (or a default model per agent).
-- **Atomic Chat**: turn on the Local API Server in Atomic Chat and pick the Atomic Chat agent. A session runs Atomic
-  Chat's own coding agent (Pi, inside the app) on the model you choose; Claude Code is not needed, and your `~/.pi`
-  and Atomic Chat settings are not touched. Profiles and claude.ai remote control are Claude Code's and do not apply.
-  If the server asks for a key, set `ATOMIC_CHAT_API_KEY` for AgentDeck.
+- **Atomic Chat**: pick the Atomic Chat agent. A session runs Atomic Chat's own coding agent (Pi, inside the app) on a
+  model you downloaded there; Claude Code is not needed, and your `~/.pi` and Atomic Chat settings are not touched.
+  When Atomic's Local API Server is on it is used. Otherwise AgentDeck starts Atomic's engine on the model (GGUF
+  models, 32K window) and unloads it two minutes after the last Atomic session ends. It does not load a second copy
+  while Atomic Chat has a model loaded. Profiles and claude.ai remote control are Claude Code's and do not apply. If
+  the server asks for a key, set `ATOMIC_CHAT_API_KEY` for AgentDeck.
 - **Local models with Ollama**: the Ollama agent runs a model on your computer through Claude Code's agent loop (Ollama speaks the Anthropic API). Nothing leaves your machine.
 - Live state in the sidebar, the menu bar or tray, and desktop notifications: **working**, **needs you** (a question or a permission prompt), **done** (finished its turn), and **resolved** (you closed it, or its pull request merged). Click any of them to jump to the session. A session that is not running says so over its terminal, with a **Resume** button.
 - **Spawned agents**: the agents a session starts (Claude Code's Agent tool) show under it, working and finished, with what each was asked to do.

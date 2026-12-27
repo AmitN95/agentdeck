@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { atomicListing, atomicServer } from './atomic'
+import type { Endpoint } from './atomic-engine'
 import { invoke, isWindows, quoteArg, shellArgs, userShell } from './platform'
 import { execFile } from 'node:child_process'
 
@@ -61,12 +61,10 @@ const write = (file: string, value: unknown) => {
  * Writes what Pi reads before it starts: Atomic Chat's server as the provider, with every model it serves (so /model
  * switches between them), the window to compact by, and the session's notes servers. Returns the folder.
  */
-export async function preparePi(worktree: string, model: string, mcpServers: Record<string, unknown> = {}, fetchFn: typeof fetch = fetch, env: NodeJS.ProcessEnv = process.env): Promise<string> {
+export function preparePi(worktree: string, model: string, server: Endpoint, mcpServers: Record<string, unknown> = {}): string {
   const dir = piDir(worktree)
   mkdirSync(dir, { recursive: true })
-  const server = atomicServer(env)
-  const served = (await atomicListing(fetchFn, env)) ?? []
-  const models = served.some((m) => m.id === model) ? served : [{ id: model }, ...served]
+  const models = server.models.some((m) => m.id === model) ? server.models : [{ id: model }, ...server.models]
   write(join(dir, 'models.json'), {
     providers: {
       atomic: {
@@ -91,8 +89,8 @@ export async function preparePi(worktree: string, model: string, mcpServers: Rec
 export const hasPiConversation = (worktree: string): boolean => existsSync(join(piDir(worktree), 'sessions')) && piFiles(worktree).length > 0
 
 /** One question to Atomic Chat's agent with no tools and nothing saved (the supervisor). The prompt goes in on stdin. */
-export async function askPi(pi: string, model: string, prompt: string): Promise<string> {
-  const dir = await preparePi(join(process.env.AGENTDECK_HOME ?? join(homedir(), '.agentdeck'), 'supervisor'), model)
+export async function askPi(pi: string, model: string, server: Endpoint, prompt: string): Promise<string> {
+  const dir = preparePi(join(process.env.AGENTDECK_HOME ?? join(homedir(), '.agentdeck'), 'supervisor'), model, server)
   const flags = `-p --no-session --no-tools --no-extensions --no-mcp --no-skills --no-context-files --provider atomic --model ${quoteArg(model)}`
   return new Promise((resolve, reject) => {
     const env = { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: '1' }

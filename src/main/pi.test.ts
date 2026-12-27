@@ -20,7 +20,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-const served = (async () => new Response(JSON.stringify({ data: [{ id: 'qwen', context_length: 32768 }, { id: 'gemma' }] }))) as typeof fetch
+const served = { url: 'http://127.0.0.1:1337', prefix: '/v1', key: '', models: [{ id: 'qwen', window: 32768 }, { id: 'gemma' }] }
 const entry = (message: object) => JSON.stringify({ type: 'message', timestamp: '2026-12-27T10:00:00Z', message })
 const transcript = [
   JSON.stringify({ type: 'session', cwd: '/w' }),
@@ -36,7 +36,7 @@ describe('Atomic Chat’s own agent', () => {
   })
 
   it('is told where Atomic serves, which model, its window and the notes servers, in a folder of its own', async () => {
-    const at = await preparePi('/w/fix', 'qwen', { notes: { command: 'node' } }, served, { AGENTDECK_ATOMIC_DIR: dir })
+    const at = preparePi('/w/fix', 'qwen', served, { notes: { command: 'node' } })
     expect(at.startsWith(dir)).toBe(true)
     const read = (f: string) => JSON.parse(readFileSync(join(at, f), 'utf8'))
     expect(read('models.json').providers.atomic).toMatchObject({ baseUrl: 'http://127.0.0.1:1337/v1', apiKey: 'atomic', models: [{ id: 'qwen', contextWindow: 32768, maxTokens: 8192 }, { id: 'gemma' }] })
@@ -44,7 +44,7 @@ describe('Atomic Chat’s own agent', () => {
     expect(read('mcp.json').mcpServers.notes).toEqual({ command: 'node', exposure: 'direct' })
     // A choice made inside the session is kept.
     writeFileSync(join(at, 'settings.json'), JSON.stringify({ theme: 'light' }))
-    await preparePi('/w/fix', 'qwen', {}, served, { AGENTDECK_ATOMIC_DIR: dir })
+    preparePi('/w/fix', 'qwen', served)
     expect(read('settings.json').theme).toBe('light')
   })
 

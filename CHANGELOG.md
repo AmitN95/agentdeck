@@ -3,7 +3,9 @@
 ## Unreleased
 
 - **Atomic Chat as an agent:** a session, a queued task or the supervisor runs Atomic Chat's own coding agent (inside
-  the app) on a model its Local API Server serves, with lessons and knowledge tools, metrics, search and handoff.
+  the app) on a model you downloaded there, with lessons and knowledge tools, metrics, search and handoff. Nothing to
+  set up: its Local API Server is used when on, and otherwise AgentDeck starts Atomic's engine on the model and stops
+  it afterwards.
   Update the team server (or run `supabase/schema.sql` again) to list these sessions as Atomic Chat.
 - **Fix:** team servers refused Ollama sessions, so teammates did not see them.
 - **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
