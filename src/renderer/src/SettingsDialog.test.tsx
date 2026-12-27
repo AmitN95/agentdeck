@@ -35,6 +35,17 @@ describe('Settings dialog', () => {
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('tab-general')
   })
 
+  it('saves the swarm limits, never below zero', () => {
+    const settingsSet = vi.fn(() => Promise.resolve())
+    open({}, { setSettings: settingsSet, saveSettings: settingsSet })
+    for (const name of ['Minutes', 'Tokens']) {
+      const box = screen.getByLabelText(name, { selector: 'input' })
+      fireEvent.change(box, { target: { value: '-5' } })
+      fireEvent.blur(box)
+      expect((box as HTMLInputElement).value).toBe('-5')
+    }
+  })
+
   it('shows each tab on its own and only that one is selected', async () => {
     open()
     const heading: Record<string, RegExp> = {
@@ -203,5 +214,7 @@ describe('Remote control setting', () => {
     const { calls } = open({}, { setSettings: vi.fn(() => Promise.resolve(DEFAULT_SETTINGS)) })
     await userEvent.click(screen.getByRole('switch', { name: /Remote control for every new session/ }))
     expect(calls.setSettings).toHaveBeenCalledWith({ remoteControlDefault: true })
+    await userEvent.click(screen.getByRole('switch', { name: /Lessons in agents started outside AgentDeck/ }))
+    expect(calls.setSettings).toHaveBeenCalledWith({ lessonsEverywhere: true })
   })
 })

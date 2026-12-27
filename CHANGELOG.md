@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **Every agent is held to the lessons:** through each tool's own hooks, a session starts with the project's approved
+  lessons, and one that changed the repository is sent back once until it saves a lesson or says there is none
+  (`save_lesson` / the new `no_lesson`). Claude Code, Ollama, Codex, Gemini CLI and Atomic Chat. A Settings switch does the same for
+  agents you start outside AgentDeck.
+- **Atomic Chat as an agent:** a session, a queued task or the supervisor runs Atomic Chat's own coding agent (inside
+  the app) on a model you downloaded there, with lessons and knowledge tools, metrics, search and handoff. Nothing to
+  set up: its Local API Server is used when on, and otherwise AgentDeck starts Atomic's engine on the model and stops
+  it afterwards.
+  Update the team server (or run `supabase/schema.sql` again) to list these sessions as Atomic Chat.
+- **Fix:** team servers refused Ollama sessions, so teammates did not see them.
+- **Atomic Chat conversations:** conversations from the app show in Overview, go under a project (from the folder they worked in, or
+  your choice), appear on the board while live, and count in Build from past work. Telling your team is off by default.
+
+- **Easier-to-read tickets:** the description in Tickets is formatted (headings, lists, checkboxes, tables, code, links)
+  in a wider pane, with the title and **Start session** always in view. The status is a colored pill, and the other
+  details have icons.
+
+- **Task queue in the sidebar:** one bar showing what is running, next and waiting for you; it opens the queue in a panel
+  above it, so the session list keeps the sidebar. In the panel, what needs you comes first, each swarm is one line with its
+  progress until you open it, and long and finished lists stay folded.
+
+- **Swarm, first step:** when you approve an agent's subtasks, it and they can message each other (on this computer),
+  and they are told of new messages when idle. A subtask is done only once its work is committed, and the proposer is
+  asked to merge the branches. It pauses and asks you at a time or token limit (Settings → General). Open a swarm from the Task queue to read its messages, write to it, pause or stop it.
+
 ## 0.13.1
 
 - **More reasons a session is blocked:** an agent connected over MCP can also say `access` (a login, permission or

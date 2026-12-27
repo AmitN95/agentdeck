@@ -1,7 +1,7 @@
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
-export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'shell'
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'ollama' | 'atomic' | 'shell'
 
 export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   claude: { label: 'Claude Code', command: 'claude' },
@@ -9,11 +9,15 @@ export const AGENTS: Record<AgentId, { label: string; command: string }> = {
   gemini: { label: 'Gemini CLI', command: 'gemini' },
   // A local model from Ollama, driven by Claude Code's agent loop (Ollama speaks the Anthropic API).
   ollama: { label: 'Ollama (local)', command: 'claude' },
+  // Atomic Chat's own coding agent (Pi, inside the app), on the model its Local API Server serves.
+  atomic: { label: 'Atomic Chat', command: 'pi' },
   shell: { label: 'Shell', command: '' }
 }
 
 /** Agents whose conversations are Claude Code transcripts (metrics, search, handoff and tools read them). */
 export const usesClaude = (a: AgentId): boolean => a === 'claude' || a === 'ollama'
+/** A model served on this computer: one has to be chosen, and Claude's own aliases mean nothing to it. */
+export const usesLocalModel = (a: AgentId): boolean => a === 'ollama' || a === 'atomic'
 
 /** A model name an agent CLI accepts: opus, gpt-5-codex, qwen3-coder:30b, hf.co/org/model:Q4_K_M. */
 export const MODEL_NAME = /^\w[\w.:/@-]{0,99}$/
@@ -543,8 +547,10 @@ export interface QueueTask extends TaskProposal {
   startTicket?: boolean
   /** Further tickets for the same session, in order. */
   moreTickets?: string[]
-  /** The session that proposed it, told when it finishes. */
+  /** The session that proposed it (its swarm's lead), told when it finishes. */
   parent?: string
+  /** When a swarm worker was asked to commit work it had left uncommitted. */
+  reminded?: number
   /** It came from a queue shared with your team, and you approved it. */
   shared?: { teamId: string; queueId: string; taskId: string }
   sessionId?: string
@@ -552,6 +558,31 @@ export interface QueueTask extends TaskProposal {
   startedAt?: number
   report?: string
   error?: string
+}
+
+/** A conversation in the Atomic Chat app, which AgentDeck follows but did not start. */
+export interface AtomicChat {
+  id: string
+  title: string
+  /** The model that last replied, else the one the conversation is set to. */
+  model: string
+  /** The engine that ran it, such as llamacpp. */
+  provider: string
+  replies: number
+  /** Tokens the model wrote, over all replies. */
+  written: number
+  /** Tokens per second of the last reply; 0 when not recorded. */
+  speed: number
+  /** When something was last said. */
+  at: number
+  status: SessionStatus
+  /** The project was found from the folder the conversation worked in. */
+  auto: boolean
+  /** You said it belongs to no project. */
+  ignored: boolean
+  path?: string
+  repoKey?: string
+  teamId?: string
 }
 
 /** A repository you can start work on. */
@@ -571,6 +602,32 @@ export interface QueueState {
   paused: boolean
   /** Tokens used by finished tasks since the queue was last resumed. */
   spentTokens: number
+  /** Swarms under way, by their lead's session id. */
+  swarms?: Record<string, SwarmUse>
+}
+
+/** What a swarm has used since it started, or since you last allowed it more. */
+export interface SwarmUse {
+  startedAt: number
+  /** Each member's token count when first seen, and what it has used since. */
+  base: Record<string, number>
+  used: Record<string, number>
+  /** Set when a limit was reached: no messages are delivered and no worker starts until you allow more. */
+  paused?: 'time' | 'tokens' | 'you'
+}
+
+export type SwarmMemberState = 'working' | 'needs you' | 'waiting for a peer' | 'idle' | 'done' | 'failed' | 'stopped'
+
+/** A swarm as shown to the person: who is in it, how each is doing, and everything that was said. */
+export interface SwarmView {
+  leadId: string
+  title: string
+  members: { sessionId: string; name: string; title: string; state: SwarmMemberState }[]
+  messages: { id: string; from: string; to: string; type: string; text: string; at: number }[]
+  /** Absent once no worker is running or queued. */
+  use?: SwarmUse
+  /** Every agent still on the job is waiting for another: nobody will move without you. */
+  stuck: boolean
 }
 
 export interface ChangedFile {
@@ -629,6 +686,8 @@ export interface Settings {
   notifyTools: boolean
   /** Send your token counts to your team server's board: you see yours per ticket, others only large totals (off by default). */
   shareTokens: boolean
+  /** Teammates see that you work in Atomic Chat, on the projects its conversations belong to (off by default). Never their titles. */
+  atomicShare: boolean
   /** Scheduled lessons backups into backupDir (empty: ~/Documents/AgentDeck backups). */
   backupSchedule: 'off' | 'daily' | 'weekly'
   backupDir: string
@@ -644,8 +703,13 @@ export interface Settings {
   maxParallel: number
   /** Start no more queued tasks after this many tokens (0: no limit). */
   queueTokenBudget: number
+  /** A swarm pauses and asks you after this long, or this many tokens (0: no limit). Cache reads are not counted. */
+  swarmMinutes: number
+  swarmTokens: number
   /** Start every new Claude Code session with Remote Control on. */
   remoteControlDefault: boolean
+  /** Put the lesson hooks in each agent's own settings, so sessions started outside AgentDeck follow the rule too. */
+  lessonsEverywhere: boolean
   /** Each agent's default model ('' or missing: the agent's own default). */
   agentModels: Partial<Record<AgentId, string>>
   /** Check GitHub releases for a new version every 6 hours, and say when there is one. */
@@ -699,10 +763,13 @@ export interface KnowledgeStatus {
 export const DEFAULT_SETTINGS: Settings = {
   openAtLogin: false,
   remoteControlDefault: false,
+  lessonsEverywhere: false,
   repoSetup: {},
   repoCheck: {},
   maxParallel: 3,
   queueTokenBudget: 0,
+  swarmMinutes: 60,
+  swarmTokens: 2_000_000,
   tray: true,
   theme: 'system',
   look: 'glass',
@@ -716,6 +783,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyLessons: true,
   notifyTools: false,
   shareTokens: false,
+  atomicShare: false,
   backupSchedule: 'off',
   backupDir: '',
   backupKeep: 30,
@@ -870,6 +938,15 @@ export interface Api {
   queueApprove(id: string): Promise<void>
   queueRemove(id: string): Promise<void>
   queuePause(paused: boolean): Promise<void>
+  /** Gives a paused swarm another full time and token allowance. */
+  swarmAllow(leadId: string): Promise<void>
+  swarms(): Promise<SwarmView[]>
+  /** A message from you, to one member by name or to 'all'. */
+  swarmSend(leadId: string, to: string, text: string): Promise<void>
+  /** Delivers no messages and starts no worker until you allow more. Agents at work carry on. */
+  swarmPause(leadId: string): Promise<void>
+  /** Pauses the swarm and stops every agent in it. */
+  swarmStop(leadId: string): Promise<void>
   recheck(id: string): Promise<void>
   /** Brings the main window forward and runs a command there. */
   showInMain(command: AppCommand): void
@@ -1048,6 +1125,10 @@ export interface Api {
   /** Opens the team server's board in the browser, signed in. */
   openBoard(teamId: string): Promise<void>
   teamPresence(): Promise<Presence[]>
+  /** Your Atomic Chat conversations of the last week, read from this computer. */
+  atomicChats(): Promise<AtomicChat[]>
+  /** The conversation's project folder; '' for "not a project", null to go by its folder again. */
+  atomicAssign(id: string, path: string | null): Promise<AtomicChat[]>
   learnings(id: string): Promise<Learning[]>
   /** Tells the agent about its new lessons, now or when it finishes its turn. */
   sendNews(id: string): Promise<void>

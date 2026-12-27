@@ -94,6 +94,17 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                         checked={settings.remoteControlDefault}
                         onChange={(v) => set({ remoteControlDefault: v })}
                       />
+                      <Toggle
+                        label="Lessons in agents started outside AgentDeck"
+                        hint="Sessions here always get the project's lessons and are asked to save one. This adds the same hooks to your own Claude Code, Codex and Gemini CLI settings. Turning it off removes them. Codex asks you to trust them once (/hooks)."
+                        checked={settings.lessonsEverywhere}
+                        onChange={(v) => set({ lessonsEverywhere: v })}
+                      />
+                    </section>
+                    <section aria-label="Swarm limits">
+                      <p className="setting-hint section-hint">A swarm (an agent and the workers it split a job between) pauses and asks you at either limit. 0 means no limit.</p>
+                      <label className="inline">Minutes <input type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                      <label className="inline">Tokens <input type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} /></label>
                     </section>
                     <UpdatesSection settings={settings} set={set} />
                   </>

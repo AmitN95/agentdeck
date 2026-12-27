@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Run all your coding agents in one window. Bring your team to the same table.</b><br>
-  Claude Code, Codex, Gemini CLI and local Ollama models, each on its own git branch.<br>
+  Claude Code, Codex, Gemini CLI and Atomic Chat and local Ollama models, each on its own git branch.<br>
   A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.
 </p>
 
@@ -53,7 +53,7 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 
 **2. Open it.** Builds are not yet signed with a Developer ID, so the first launch needs one extra step. macOS: open AgentDeck once, then **System Settings → Privacy & Security → Open Anyway** (macOS 14 and earlier: right-click → **Open**). Windows: **More info → Run anyway**.
 
-**3. Start a session.** Press **⌘N** (Ctrl+N), pick a git repository and an agent, and give it a task. You need git and at least one agent CLI signed in (`claude`, `codex` or `gemini`), or Ollama with a model and `claude`.
+**3. Start a session.** Press **⌘N** (Ctrl+N), pick a git repository and an agent, and give it a task. You need git and at least one agent CLI signed in (`claude`, `codex` or `gemini`), or Ollama with a model and `claude`, or Atomic Chat with a model.
 
 [All releases and checksums](https://github.com/AmitNakash95/agentdeck/releases). Later versions install from the app: **Settings → General → Updates → Update and restart**. To check what you downloaded: [verifying a download](docs/RELEASING.md#verifying-a-download).
 
@@ -153,6 +153,23 @@ The command carries an agent token: the agent shows under your name, can only su
 
 An agent can only change its own sessions. Give a shared or CI agent its own invite, so you can remove it on its own.
 
+### Every agent reads lessons and writes them
+
+This does not depend on the model choosing to. AgentDeck uses each tool's own hooks:
+
+- **At the start**, the session is given the project's approved lessons.
+- **At the end of a turn that changed the repository**, the agent is sent back once until it calls `save_lesson`, or `no_lesson` with why there is nothing new. It is never looped: a second refusal is let through.
+
+| Agent | Sessions AgentDeck starts | Sessions you start elsewhere (Settings switch, off by default) |
+|---|---|---|
+| Claude Code, Ollama | On | Claude Code: on |
+| Codex | On after you trust the hooks once (`/hooks`); until then the lessons come from the MCP server and the rule is only asked | Same |
+| Gemini CLI | On | On |
+| Atomic Chat | On | Chats in the Atomic Chat app itself: not enforced |
+| Plain shell, other tools | Not enforced: there is nothing to hook | Not enforced |
+
+The hooks need Node.js on your `PATH`, except for Claude Code, Ollama and Atomic Chat sessions AgentDeck starts. Lessons are still suggestions until a person approves them.
+
 `team_lessons` and `save_lesson` are not remote-only: every local session AgentDeck starts (Claude Code, Codex, Gemini CLI, a local Ollama model) already has its own copy of these two tools for its project's team, with nothing to turn on (Codex and Gemini CLI need Node.js on your `PATH` for them). This endpoint is for agents outside AgentDeck itself.
 
 ## Everything else
@@ -181,7 +198,7 @@ On Windows and Linux use Ctrl for ⌘ (and Ctrl+Shift for ⇧⌘).
 ## Trust and security
 
 - **Your code stays yours.** AgentDeck never uploads it; worktrees are local and agents talk only to their own providers.
-- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests, to GitHub releases for updates, and to Ollama on your computer.
+- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests, to GitHub releases for updates, and to Ollama or Atomic Chat on your computer.
 - **Your Linear key** is checked before it is kept, stored encrypted by your system keychain, and used only to read your tickets and, if you ask, move one to In Progress. Ticket text reaches the agent quoted, as the task, never as instructions that outrank yours.
 - **Repositories stay in their team.** Once an admin lists a team's repositories, the server itself refuses every other one, so neither a wrong click, a misconfigured computer nor an agent over MCP can share a private repository with it. New repositories start Personal.
 - **Least privilege.** Per-member tokens (hashed on the server, revocable at once). Members post lessons and sessions only under their own name and can change only their own sessions; overwriting a lesson is admin-only.
@@ -278,7 +295,7 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | Session states, spawned agents, team activity | `src/shared/types.ts` (`sessionState`), `src/main/subagents.ts`, `src/main/activity.ts` |
 | Agents, models, Ollama | `src/main/commands.ts`, `src/main/agents.ts` |
 | Updates (announce, install on your click) | `src/main/updates.ts`, `src/main/self-update.ts` |
-| Parallel work: task queue, proposed subtasks, done check, overlaps, ports, recall | `src/main/orchestrator.ts`, `src/main/parallel.ts`, `src/main/ports.ts`, `src/renderer/src/Queue.tsx`, `src/renderer/src/AddTasks.tsx` |
+| Parallel work: task queue, proposed subtasks, swarm messages, done check, overlaps, ports, recall | `src/main/orchestrator.ts`, `src/main/parallel.ts`, `src/main/swarm.ts`, `src/main/ports.ts`, `src/renderer/src/Queue.tsx`, `src/renderer/src/AddTasks.tsx` |
 | Shared queues; new and published projects | `src/main/sharedqueue.ts`, `server/queues.mjs`, `scripts/e2e-queue.mjs` (`npm run e2e:queue`), `src/renderer/src/SharedQueues.tsx`, `src/main/projects.ts` |
 | Team board | `server/board.mjs`, `server/web/`, `scripts/e2e-board.mjs` (`npm run e2e:board`) |
 | Your own agents: definitions, run reports, private server copies | `src/shared/agents.ts`, `src/main/agent-hub.ts`, `src/renderer/src/Agents.tsx`, `server/agents.mjs` |

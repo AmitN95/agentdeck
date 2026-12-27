@@ -9,11 +9,15 @@ import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, saf
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
+import { atomicDown } from './atomic'
+import { availableModels, ensureModel, stopEngine } from './atomic-engine'
+import { askPi } from './pi'
 import { Projects } from './projects'
 import { SharedQueues, suggest } from './sharedqueue'
 import { Github } from './github'
 import { Inbox } from './inbox'
 import { Retro } from './retro'
+import { AtomicChoices, atomicChats, atomicProject, AtomicThreads, type AtomicProject, type Thread } from './atomic'
 import { askAgent, Supervisor } from './supervisor'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig } from '../shared/sharedqueue'
 import { releasesUrl, Updates } from './updates'
@@ -95,7 +99,7 @@ sessions.lessons = lessons
 // Initial context (preprompt and files) of each team and project, given to every new agent session.
 const initialContext = new InitialContext(join(HOME, 'initial'))
 sessions.initial = initialContext
-const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
+const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)), stop: (id) => sessions.pause(id), swarmPaused: (lead, limit) => notify({ kind: 'waiting', title: `Swarm paused: ${lead.title}`, body: `It reached its ${limit === 'time' ? 'time' : 'token'} limit. Allow more in the Task queue.`, command: sessionNote(lead, 'waiting').command }) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
 setInterval(() => void orchestrator.tick().catch((e) => logError(LOGS, 'orchestrator', e)), 5000).unref()
 ipcMain.handle('queue:get', () => orchestrator.queue())
 const projects = new Projects(join(HOME, 'projects.json'))
@@ -112,6 +116,13 @@ ipcMain.handle('queue:add', (_e, tasks: unknown) => {
 })
 const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
   ask: async (config, prompt) => {
+    if (config.agent === 'atomic') {
+      const pi = await resolveAgent('atomic')
+      if (!pi) throw new Error('Atomic Chat is not installed.')
+      const local = config.model ?? (await availableModels())[0]
+      if (!local) throw new Error(atomicDown())
+      return askPi(pi, local, await ensureModel(local), prompt)
+    }
     const claude = await resolveAgent('claude')
     if (!claude) throw new Error('Claude Code is not installed.')
     if (config.agent !== 'ollama') return askAgent(claude, config.model, prompt)
@@ -216,6 +227,11 @@ ipcMain.handle('github:issues', (_e, scope: string) => github.issues(scopeOf(sco
 ipcMain.handle('github:search-issues', (_e, query: string) => github.searchIssues(String(query ?? '').slice(0, 200)))
 ipcMain.handle('queue:approve', (_e, id: string) => orchestrator.approve(id))
 ipcMain.handle('queue:remove', (_e, id: string) => orchestrator.remove(id))
+ipcMain.handle('queue:swarm-allow', (_e, id: string) => orchestrator.allowMore(id))
+ipcMain.handle('swarm:list', () => orchestrator.views())
+ipcMain.handle('swarm:send', (_e, id: string, to: string, text: string) => orchestrator.say(id, String(to), String(text ?? '')))
+ipcMain.handle('swarm:pause', (_e, id: string) => orchestrator.pauseSwarm(id))
+ipcMain.handle('swarm:stop', (_e, id: string) => orchestrator.stopSwarm(id))
 ipcMain.handle('queue:pause', (_e, paused: boolean) => orchestrator.pause(paused === true))
 ipcMain.handle('sessions:recheck', (_e, id: string) => orchestrator.recheck(id))
 sessions.remoteDefault = () => settings.remoteControlDefault
@@ -873,7 +889,42 @@ async function referenceNotes(): Promise<void> {
   await knowledge.importReferences(refs).catch(() => 0)
 }
 const oneLineText = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 1500)
+
+// Atomic Chat: conversations in another app, read from its folder on this computer.
+const atomicThreads = new AtomicThreads()
+const atomicChoices = new AtomicChoices(join(HOME, 'atomic.json'))
+/** A separate instance (AGENTDECK_HOME: tests, demos) never reads your real chats, only a folder it is given. */
+const readThreads = (): Thread[] => (process.env.AGENTDECK_HOME && !process.env.AGENTDECK_ATOMIC_DIR ? [] : atomicThreads.list())
+const atomicProjects = async (): Promise<AtomicProject[]> =>
+  (await projects.list(sessionRepos())).map((p) => ({ ...p, worktrees: join(WORKTREES, slug(basename(p.path))) }))
+async function listChats() {
+  const threads = readThreads()
+  if (!threads.length) return []
+  // The same team a session on that repository goes to, a single team from before several included.
+  return atomicChats(threads, await atomicProjects(), atomicChoices.all()).map((c) => (c.repoKey ? { ...c, teamId: teams.teamFor(c.repoKey, true) } : c))
+}
+const shareChats = async () => teams.publishChats(settings.atomicShare ? await listChats() : [])
+setInterval(() => void shareChats().catch(() => undefined), 30_000)
+ipcMain.handle('atomic:list', () => listChats())
+ipcMain.handle('atomic:assign', async (_e, id: string, path: string | null) => {
+  if (!readThreads().some((t) => t.id === id)) throw new Error('That conversation is gone.')
+  if (path && !(await atomicProjects()).some((p) => p.path === path)) throw new Error('Choose one of your projects.')
+  atomicChoices.set(id, path === null ? null : String(path))
+  void shareChats().catch(() => undefined)
+  return listChats()
+})
+
 const retro = new Retro(join(HOME, 'retro.json'), {
+  chats: async () => {
+    const threads = readThreads()
+    if (!threads.length) return []
+    const known = await atomicProjects()
+    const choices = atomicChoices.all()
+    return threads.flatMap((t) => {
+      const { project } = atomicProject(t, known, choices)
+      return project ? [{ file: t.file, repo: project.key }] : []
+    })
+  },
   repos: async () => {
     const open = sessions.list()
     return (await projects.list(sessionRepos())).map((p) => ({
@@ -953,6 +1004,17 @@ async function diagnostics(): Promise<string> {
 }
 ipcMain.handle('clipboard:write', (_e, text: string) => clipboard.writeText(String(text).slice(0, 100_000)))
 ipcMain.handle('settings:get', () => ({ settings, login: loginSupport() }))
+/** The lesson hooks in your own agents' settings: rewritten on every start, so a moved app or node still works. */
+async function applyEverywhere(on: boolean): Promise<void> {
+  try {
+    const failed = (await lessons.everywhere(on)).filter((r) => !r.ok)
+    if (failed.length) throw new Error(`Could not change ${failed.map((f) => f.file).join(', ')}: it is not plain JSON, or cannot be written.`)
+  } catch (e) {
+    console.error('Lesson hooks:', (e as Error).message)
+    void dialog.showMessageBox({ type: 'warning', message: 'Lessons in outside agents', detail: (e as Error).message })
+  }
+}
+
 function updateSettings(patch: Partial<Settings>): Settings {
   const next = sanitize({ ...settings, ...patch })
   if (patch.backupSchedule && patch.backupSchedule !== 'off') setTimeout(() => void backups.tick(settings), 0)
@@ -960,7 +1022,9 @@ function updateSettings(patch: Partial<Settings>): Settings {
   settings = next
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
+  if (prev.atomicShare !== next.atomicShare) void shareChats().catch(() => undefined)
   if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
+  if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
   if (prev.autoUpdate !== next.autoUpdate) void updates?.setAuto(next.autoUpdate)
   saveSettings(next)
@@ -1002,7 +1066,7 @@ function reportDamage(): void {
   inbox.add({ kind: 'update', title: 'AgentDeck found damaged files', body: `${lines.join(' ')} If a session is missing, look under Settings, Backup & recovery.`, command: { type: 'settings', tab: 'data' } })
 }
 ipcMain.handle('agents', () => agentAvailability())
-ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'claude' ? CLAUDE_MODELS : []))
+ipcMain.handle('agents:models', (_e, agent: AgentId) => (agent === 'ollama' ? ollamaModels() : agent === 'atomic' ? availableModels() : agent === 'claude' ? CLAUDE_MODELS : []))
 /** After any change to the set of teams: sync, and rebuild every session's LEARNINGS.md. */
 async function teamsChanged() {
   sessions.reassignOrphans()
@@ -1350,6 +1414,8 @@ app.whenReady().then(() => {
   apply(null, settings)
   refreshMenu(true)
   void watchTeam() // baseline: only what happens from now on is news
+  // A second instance (tests, demos) never touches your agents' settings.
+  if (settings.lessonsEverywhere && !process.env.AGENTDECK_HOME) void applyEverywhere(true)
   finder.deliverAll()
   scanTools(20_000)
   setTimeout(() => void syncSkills(), 15_000)
@@ -1369,6 +1435,8 @@ app.whenReady().then(() => {
   void updates.setAuto(settings.autoUpdate)
   updates.schedule(settings.checkUpdates)
   createWindow()
+  // An engine left by a crash still holds its model in memory.
+  stopEngine()
   app.on('activate', () => showWindow())
 })
 app.on('second-instance', () => showWindow())
@@ -1379,6 +1447,7 @@ app.on('before-quit', () => {
   for (const s of sessions.list()) s.status = 'exited'
   void teams.publish(sessions.list())
   sessions.dispose()
+  stopEngine()
 })
 // SSH tunnels to remote team servers end with the app.
 app.on('will-quit', () => teams.close())

@@ -81,7 +81,7 @@ export class KnowledgeService {
    */
   async extras(w: Who): Promise<Extras | null> {
     const s = this.settings()
-    if (!s.knowledgeDir || (w.agent !== 'claude' && w.agent !== 'ollama' && w.agent !== 'codex' && w.agent !== 'gemini')) return null
+    if (!s.knowledgeDir || w.agent === 'shell') return null
     const script = this.installScript()
     const node = await this.findNode()
     if (!script || !node) return null
@@ -102,6 +102,7 @@ export class KnowledgeService {
       if (!(await this.writeGeminiSettings(w.worktree, node, args))) return null
       return { flags: '', hint: '' }
     }
+    if (w.agent === 'atomic') return { flags: '', hint, mcp: { 'agentdeck-knowledge': { command: node, args } } }
     if (w.agent === 'codex') {
       const toml = (v: unknown) => JSON.stringify(v)
       return {

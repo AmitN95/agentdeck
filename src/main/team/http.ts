@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { handle, type Context } from './mcp'
+import { handle, rule, type Context } from './mcp'
+import { stopGate } from './gate'
 import type { Team } from './index'
 
 const BODY_LIMIT = 64 * 1024
@@ -38,12 +39,13 @@ export class LessonsHttp {
       }
       const who = this.sessions.get(/^Bearer (\w+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '')
       if (!who) return end(401)
-      if (req.method !== 'POST' || req.url !== '/mcp') return end(405)
+      if (req.method !== 'POST' || (req.url !== '/mcp' && req.url !== '/stop')) return end(405)
       let body = ''
       req.setEncoding('utf8')
       req.on('data', (chunk: string) => {
         body += chunk
-        if (body.length > BODY_LIMIT) req.destroy()
+        // A Stop hook sends the agent's last message too, which may be long.
+        if (body.length > BODY_LIMIT * (req.url === '/stop' ? 64 : 1)) req.destroy()
       })
       req.on('end', () => {
         let msg: Parameters<typeof handle>[2]
@@ -51,6 +53,11 @@ export class LessonsHttp {
           msg = JSON.parse(body) as typeof msg
         } catch {
           return end(400)
+        }
+        if (req.url === '/stop') {
+          const input = (msg ?? {}) as { cwd?: string; stop_hook_active?: boolean }
+          const block = !!input.cwd && stopGate(who.team.dir, who.ctx.session, input.cwd, !!input.stop_hook_active)
+          return end(200, block ? { decision: 'block', reason: rule } : {})
         }
         handle(who.team, who.ctx, msg ?? {}).then(
           (out) => (out ? end(200, out) : end(202)),

@@ -4,7 +4,7 @@
 
 import { oneLine } from './input.mjs'
 
-const AGENTS = ['claude', 'ollama', 'codex', 'gemini']
+const AGENTS = ['claude', 'ollama', 'atomic', 'codex', 'gemini']
 const STATUSES = ['proposed', 'queued', 'running', 'done', 'failed']
 // Never starting with a dash: it becomes an argument of the agent's command line.
 const MODEL = /^\w[\w.:/@-]{0,99}$/

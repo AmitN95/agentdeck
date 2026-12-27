@@ -60,6 +60,21 @@ export interface AddResult {
 /** Presence older than this is treated as gone (the app crashed or the laptop slept). */
 export const PRESENCE_TTL_MS = 60_000
 
+/**
+ * A server or Supabase table set up before Ollama or Atomic Chat refuses them, and with them the whole batch. Both run
+ * Claude Code, so an older one is told that.
+ */
+const local = (r: { agent?: string }) => r.agent === 'ollama' || r.agent === 'atomic'
+
+export async function acceptingOllama<T extends { agent?: string }, R>(rows: T[], send: (rows: T[]) => Promise<R>): Promise<R> {
+  try {
+    return await send(rows)
+  } catch (e) {
+    if (!/invalid agent|agent_check/.test((e as Error).message) || !rows.some(local)) throw e
+    return send(rows.map((r) => (local(r) ? { ...r, agent: 'claude' } : r)))
+  }
+}
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
     throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)

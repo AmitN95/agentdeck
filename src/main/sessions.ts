@@ -63,6 +63,9 @@ import { copyIncluded } from './worktree-files'
 import { freeSlot, portEnv } from './ports'
 import { CHECK_LOG, SUBTASKS_FILE, TEAMWORK_FILE, BOARD_FILE, type Host } from './orchestrator'
 import { agentCommand, remoteName, ollamaEnv, ollamaModels } from './commands'
+import { atomicDown } from './atomic'
+import { availableModels, ensureModel, stopEngineSoon, type Endpoint } from './atomic-engine'
+import { preparePi } from './pi'
 
 export class SessionManager extends EventEmitter {
   private sessions: Session[] = loadSessions()
@@ -323,6 +326,10 @@ export class SessionManager extends EventEmitter {
       // A local model is required: take the newest one Ollama has.
       model = (await ollamaModels())[0] ?? ''
       if (!model) throw new Error('Ollama has no models, or is not running. Start it and pull one, e.g. `ollama pull qwen3-coder`.')
+    }
+    if (input.agent === 'atomic' && !model) {
+      model = (await availableModels())[0] ?? ''
+      if (!model) throw new Error(atomicDown())
     }
     let baseBranch = input.baseBranch || (await g.currentBranch(repo))
     // A detached HEAD: compare against the commit itself, as "HEAD" would mean the session's own branch.
@@ -659,6 +666,23 @@ export class SessionManager extends EventEmitter {
     session.slot ??= freeSlot(this.sessions)
     const setup = this.setups.get(session.id)
     this.setups.delete(session.id)
+    let local: Record<string, string> = session.agent === 'ollama' ? ollamaEnv() : {}
+    if (session.agent === 'atomic') {
+      let server: Endpoint
+      try {
+        server = await ensureModel(session.model ?? '', (note) => this.emit('data', session.id, `\x1b[2m${note}\x1b[0m\r\n`))
+      } catch (e) {
+        const note = `\x1b[33m${(e as Error).message}\x1b[0m\r\nThen press Resume.\r\n`
+        this.notes.set(session.id, (this.notes.get(session.id) ?? '') + note)
+        this.emit('data', session.id, note)
+        session.status = 'exited'
+        session.exitCode = 1
+        session.ran = false
+        this.changed()
+        return
+      }
+      local = { PI_CODING_AGENT_DIR: preparePi(session.worktree, session.model ?? '', server, { ...extras?.mcp, ...lessonExtras?.mcp }), PI_OFFLINE: '1' }
+    }
     // A login shell gives the agent the same PATH the user has in their terminal.
     const proc = pty.spawn(userShell(), shellArgs(setup ? withSetup(setup, cmd) : cmd), {
       name: 'xterm-256color',
@@ -671,7 +695,8 @@ export class SessionManager extends EventEmitter {
         ...portEnv(session),
         COLORTERM: 'truecolor',
         ...launch?.env,
-        ...(session.agent === 'ollama' ? ollamaEnv() : {}),
+        ...local,
+        ...lessonExtras?.env,
         AGENTDECK_SESSION: session.id,
         AGENTDECK_CONTEXT: join(session.worktree, '.agentdeck'),
         // The project's accepted tools (see .agentdeck/TOOLS.md).
@@ -686,7 +711,7 @@ export class SessionManager extends EventEmitter {
     proc.onData((data) => {
       live.backlog = (live.backlog + data).slice(-BACKLOG_LIMIT)
       this.emit('data', session.id, data)
-      if ((session.agent === 'claude' || session.agent === 'ollama') && onlyDecoration(data)) return
+      if ((usesClaude(session.agent) || session.agent === 'atomic') && onlyDecoration(data)) return
       live.said = (live.said + data).slice(-20_000)
       live.lastOutput = Date.now()
       if (session.status !== 'running') {
@@ -699,6 +724,7 @@ export class SessionManager extends EventEmitter {
       this.live.delete(session.id)
       session.status = 'exited'
       session.exitCode = exitCode
+      if (session.agent === 'atomic') this.releaseEngine()
       const note = `\r\n\x1b[2m[process exited with code ${exitCode}]\x1b[0m\r\n`
       live.backlog += note
       this.emit('data', session.id, note)
@@ -1158,6 +1184,11 @@ export class SessionManager extends EventEmitter {
     return count
   }
 
+  /** The model Atomic Chat's engine holds is freed once no Atomic session runs. */
+  private releaseEngine(): void {
+    stopEngineSoon(() => this.sessions.some((s) => s.agent === 'atomic' && this.live.has(s.id)))
+  }
+
   /** Ends a session's process and waits for it to exit (Windows keeps the folder locked until then). */
   private async stop(id: string): Promise<void> {
     const live = this.live.get(id)
@@ -1165,6 +1196,7 @@ export class SessionManager extends EventEmitter {
     this.live.delete(id)
     const exited = new Promise<void>((resolve) => live.proc.onExit(() => resolve()))
     live.proc.kill()
+    this.releaseEngine()
     const gone = await Promise.race([exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))])
     if (!gone && process.platform !== 'win32') {
       // Ignored the hang-up: end it for sure.
