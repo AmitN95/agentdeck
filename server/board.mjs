@@ -48,7 +48,7 @@ export function column({ pr, sessions, held }) {
 }
 
 export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
-  const { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
+  const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
     if (!Number.isInteger(v) || v < 0 || v > 1e12) throw new HttpError(400, 'invalid tokens')
@@ -158,7 +158,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
         const w = {
           session: str(p?.id, 'id', 64),
           repo: line(p.repo, 'repo'),
-          user: who.role === 'admin' ? line(p.user, 'user', 200) : who.name,
+          user: listedUnder(who, p.user),
           agent: oneOf(p.agent, AGENTS, 'agent'),
           tickets: tickets(p.tickets),
           // An agent's token shares its counts; where a pull request stands is for a person's sign-in to say.

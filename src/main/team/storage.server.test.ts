@@ -224,6 +224,20 @@ describe('hosting the team server', () => {
     expect((await team().call('GET', '/v1/whoami')).body).not.toHaveProperty('hostMembers')
   })
 
+  it("lists an admin's sessions under the name they send, and under the host's name where the host has the members", async () => {
+    const row = { id: 's1', repo: 'github.com/a/b', user: 'Somebody Else', machine: 'mac', title: 't', branch: 'b', agent: 'claude', status: 'running', tickets: ['ENG-1'] }
+    const work = { id: 's1', repo: 'github.com/a/b', user: 'Somebody Else', agent: 'claude', tickets: ['ENG-1'] }
+    const names = async (options: object) => {
+      const { call, db } = team(options)
+      expect((await call('PUT', '/v1/presence', [row])).status).toBe(200)
+      expect((await call('PUT', '/v1/work', [work])).status).toBe(200)
+      const reported = await db.prepare('select user_name from session_work').all()
+      return [(await call('GET', '/v1/presence?all=1')).body[0].user, (await call('GET', '/v1/events')).body.events[0].user, reported.results[0].user_name]
+    }
+    expect(await names({})).toEqual(['Somebody Else', 'Somebody Else', 'Somebody Else'])
+    expect(await names({ hostMembers: true })).toEqual(['admin', 'admin', 'admin'])
+  })
+
   it('tells the host about every answer, and never the token', async () => {
     const onAnswer = vi.fn()
     const { call } = team({ onAnswer })
@@ -232,7 +246,7 @@ describe('hosting the team server', () => {
     expect(onAnswer.mock.calls.map(([c]) => [c.method, c.path, c.status, c.who?.name])).toEqual([['POST', '/v1/savers', 200, 'admin'], ['GET', '/v1/whoami', 401, undefined]])
     const run = (name: string, args: object) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
     await call('POST', '/mcp', [run('save_lesson', { project: 'github.com/a/b', text: 'A private lesson' }), run('no-such-tool', {}), { jsonrpc: '2.0', id: 2, method: 'tools/list' }])
-    expect(onAnswer.mock.lastCall![0]).toMatchObject({ path: '/mcp', tools: ['save_lesson'], status: 200 })
+    expect(onAnswer.mock.lastCall![0]).toMatchObject({ address: '192.0.2.1', path: '/mcp', tools: ['save_lesson'], status: 200 })
     expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(/owner-token|wrong-token|private lesson/)
   })
 

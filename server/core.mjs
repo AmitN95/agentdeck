@@ -241,12 +241,13 @@ export function failedSignIns(max = 30) {
  *   in the members table, or null.
  * keyStands(hash): whether the host's own token with this SHA-256 (hex) still signs somebody in. Agent, feed and board tokens made
  *   with one are asked about here each time, so they end with it.
- * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here.
+ * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here, and everyone's sessions
+ *   are listed under the name the host gives them.
  * ticketsOnly: only sessions on a ticket are listed, under the ticket instead of their title and branch.
  * pages: the board's page, { '/board': { type, text } }.
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
- * onAnswer({ who, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
+ * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
  *   agent asked for over MCP, by name.
  */
 export function teamServer({
@@ -380,7 +381,10 @@ export function teamServer({
 
   const log = work({ pool, webhookUrl, webhookSecret, background })
 
-  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
+  /** Whose name a session is listed under. The creator's token has no name of its own, so an admin's app says it. */
+  const listedUnder = (who, given) => (who.role === 'admin' && !hostMembers ? line(given, 'user', 200) : who.name)
+
+  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } })
 
   const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid })
 
@@ -825,7 +829,7 @@ export function teamServer({
         const s = {
           session: str(p.id, 'id', 64),
           repo: line(p.repo, 'repo'),
-          user: who.role === 'admin' ? line(p.user, 'user', 200) : who.name,
+          user: listedUnder(who, p.user),
           agent: oneOf(p.agent, AGENTS, 'agent'),
           status: oneOf(p.status, STATUSES, 'status'),
           tickets: tickets(p.tickets),
@@ -967,7 +971,7 @@ export function teamServer({
   async function handle(req, { address } = {}) {
     const call = { who: null, method: req.method, path: null }
     const out = await answer(req, address, call)
-    await onAnswer({ ...call, status: out.status })
+    await onAnswer({ ...call, address, status: out.status })
     return out
   }
 
