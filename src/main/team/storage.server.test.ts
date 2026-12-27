@@ -329,6 +329,10 @@ describe('hosting the team server', () => {
     const run = (name: string, args: object) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
     await call('POST', '/mcp', [run('save_lesson', { repo: 'github.com/a/b', text: 'A private lesson' }), run('save_lesson', { repo: 'github.com/a/b' }), run('no-such-tool', {}), { jsonrpc: '2.0', id: 2, method: 'tools/list' }])
     expect(onAnswer.mock.lastCall![0]).toMatchObject({ address: '192.0.2.1', path: '/mcp', tools: ['save_lesson'], status: 200 })
+    // One message the database refuses, before one that saves: what was saved is still told.
+    const nul = run('save_lesson', { repo: 'github.com/a/b', text: 'x\0' })
+    expect((await call('POST', '/mcp', [nul, run('save_lesson', { repo: 'github.com/a/b', text: 'A second private lesson' }), run('start_session', { repo: 'github.com/a/b', title: 'x', ticket: 'ENG-1' })])).status).toBe(400)
+    expect(onAnswer.mock.lastCall![0]).toMatchObject({ path: '/mcp', tools: ['save_lesson', 'start_session'], status: 400 })
     const sha256 = createHash('sha256').update(OWNER).digest('hex')
     expect(JSON.stringify(onAnswer.mock.calls)).not.toMatch(new RegExp(`owner-token|wrong-token|private lesson|${sha256}`))
   })

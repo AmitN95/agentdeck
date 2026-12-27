@@ -431,7 +431,11 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     const state = { base, ran, client: String(headers['user-agent'] ?? 'MCP client').split(/[\s/]/)[0].slice(0, 80) || 'MCP client' }
     const batch = Array.isArray(body)
     if (batch && body.length > 20) return [400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'at most 20 messages per batch' } }]
-    const out = (await Promise.all((batch ? body : [body]).map((m) => handle(m, who, state, headers)))).filter(Boolean)
+    // Every message is let finish, so that `ran` is whole even when one of them breaks.
+    const done = await Promise.allSettled((batch ? body : [body]).map((m) => handle(m, who, state, headers)))
+    const broken = done.find((d) => d.status === 'rejected')
+    if (broken) throw broken.reason
+    const out = done.map((d) => d.value).filter(Boolean)
     if (!out.length) return [202, undefined]
     return [200, batch ? out : out[0]]
   }
