@@ -6,10 +6,13 @@ server on Docker and Postgres, and that stays the default.
 This page is for a web service that wants to be the team server itself: under its own address, with its own sign-in, on
 its own database. The app, the hook reporter and MCP agents connect to it the same way, with an address and a token.
 
+**D1 storage is experimental.** It is tested on a stand-in over SQLite, not yet on Cloudflare itself, and may change.
+Postgres is the supported storage.
+
 | | AgentDeck's own server | Your service |
 |---|---|---|
 | Runs on | Docker, or any cloud in `deploy/` | anything that runs JavaScript, such as Cloudflare Workers |
-| Database | Postgres | Postgres or Cloudflare D1 |
+| Database | Postgres | Postgres, or Cloudflare D1 (experimental) |
 | Sign-in | tokens AgentDeck makes | those, your own, or both |
 | Rules, routes, board, MCP | `server/core.mjs` | the same file |
 

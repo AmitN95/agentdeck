@@ -1001,7 +1001,7 @@ export function teamServer({
     /** The same for a web standard Request, where `prefix` is the path this server is under. Answers a Response. */
     async fetch(request, { prefix: under = '', address } = {}) {
       const url = new URL(request.url)
-      const prefix = under.replace(/\/+$/, '')
+      const prefix = under.replace(/(?<!\/)\/+$/, '')
       const inside = `${url.pathname}/`.startsWith(`${prefix}/`)
       const out = await handle(
         {

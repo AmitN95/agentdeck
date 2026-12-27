@@ -125,7 +125,7 @@ Everyone has their own code, so **Remove** locks out one person without touching
 Releases also publish the server as a container image, `ghcr.io/amitnakash95/agentdeck-server` (tagged with the release version), if you would rather pull than build.
 
 **Inside a service you already run.** The server's rules are separate from Node and Postgres, so a web service can host
-them itself, with its own sign-in and on Cloudflare D1 if it has no Postgres. [How](docs/hosting.md). Nothing above needs it.
+them itself, with its own sign-in and on Cloudflare D1 (experimental) if it has no Postgres. [How](docs/hosting.md). Nothing above needs it.
 
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
@@ -313,7 +313,7 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | OS differences (shells, links, lookups) | `src/main/platform.ts` |
 | Team server: its rules and routes, and its MCP endpoint | `server/core.mjs`, `server/mcp.mjs` |
 | Team server: running it on Node and Postgres | `server/index.mjs`, `server/http.mjs`, `server/postgres.mjs`, `server/schema.sql` |
-| Team server: storage on Cloudflare D1, for other hosts | `server/d1.mjs`, `server/migrations/d1/`; [`docs/hosting.md`](docs/hosting.md) |
+| Team server: storage on Cloudflare D1, for other hosts (experimental) | `server/d1.mjs`, `server/migrations/d1/`; [`docs/hosting.md`](docs/hosting.md) |
 | Supabase schema | `supabase/schema.sql` |
 | Cloud deploys (Railway, GCP and AWS via Terraform) | `deploy/` |
 | UI (React + xterm.js); the Overview; the icon set | `src/renderer/src/`, `src/renderer/src/Dashboard.tsx`, `src/renderer/src/Icon.tsx` |

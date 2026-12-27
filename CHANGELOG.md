@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Run the team server inside your own service:** its rules no longer depend on Node's HTTP server or on Postgres, so a
-  web service can host them under its own address, sign people in its own way, and keep the data in Cloudflare D1.
+  web service can host them under its own address, sign people in its own way, and keep the data in Cloudflare D1 (experimental).
   It can also choose to list only sessions on a ticket, without their titles and branch names.
   [docs/hosting.md](docs/hosting.md) says how. Docker, Railway, Google Cloud, AWS and Supabase teams work as before, with
   nothing to change.

@@ -22,7 +22,7 @@ export function normalizeRepo(input) {
   const scp = /^[\w.-]+@([^:/]+):(.+)$/.exec(u)
   if (scp) u = `${scp[1]}/${scp[2]}`
   else u = u.replace(/^[a-z+]+:\/\//i, '').replace(/^[^/]*@/, '').replace(/:\d+(?=\/)/, '')
-  return u.replace(/\/+$/, '').toLowerCase()
+  return u.replace(/(?<!\/)\/+$/, '').toLowerCase()
 }
 
 const repo = {
