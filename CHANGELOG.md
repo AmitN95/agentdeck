@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Task queue in the sidebar:** one bar showing what is running, next and waiting for you; it opens the queue in a panel
+  above it, so the session list keeps the sidebar. In the panel, what needs you comes first, each swarm is one line with its
+  progress until you open it, and long and finished lists stay folded.
+
+- **Swarm, first step:** when you approve an agent's subtasks, it and they can message each other (on this computer),
+  and they are told of new messages when idle. A subtask is done only once its work is committed, and the proposer is
+  asked to merge the branches. It pauses and asks you at a time or token limit (Settings → General). Open a swarm from the Task queue to read its messages, write to it, pause or stop it.
+
 ## 0.13.0
 
 - **Why a session is waiting:** remote agents and sessions listed by the hook reporter can say `approval`, `question`

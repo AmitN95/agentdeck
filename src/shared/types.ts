@@ -543,8 +543,10 @@ export interface QueueTask extends TaskProposal {
   startTicket?: boolean
   /** Further tickets for the same session, in order. */
   moreTickets?: string[]
-  /** The session that proposed it, told when it finishes. */
+  /** The session that proposed it (its swarm's lead), told when it finishes. */
   parent?: string
+  /** When a swarm worker was asked to commit work it had left uncommitted. */
+  reminded?: number
   /** It came from a queue shared with your team, and you approved it. */
   shared?: { teamId: string; queueId: string; taskId: string }
   sessionId?: string
@@ -571,6 +573,32 @@ export interface QueueState {
   paused: boolean
   /** Tokens used by finished tasks since the queue was last resumed. */
   spentTokens: number
+  /** Swarms under way, by their lead's session id. */
+  swarms?: Record<string, SwarmUse>
+}
+
+/** What a swarm has used since it started, or since you last allowed it more. */
+export interface SwarmUse {
+  startedAt: number
+  /** Each member's token count when first seen, and what it has used since. */
+  base: Record<string, number>
+  used: Record<string, number>
+  /** Set when a limit was reached: no messages are delivered and no worker starts until you allow more. */
+  paused?: 'time' | 'tokens' | 'you'
+}
+
+export type SwarmMemberState = 'working' | 'needs you' | 'waiting for a peer' | 'idle' | 'done' | 'failed' | 'stopped'
+
+/** A swarm as shown to the person: who is in it, how each is doing, and everything that was said. */
+export interface SwarmView {
+  leadId: string
+  title: string
+  members: { sessionId: string; name: string; title: string; state: SwarmMemberState }[]
+  messages: { id: string; from: string; to: string; type: string; text: string; at: number }[]
+  /** Absent once no worker is running or queued. */
+  use?: SwarmUse
+  /** Every agent still on the job is waiting for another: nobody will move without you. */
+  stuck: boolean
 }
 
 export interface ChangedFile {
@@ -644,6 +672,9 @@ export interface Settings {
   maxParallel: number
   /** Start no more queued tasks after this many tokens (0: no limit). */
   queueTokenBudget: number
+  /** A swarm pauses and asks you after this long, or this many tokens (0: no limit). Cache reads are not counted. */
+  swarmMinutes: number
+  swarmTokens: number
   /** Start every new Claude Code session with Remote Control on. */
   remoteControlDefault: boolean
   /** Each agent's default model ('' or missing: the agent's own default). */
@@ -703,6 +734,8 @@ export const DEFAULT_SETTINGS: Settings = {
   repoCheck: {},
   maxParallel: 3,
   queueTokenBudget: 0,
+  swarmMinutes: 60,
+  swarmTokens: 2_000_000,
   tray: true,
   theme: 'system',
   look: 'glass',
@@ -870,6 +903,15 @@ export interface Api {
   queueApprove(id: string): Promise<void>
   queueRemove(id: string): Promise<void>
   queuePause(paused: boolean): Promise<void>
+  /** Gives a paused swarm another full time and token allowance. */
+  swarmAllow(leadId: string): Promise<void>
+  swarms(): Promise<SwarmView[]>
+  /** A message from you, to one member by name or to 'all'. */
+  swarmSend(leadId: string, to: string, text: string): Promise<void>
+  /** Delivers no messages and starts no worker until you allow more. Agents at work carry on. */
+  swarmPause(leadId: string): Promise<void>
+  /** Pauses the swarm and stops every agent in it. */
+  swarmStop(leadId: string): Promise<void>
   recheck(id: string): Promise<void>
   /** Brings the main window forward and runs a command there. */
   showInMain(command: AppCommand): void

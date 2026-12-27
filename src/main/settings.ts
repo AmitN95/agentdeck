@@ -34,6 +34,8 @@ export function sanitize(raw: unknown): Settings {
     ) as Record<string, string>,
     maxParallel: typeof r.maxParallel === 'number' && Number.isInteger(r.maxParallel) && r.maxParallel >= 1 && r.maxParallel <= 20 ? r.maxParallel : d.maxParallel,
     queueTokenBudget: typeof r.queueTokenBudget === 'number' && r.queueTokenBudget >= 0 && r.queueTokenBudget <= 1e10 ? Math.round(r.queueTokenBudget) : d.queueTokenBudget,
+    swarmMinutes: typeof r.swarmMinutes === 'number' && r.swarmMinutes >= 0 && r.swarmMinutes <= 1e5 ? Math.round(r.swarmMinutes) : d.swarmMinutes,
+    swarmTokens: typeof r.swarmTokens === 'number' && r.swarmTokens >= 0 && r.swarmTokens <= 1e10 ? Math.round(r.swarmTokens) : d.swarmTokens,
     remoteControlDefault: bool(r.remoteControlDefault, d.remoteControlDefault),
     theme: pick(r.theme, ['system', 'light', 'dark'] as const, d.theme),
     look: pick(r.look, ['glass', 'graphite', 'slate', 'sage', 'sand'] as const, d.look),
