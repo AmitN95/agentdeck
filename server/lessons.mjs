@@ -104,6 +104,7 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
   async function mark(who, { lesson, mark: said, session }) {
     if (!MARKS.has(said)) throw new HttpError(400, 'mark is helped, not_needed or wrong')
     const id = uid(lesson, 'lesson')
+    if (session !== undefined && session !== null && typeof session !== 'string') throw new HttpError(400, 'invalid session')
     const { rows } = await pool.query(
       // One mark is about one piece of work: the latest one that was given the lesson.
       `update lesson_given set mark = $3, kept = false where lesson = $1 and (session, ticket) = (
