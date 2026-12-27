@@ -113,7 +113,7 @@ function fail(message) {
 }
 
 /** Why a session waits, when its agent said. */
-const WAITS = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error' }
+const WAITS = { approval: 'waiting for approval', question: 'waiting for an answer', error: 'stopped on an error', access: 'missing access', checks: 'blocked by failing checks', dependency: 'waiting for other work' }
 
 function person(name, detail, status) {
   const a = el('span', avatarClass(name), initials(name))

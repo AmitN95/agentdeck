@@ -32,7 +32,7 @@ Like agent tokens, it stops working when the member who made it is removed, or t
 | `type` | `session.started`, `session.status`, `session.ended`, `ticket.claimed`, `ticket.released`, `pr.updated`, `lessons.given`, `lesson.marked`. Ignore types you don't know |
 | `repo`, `user`, `session`, `agent` | Who and where |
 | `status` | `running`, `waiting` or `exited`, when known |
-| `reason` | Why a session is `waiting`, when its agent says: `approval`, `question` or `error`. Left out otherwise, and gone once it runs again. A change of reason is a `session.status` event |
+| `reason` | Why a session is `waiting`, when its agent says: `approval`, `question`, `error`, `access` (a login, permission or secret is missing), `checks` (tests or CI are failing) or `dependency` (waiting for other work). Left out otherwise, and gone once it runs again. A change of reason is a `session.status` event. More values may be added: ignore one you don't know |
 | `model` | The model the session uses, such as `claude-opus-5-6`, when its agent says. Left out when unknown. A switch is a `session.status` event |
 | `tickets` | Linear ids or GitHub issues, when the session has any |
 | `pr` | On `pr.updated`: `number`, `state`, `checks` |
@@ -77,7 +77,7 @@ Set `AGENTDECK_TOKEN` to the token in the team screen's **Connect a remote agent
 
 **Token counts.** With `AGENTDECK_TOKENS=1`, when the agent stops the hook adds up what the session's own record says each model used (from the moment you picked the ticket) and sends those numbers and the model names, nothing else. The [board](board.md) shows them to you per ticket, and to others only in totals large enough not to point at a person.
 
-**Why it waits.** A permission request is `approval`; Claude Code's question tool or an MCP server asking for input is `question`; a turn ended by an API error is `error`. A finished turn has no reason. Codex only reports `approval`.
+**Why it waits.** A permission request is `approval`; Claude Code's question tool or an MCP server asking for input is `question`; a turn ended by an API error is `error`. A finished turn has no reason. Codex only reports `approval`. No hook can tell `access`, `checks` or `dependency`: only an agent connected over MCP says those.
 
 It sends the repository, branch, computer name, agent, state, that reason, the model and ticket id. The model comes from the hook's input (Claude Code 2.1.345 or later, and Codex); `PostModelSwitch` picks up a switch. It never sends prompts, replies or code, and it does nothing inside sessions AgentDeck started. When a session starts on a ticket someone else has, the agent is told.
 
