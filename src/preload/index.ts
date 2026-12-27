@@ -84,6 +84,7 @@ const api: Api = {
   environment: () => ipcRenderer.invoke('environment'),
   reportError: (text) => ipcRenderer.send('error:report', text),
   openLogs: () => ipcRenderer.send('logs:open'),
+  showAtomicPackage: () => ipcRenderer.send('lessons:atomicPackage'),
   setRemoteControl: (id, on) => ipcRenderer.invoke('sessions:remoteControl', id, on),
   dismissNews: (id) => ipcRenderer.invoke('sessions:dismissNews', id),
   cancelNews: (id) => ipcRenderer.invoke('sessions:cancelNews', id),

@@ -1016,6 +1016,8 @@ async function applyEverywhere(on: boolean): Promise<void> {
   }
 }
 
+ipcMain.on('lessons:atomicPackage', () => shell.showItemInFolder(lessons.atomicPackage()))
+
 function updateSettings(patch: Partial<Settings>): Settings {
   const next = sanitize({ ...settings, ...patch })
   if (patch.backupSchedule && patch.backupSchedule !== 'off') setTimeout(() => void backups.tick(settings), 0)

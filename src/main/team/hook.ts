@@ -51,8 +51,8 @@ const quoted = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`
 function rule(run: Run, key: string): string {
   const command = `${quoted(process.execPath)} ${quoted(run.self)}`
   const tail = `--home ${quoted(flag(run, 'home'))} --key ${quoted(key)}`
-  const how = run.env.AGENTDECK_LESSONS
-    ? 'call save_lesson (one or two sentences: a trap, a command that works, a decision; not task status), or no_lesson with why there is nothing new (both are AgentDeck MCP tools)'
+  const how = run.env.AGENTDECK_LESSONS || run.argv.includes('--tools')
+    ? 'call save_lesson (one or two sentences: a trap, a command that works, a decision; not task status), or no_lesson with why there is nothing new (both are AgentDeck tools)'
     : `run  ${command} save ${tail} "ONE SENTENCE"  (a trap, a command that works, a decision; not task status), or  ${command} none ${tail} "why there is nothing new"`
   return `AgentDeck rule: after you change this repository, and before you end your turn, ${how}.`
 }
