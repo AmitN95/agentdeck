@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - **Session rows say their state in words** (Working, Needs you, Done, Stopped) under the title, which now has the whole
   width. The count beside the logo says how many need you.
