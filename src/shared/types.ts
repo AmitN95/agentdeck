@@ -1113,6 +1113,8 @@ export interface Api {
   addTeam(config: TeamConfig): Promise<TeamsView>
   /** Joins a team from an invite code (adk1_...). Joining the same server again updates that team. */
   joinTeam(code: string, user: string): Promise<TeamsView>
+  /** Joins (or signs in again to) a team server that has single sign-on; opens the browser. */
+  signInTeam(server: string): Promise<TeamsView>
   /** Leaves a team on this computer. Its sessions keep running and move to Personal. */
   leaveTeam(teamId: string): Promise<TeamsView>
   /** Your role and the team's name; null for Personal and for Supabase teams. */

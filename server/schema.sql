@@ -298,3 +298,18 @@ create table if not exists review_asks (
   created_at timestamptz not null default now()
 );
 create index if not exists review_asks_to on review_asks (to_id, created_at);
+
+-- Single sign-on: which member a person at the identity provider is, and their sign-ins, which run out.
+create table if not exists sso_members (
+  issuer    text not null,
+  subject   text not null,
+  member_id uuid not null references members (id) on delete cascade,
+  email     text not null,
+  primary key (issuer, subject)
+);
+create table if not exists sso_sessions (
+  token_hash    text primary key,
+  member_id     uuid not null references members (id) on delete cascade,
+  id_token_hash text not null unique,
+  expires_at    timestamptz not null
+);

@@ -13,6 +13,7 @@ import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mj
 import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
+import { sso } from './sso.mjs'
 import { badValue, downloadsAndRuns, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
@@ -266,6 +267,8 @@ export function teamServer({
   signIn = async () => null,
   keyStands = async () => true,
   hostMembers = false,
+  oidc = null,
+  oidcFetch,
   ticketsOnly = false,
   teamName = 'AgentDeck team',
   publicUrl,
@@ -315,6 +318,8 @@ export function teamServer({
     return meta
   }
 
+  const single = oidc && sso({ pool, config: oidc, HttpError, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
+
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
   async function identify(req, address) {
     const raw = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
@@ -333,6 +338,11 @@ export function teamServer({
     if (raw.startsWith(AGENT_PREFIX) || raw.startsWith(FEED_PREFIX)) return agent(raw)
     const { rows } = await pool.query('select id, name, role from members where token_hash = $1 and revoked_at is null', [sha256(raw)])
     if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id }
+    if (raw.startsWith('sso_')) {
+      const mine = await pool.query('select m.id, m.name, m.role, s.expires_at from sso_sessions s join members m on m.id = s.member_id where s.token_hash = $1 and m.revoked_at is null', [sha256(raw)])
+      const row = mine.rows[0]
+      if (row && row.expires_at.getTime() > Date.now()) return { role: row.role, name: row.name, id: row.id }
+    }
     const theirs = await signIn(raw)
     return theirs && { ...theirs, keyHash: sha256(raw) }
   }
@@ -950,6 +960,19 @@ export function teamServer({
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
+      // The two calls made before there is a token.
+      if (url.pathname === '/v1/sso') {
+        if (!single) return send(404, { error: 'this team has no single sign-on' })
+        if (req.method === 'GET') return send(200, { ...single.public(), team: teamName })
+        if (req.method !== 'POST') return { status: 405, headers: { allow: 'GET, POST' } }
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        try {
+          return send(200, { ...(await single.signIn((await body(req)).idToken)), team: teamName })
+        } catch (e) {
+          if (e.status === 401 || e.status === 403) await attempts.failed(address)
+          throw e
+        }
+      }
       if (url.pathname === '/mcp') {
         // Streamable HTTP without server-sent streams: POST in, JSON out. GET (a stream) is not offered.
         if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }

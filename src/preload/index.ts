@@ -15,6 +15,7 @@ const api: Api = {
   teams: () => ipcRenderer.invoke('team:list'),
   addTeam: (config) => ipcRenderer.invoke('team:add', config),
   joinTeam: (code, user) => ipcRenderer.invoke('team:join', code, user),
+  signInTeam: (server) => ipcRenderer.invoke('team:sso', server),
   leaveTeam: (id) => ipcRenderer.invoke('team:leave', id),
   teamInfo: (id) => ipcRenderer.invoke('team:info', id),
   members: (id) => ipcRenderer.invoke('team:members', id),

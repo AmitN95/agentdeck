@@ -112,3 +112,23 @@ it at an empty test server, never at your team's. It expects AgentDeck's own mem
 - If your tokens can end or be revoked, give `keyStands` too, so what was made with one ends with it.
 - The board page sends its own strict `content-security-policy`. If your service adds headers to every answer, keep these.
 - Backups are yours: `server/backup.sh` is for the Docker server.
+
+## Single sign-on
+
+Let teammates join with their company account (Google Workspace, Microsoft Entra ID, Okta, or any OpenID Connect provider) instead of passing invite codes around. It is off until you set it up.
+
+1. At your provider, register an app of the **desktop** (native) kind. It must allow the redirect address `http://127.0.0.1` on any port, with PKCE.
+2. Set these on the server and restart it:
+
+| Variable | Meaning |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer address, such as `https://accounts.google.com` or `https://login.microsoftonline.com/<tenant id>/v2.0`. |
+| `OIDC_CLIENT_ID` | The app's client id. |
+| `OIDC_CLIENT_SECRET` | Only if the provider requires one for desktop apps (Google does). The server hands it to anyone who asks, which is how desktop apps work: never use a web app's secret here. |
+| `OIDC_DOMAINS` | Required. Email domains that may join, separated by commas. |
+| `OIDC_SESSION_DAYS` | How long a sign-in lasts (default 30). |
+| `OIDC_TRUST_EMAIL` | `true` if your provider does not say `email_verified` (Entra ID does not). Only with a single-tenant issuer. |
+
+On D1 hosts, apply `server/migrations/d1/0003_sso.sql` first.
+
+**What it does.** The first sign-in makes a member; later ones find the same person by the provider's own id, not by email. Removing a member in AgentDeck cuts them off at once. Disabling them at the provider stops new sign-ins, and their current one runs out within `OIDC_SESSION_DAYS`. Invite codes keep working alongside it. Only connect to a server address your admin gave you.

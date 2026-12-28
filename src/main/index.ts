@@ -1,4 +1,5 @@
 import { writeWebSetup } from './webagent'
+import { safeServer, signIn } from './team/signin'
 import type { ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
@@ -1119,6 +1120,11 @@ ipcMain.handle('tools:remove', (_e, id: string) => finder.remove(String(id)))
 ipcMain.handle('team:list', () => teams.view())
 ipcMain.handle('team:add', async (_e, config) => (await teams.add(config), teamsChanged()))
 ipcMain.handle('team:join', async (_e, code: string, user: string) => (await teams.join(code, user), teamsChanged()))
+ipcMain.handle('team:sso', async (_e, server: string) => {
+  const got = await signIn(server, (url) => shell.openExternal(url))
+  await teams.add({ backend: 'selfhosted', url: safeServer(server), token: got.token, team: got.team, user: got.name })
+  return teamsChanged()
+})
 ipcMain.handle('team:leave', async (_e, id: string) => {
   // The team's lessons disappear from this computer: keep a private copy first (Settings → Lessons → Import restores it).
   if (teams.has(id) && id !== 'personal') await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch(() => undefined)

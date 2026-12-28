@@ -9,7 +9,7 @@ import { ConfirmDialog } from './Confirm'
 import type { Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
 
 type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
-type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string } | { name: 'join' } | { name: 'create'; where?: Where } | { name: 'manual' }
+type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
 
 /** Your teams: see each one, add more (join with an invite code or create one), invite and remove people. */
 export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?: Screen }) {
@@ -36,6 +36,7 @@ export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?
         {screen.name === 'add' && <Start onPick={setScreen} />}
         {screen.name === 'team' && team && <Connected team={team} onLeave={done} />}
         {screen.name === 'join' && <Join user={view.user} onJoined={done} />}
+        {screen.name === 'sso' && <CompanySignIn onJoined={done} />}
         {screen.name === 'create' && <Create user={view.user} where={screen.where} onPick={(w) => setScreen({ name: 'create', where: w })} onDone={done} />}
         {screen.name === 'manual' && <Manual config={{ backend: 'selfhosted', user: view.user }} onSaved={done} />}
         <div className="row end">
@@ -92,8 +93,39 @@ function Start({ onPick }: { onPick: (s: Screen) => void }) {
           <span className="muted">Set up a server for your team, then invite people</span>
         </button>
       </div>
+      <button className="link" onClick={() => onPick({ name: 'sso' })}>Sign in with your company account</button>
       <button className="link" onClick={() => onPick({ name: 'manual' })}>Connect with a URL and token instead</button>
     </>
+  )
+}
+
+export function CompanySignIn({ onJoined }: { onJoined: () => void }) {
+  const [server, setServer] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await window.api.signInTeam(server)
+      onJoined()
+    } catch (e) {
+      setError(cleanError(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={(e) => (e.preventDefault(), void go())}>
+      <h2>Sign in to your team</h2>
+      <label htmlFor="sso-server">Team server address</label>
+      <input id="sso-server" autoFocus value={server} onChange={(e) => setServer(e.target.value)} placeholder="https://team.example.com" />
+      <p className="muted">Your browser opens to sign you in with your company account. Ask your admin for the address.</p>
+      {busy && <p className="muted" role="status">Waiting for you to finish in the browser…</p>}
+      {error && <div className="error">{error}</div>}
+      <div className="row end">
+        <button className="primary" disabled={busy || !server.trim()}>Sign in</button>
+      </div>
+    </form>
   )
 }
 

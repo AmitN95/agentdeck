@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Single sign-on** (OpenID Connect) for self-hosted team servers, off until set up: teammates sign in with their company account instead of passing invite codes.
 - **Export the team’s activity** (admins, self-hosted team servers): work, pull requests and lesson decisions as a CSV file.
 - **One “Needs you” list for all your teams:** work plans waiting for your answer are listed with your waiting sessions, each with its team.
 - **Ask a teammate to review** a session's pull request (self-hosted team servers; update the server). It appears on their Overview with a notification.

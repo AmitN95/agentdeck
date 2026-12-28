@@ -27,6 +27,12 @@ services:
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
       SLACK_DIGEST_HOUR: ${SLACK_DIGEST_HOUR:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_DOMAINS: ${OIDC_DOMAINS:-}
+      OIDC_SESSION_DAYS: ${OIDC_SESSION_DAYS:-}
+      OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL:-}
       PORT: 8787
     ports:
       # BIND=127.0.0.1 (default): this computer only. BIND=0.0.0.0: teammates on the network too, over plain HTTP,
