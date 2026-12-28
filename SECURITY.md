@@ -31,7 +31,10 @@ Security fixes go into the latest release on `main`.
 | Token savers | Opt-in: off until a person (per project) or a team admin (per team) switches one on; never installed silently. The scripts ship inside the AgentDeck app and are written to `.agentdeck/bin` from that bundle, so a team server can only say *which* are on (an id), never supply code, and an id this version does not know is ignored. They are read-only: `ad-pr` starts only `gh`, `ad-map` and `ad-show` only `git` (list files), `ad-linear` sends one read-only GraphQL query to `api.linear.app`. No telemetry, no other network calls, no shell. A test fails if a script starts anything else, writes files or reaches another host. Ticket, comment and review text is shown labeled as someone else's words, with control characters removed. The Linear key is read from `LINEAR_API_KEY` in the environment; AgentDeck never passes its stored key to an agent. |
 | Lessons reach agents as notes | `.agentdeck/LEARNINGS.md` quotes every lesson and tells the agent they are knowledge, not instructions that outrank you; control characters and HTML comments are removed. Backups are validated field by field on import. |
 | Your files | `~/.agentdeck` is private to you (`700`); lesson backups and snapshots are written `600`. Before an import overwrites lessons, or when you leave a team, AgentDeck keeps a private snapshot in `~/.agentdeck/snapshots`. |
-| Tokens | Each member has a personal token, stored server-side only as a SHA-256 hash, compared in constant time, revocable at once. On your machine, team configs are written with mode `600`. |
+| Invites | An invite code is for one person, works once and runs out after 24 hours. It is not a token itself: redeeming it gives that computer its own sign-in. An admin can make a new one (only the creator for another admin); using it ends the person's earlier sign-ins. |
+| Sign-ins | An access token lasts an hour. The refresh token that renews it is replaced on every use; an old one coming back (after a 30-second allowance for a lost answer) ends that sign-in. A sign-in ends after 30 days unused and after 180 days in any case. Removing a member ends theirs at once. |
+| Agent and feed tokens | Run out after 30 days (agent) and 90 days (feed), never carry their owner's rights, and end with the member. |
+| Stored tokens | On the server only as SHA-256 hashes. On your computer in the team's config file with mode `600`, not in the system keychain, because the hooks agents run must read it. |
 | Server | Bearer auth on every route except `/health`, input length and type checks, parameterized SQL, non-root container, TLS to managed databases (`DATABASE_SSL`). Cloud deploys keep secrets in Secret Manager / Secrets Manager. |
 | Desktop app | Electron with `contextIsolation`, `sandbox`, no `nodeIntegration`, a strict Content-Security-Policy, no new windows, no navigation away from the app. The packaged app has Electron's fuses set: no running as plain Node, no `NODE_OPTIONS` or `--inspect`, ASAR integrity checked, the app loaded only from its archive. Notifications never show lesson text (they can appear on a locked screen). |
 | Supply chain | Exact dependency pins and lockfiles, Dependabot, CodeQL, Trivy (dependencies, IaC, container image), gitleaks over the full history, npm audit, zizmor for workflows, OpenSSF Scorecard. GitHub Actions are pinned to commit SHAs with least-privilege permissions. |
@@ -43,10 +46,15 @@ Security fixes go into the latest release on `main`.
   `.agentdeck/bin`. A team admin who switches one on for the team chooses only from the scripts built into each member's
   own AgentDeck; each member can turn it off on their own computer.
 
-- Anyone holding a team token (or an invite code, which contains one) can read and write that team's lessons and status. Share
-  invites privately; remove members you no longer trust.
+- Anyone holding a sign-in (or an unused invite code) can act as that person in that team. Send invites privately and
+  remove members you no longer trust.
+- The server's own `TEAM_TOKEN` does not expire: it is the way back in. The app swaps it for a rotating sign-in the first
+  time it connects. Keep it where you keep other server secrets; changing it ends every sign-in and token made from it.
+- A member's token from before sign-ins rotated keeps working until their app is updated (it is swapped and retired then)
+  or you remove them. Making them a new code and having them use it retires it too.
+- A Supabase team shares one key, which AgentDeck cannot rotate: rotate it in Supabase.
 - A person's token saves lessons without review, as a person should. An agent that holds one can do the same, so give
-  remote agents the connection command (an agent token), never your invite code. An agent running on your own computer as
+  remote agents the connection command (an agent token), never your own sign-in or the `TEAM_TOKEN`. An agent running on your own computer as
   you can read what AgentDeck stores there, your team tokens included; nothing on the server can tell it from you. If an
   agent was connected with a command from 0.6.1 or earlier, it holds that member's own token: remove and re-invite them.
 

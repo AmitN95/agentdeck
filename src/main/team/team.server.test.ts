@@ -149,9 +149,12 @@ describe('Team with a team server', () => {
     await new Team(home()).setRole('x', 'admin')
   })
 
-  it('gives remote agents the MCP address and the token', () => {
+  it('gives remote agents the MCP address, and your token only where sign-ins do not rotate', () => {
     expect(joined().mcpEndpoint()).toMatchObject({ token: 'good-token' })
     expect(joined().mcpEndpoint()!.url).toMatch(/\/mcp$/)
+    const rotating = joined()
+    rotating.config.refreshToken = 'rt_x'
+    expect(rotating.mcpEndpoint()!.token).toBe('')
     expect(new Team(home()).mcpEndpoint()).toBeNull()
   })
 

@@ -105,7 +105,7 @@ describe('single sign-on', () => {
     const { token } = await (await call('/v1/sso', undefined, { idToken: idToken() })).json()
     const agent = (await (await call('/v1/agent-token', token, { name: 'ci' })).json()).token
     expect((await call('/v1/claims?repo=r', agent)).status).toBe(200)
-    db.exec("update sso_sessions set expires_at = '2000-01-01T00:00:00.000Z'")
+    db.exec("update sessions set expires_at = '2000-01-01T00:00:00.000Z'")
     expect((await call('/v1/claims?repo=r', agent)).status).toBe(401)
     expect((await call('/v1/whoami', token)).status).toBe(401)
   })

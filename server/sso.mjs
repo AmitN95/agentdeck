@@ -21,7 +21,7 @@ export function ssoSettings(env) {
 
 const part = (s) => JSON.parse(Buffer.from(s, 'base64url').toString('utf8'))
 
-export function sso({ pool, config, HttpError, fetch: get = fetch, now = Date.now }) {
+export function sso({ pool, config, HttpError, signIns, fetch: get = fetch, now = Date.now }) {
   let keys = []
   let fetched = 0
 
@@ -80,7 +80,7 @@ export function sso({ pool, config, HttpError, fetch: get = fetch, now = Date.no
     async signIn(idToken) {
       const claims = await claimsOf(idToken)
       // One ID token, one sign-in: a copy of it is worth nothing afterwards.
-      const used = await pool.query('select token_hash from sso_sessions where id_token_hash = $1', [sha256(idToken)])
+      const used = await pool.query('select id from sessions where id_token_hash = $1', [sha256(idToken)])
       if (used.rows.length) throw new HttpError(401, 'sign-in refused: already used, try again')
       const name = String(claims.name || claims.email).slice(0, 200)
       // A person is who the provider says they are (issuer and subject), not their email, which can be handed on.
@@ -89,7 +89,7 @@ export function sso({ pool, config, HttpError, fetch: get = fetch, now = Date.no
       if (member?.revoked_at) throw new HttpError(403, 'an admin removed you from this team')
       if (!member) {
         member = { id: randomUUID(), name }
-        // Their members row has a token nobody holds; they come in through sso_sessions.
+        // Their members row has a token nobody holds; they come in through a sign-in.
         await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [member.id, name, sha256(randomBytes(32).toString('hex'))])
         try {
           await pool.query('insert into sso_members (issuer, subject, member_id, email) values ($1, $2, $3, $4)', [claims.iss, claims.sub, member.id, claims.email])
@@ -99,10 +99,8 @@ export function sso({ pool, config, HttpError, fetch: get = fetch, now = Date.no
           throw new HttpError(409, 'sign-in refused: another sign-in was in progress, try again')
         }
       }
-      const token = `sso_${randomBytes(24).toString('base64url')}`
-      await pool.query('delete from sso_sessions where expires_at < $1', [new Date(now()).toISOString()])
-      await pool.query('insert into sso_sessions (token_hash, member_id, id_token_hash, expires_at) values ($1, $2, $3, $4)', [sha256(token), member.id, sha256(idToken), new Date(now() + config.days * DAY).toISOString()])
-      return { token, name: member.name }
+      const pair = await signIns.open({ memberId: member.id, maxMs: config.days * DAY, idTokenHash: sha256(idToken) })
+      return { ...pair, name: member.name }
     }
   }
 }

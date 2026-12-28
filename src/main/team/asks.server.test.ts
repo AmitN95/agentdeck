@@ -8,13 +8,17 @@ import { d1 } from '../../../server/d1.mjs'
 // @ts-expect-error: a test helper in plain JavaScript
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
 
+import { join } from './test/join'
+
 const OWNER = 'o'.repeat(40)
 
 function team() {
   const server = teamServer({ pool: d1(openD1()), adminTokens: [OWNER] })
   return async (method: string, path: string, body?: unknown, token = OWNER) => {
     const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), { address: '192.0.2.1' })
-    return { status: r.status, body: await r.json() }
+    const out = await r.json()
+    if (path === '/v1/members' && method === 'POST' && out.token) out.token = await join(server, out.token)
+    return { status: r.status, body: out }
   }
 }
 
@@ -49,7 +53,7 @@ describe('asking a teammate to review', () => {
     const server = teamServer({ pool: d1(openD1()), adminTokens: [OWNER] })
     vi.stubGlobal('fetch', (url: string, init: RequestInit) => server.fetch(new Request(url, init), { address: '192.0.2.1' }))
     const owner = new SelfHostedBackend('https://team.test', OWNER)
-    const { token } = await owner.createMember('Omer')
+    const token = await join(server, (await owner.createMember('Omer')).token)
     const omer = new SelfHostedBackend('https://team.test', token)
     const [admin] = await omer.teammates()
     await omer.askReview({ to: admin.id, repo: 'r', pr: 'https://x.test/1', title: 't' })

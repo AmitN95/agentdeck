@@ -1127,7 +1127,7 @@ ipcMain.handle('team:add', async (_e, config) => (await teams.add(config), teams
 ipcMain.handle('team:join', async (_e, code: string, user: string) => (await teams.join(code, user), teamsChanged()))
 ipcMain.handle('team:sso', async (_e, server: string) => {
   const got = await signIn(server, (url) => shell.openExternal(url))
-  await teams.add({ backend: 'selfhosted', url: safeServer(server), token: got.token, team: got.team, user: got.name })
+  await teams.add({ backend: 'selfhosted', url: safeServer(server), token: got.token, refreshToken: got.refreshToken, expiresAt: got.expiresIn ? Date.now() + got.expiresIn * 1000 : undefined, team: got.team, user: got.name })
   return teamsChanged()
 })
 ipcMain.handle('team:leave', async (_e, id: string) => {
@@ -1203,6 +1203,7 @@ ipcMain.handle('team:repos', (_e, id: string) => teams.get(id).refreshRules(0))
 ipcMain.handle('team:repos:add', (_e, id: string, pattern: string) => teams.get(id).addRepoRule(String(pattern).slice(0, 300)))
 ipcMain.handle('team:repos:remove', (_e, id: string, pattern: string) => teams.get(id).removeRepoRule(String(pattern).slice(0, 300)))
 ipcMain.handle('team:invite', (_e, id: string, name: string) => teams.get(id).invite(name))
+ipcMain.handle('team:reinvite', (_e, id: string, memberId: string) => teams.get(id).reinvite(String(memberId)))
 ipcMain.handle('team:revoke', (_e, id: string, memberId: string) => teams.get(id).revoke(memberId))
 ipcMain.handle('team:role', (_e, id: string, memberId: string, role: string) =>
   teams.get(id).setRole(String(memberId), role === 'admin' ? 'admin' : 'member')

@@ -7,6 +7,8 @@ import { createServer } from 'node:http'
  * the team server, which checks it and answers with your own sign-in.
  */
 export interface SignedIn {
+  refreshToken?: string
+  expiresIn?: number
   token: string
   name: string
   team: string

@@ -307,9 +307,23 @@ create table if not exists sso_members (
   email     text not null,
   primary key (issuer, subject)
 );
-create table if not exists sso_sessions (
-  token_hash    text primary key,
-  member_id     uuid not null references members (id) on delete cascade,
-  id_token_hash text not null unique,
-  expires_at    timestamptz not null
+-- Sign-ins (see sessions.mjs): a short access token and a refresh token that is replaced on every use. Only hashes.
+create table if not exists sessions (
+  id                uuid primary key,
+  member_id         uuid references members (id) on delete cascade,
+  admin_hash        text,
+  access_hash       text not null unique,
+  access_expires_at timestamptz not null,
+  refresh_hash      text not null,
+  previous_hash     text,
+  rotated_at        timestamptz,
+  expires_at        timestamptz not null,
+  ends_at           timestamptz not null,
+  id_token_hash     text unique
+);
+-- One-time invite codes.
+create table if not exists invites (
+  token_hash text primary key,
+  member_id  uuid not null references members (id) on delete cascade,
+  expires_at timestamptz not null
 );

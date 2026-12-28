@@ -14,16 +14,18 @@ import { SelfHostedBackend } from './selfhosted'
 import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
+import { Credentials, type CredentialStore } from './credentials'
 
-export function makeBackend(config: TeamConfig, home: string): TeamBackend {
+export function makeBackend(config: TeamConfig, home: string, store?: CredentialStore): TeamBackend {
   if (config.backend === 'local') return new LocalBackend(home)
   if (!config.url || !config.token) throw new Error('A URL and a token are required')
   if (config.backend === 'cloud') return new CloudBackend(config.url, config.token)
+  const auth = store ? new Credentials(config, store) : config.token
   if (config.ssh) {
     const tunnel = new SshTunnel(config.ssh)
-    return new SelfHostedBackend(() => tunnel.url(), config.token, 'selfhosted', () => tunnel.close())
+    return new SelfHostedBackend(() => tunnel.url(), auth, 'selfhosted', () => tunnel.close())
   }
-  return new SelfHostedBackend(config.url, config.token, config.backend)
+  return new SelfHostedBackend(config.url, auth, config.backend)
 }
 
 const OLD_LIMIT = 'this team server still limits suggestions per day: update the server'
@@ -80,11 +82,33 @@ export class Team {
     mkdirSync(this.cacheDir, { recursive: true })
     this.config = this.readConfig()
     try {
-      this.backend = makeBackend(this.config, home)
+      this.backend = makeBackend(this.config, home, this.store(this.config))
     } catch (e) {
       this.lastError = (e as Error).message
       this.backend = new LocalBackend(home)
     }
+  }
+
+  /** Where a team's rotating sign-in is kept: in its config file, once that config is the saved one. */
+  private store(config: TeamConfig): CredentialStore {
+    return {
+      lockFile: `${this.configFile}.lock`,
+      saved: () => {
+        if (this.config !== config) return null
+        const saved = this.readConfig()
+        return saved.url === config.url ? saved : null
+      },
+      save: () => {
+        if (this.config === config) this.writeConfig()
+      }
+    }
+  }
+
+  private writeConfig(): void {
+    writeWhole(this.configFile, JSON.stringify(this.config, null, 2), 0o600)
+    // A copy of an older token is not something to keep.
+    rmSync(`${this.configFile}.bak`, { force: true })
+    chmodSync(this.configFile, 0o600) // holds the token
   }
 
   private readConfig(): TeamConfig {
@@ -98,16 +122,14 @@ export class Team {
   }
 
   async setConfig(config: TeamConfig): Promise<TeamStatus> {
-    const backend = makeBackend(config, this.home)
+    mkdirSync(this.dir, { recursive: true })
+    const backend = makeBackend(config, this.home, this.store(config))
     await backend.check()
     const old = this.backend
     this.config = config
     if (this.backend !== backend) this.backend.close?.()
     this.backend = backend
-    writeWhole(this.configFile, JSON.stringify(config, null, 2), 0o600)
-    // A copy of the previous team's token is not something to keep.
-    rmSync(`${this.configFile}.bak`, { force: true })
-    chmodSync(this.configFile, 0o600) // holds the token
+    this.writeConfig()
     this.lastError = undefined
     if (old.kind !== backend.kind) this.published.clear()
     this.reported.clear()
@@ -154,16 +176,30 @@ export class Team {
 
   /** Creates a member on the server and returns the invite code that lets them in. */
   async invite(name: string): Promise<string> {
+    const s = this.inviting()
+    return this.codeFor((await s.createMember(name)).token)
+  }
+
+  /** A new one-time code for someone already in the team: a new computer, or a sign-in that lapsed. */
+  async reinvite(memberId: string): Promise<string> {
+    return this.codeFor((await this.inviting().reinvite(memberId)).token)
+  }
+
+  private inviting(): SelfHostedBackend {
     const s = this.server()
     if (!s || !this.config.url) throw new Error('Invites need a team server (on this computer, Google Cloud or AWS)')
-    const m = await s.createMember(name)
+    return s
+  }
+
+  private async codeFor(token: string): Promise<string> {
+    const s = this.inviting()
     const team = (await s.whoami()).team
     if (this.config.ssh) {
       // Teammates reach the server through their own SSH login to the same computer.
       const { host, port, remotePort } = this.config.ssh
-      return encodeInvite({ url: this.config.url, token: m.token, kind: s.kind, team, ssh: { host: host.replace(/^.*@/, ''), port, remotePort } })
+      return encodeInvite({ url: this.config.url!, token, kind: s.kind, team, ssh: { host: host.replace(/^.*@/, ''), port, remotePort } })
     }
-    return encodeInvite({ url: await this.reachableUrl(), token: m.token, kind: s.kind, team })
+    return encodeInvite({ url: await this.reachableUrl(), token, kind: s.kind, team })
   }
 
   /**
@@ -179,11 +215,14 @@ export class Team {
     return up ? shared : url
   }
 
-  /** Where remote agents connect over MCP, with your token. Only team servers have it (not Supabase or Personal). */
+  /**
+   * Where remote agents connect over MCP. `token` is yours only on a server without rotating sign-ins; otherwise it is
+   * empty and the agent gets one of its own (agentToken), which is made only when you ask for the commands.
+   */
   mcpEndpoint(): { url: string; token: string } | null {
     // A server behind SSH has no address remote agents could use.
     if (!this.server() || !this.config.url || !this.config.token || this.config.ssh) return null
-    return { url: `${shareableUrl(this.config.url)}/mcp`, token: this.config.token }
+    return { url: `${shareableUrl(this.config.url)}/mcp`, token: this.config.refreshToken ? '' : this.config.token }
   }
 
   /** A token for a remote agent: your name without your rights. Null when the server is too old to make one. */

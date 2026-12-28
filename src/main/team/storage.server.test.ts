@@ -10,6 +10,7 @@ import { d1, DOCUMENTS, renamed, TIMES, toSqlite } from '../../../server/d1.mjs'
 import { migrations, openD1 } from '../../../scripts/team-test/d1.mjs'
 
 const SERVER = join(import.meta.dirname, '../../../server')
+import { join as redeem } from './test/join'
 const OWNER = 'owner-token-0123456789'
 
 /** Every table in schema.sql with its columns and their types, later `add column` lines included. */
@@ -26,7 +27,9 @@ const team = (options: object = {}, db = openD1()) => {
   const server = teamServer({ pool: d1(db), adminTokens: [OWNER], ...options })
   const call = async (method: string, path: string, body?: unknown, token = OWNER) => {
     const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), { address: '192.0.2.1' })
-    return { status: r.status, body: await r.json() }
+    const out = await r.json()
+    if (path === '/v1/members' && method === 'POST' && out.token) out.token = await redeem(server, out.token)
+    return { status: r.status, body: out }
   }
   return { server, call, db }
 }
@@ -78,7 +81,7 @@ describe('D1 storage', () => {
       const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }))
       return { status: r.status, body: await r.json() }
     }
-    const { token } = (await call('/v1/members', OWNER, { name: 'Rowan' })).body
+    const token = await redeem(server, (await call('/v1/members', OWNER, { name: 'Rowan' })).body.token)
     const agent = (await call('/v1/agent-token', token, {})).body.token
     expect((await call('/v1/whoami', token)).body.name).toBe('Rowan')
     expect((await call('/v1/claims', agent)).status).toBe(200)

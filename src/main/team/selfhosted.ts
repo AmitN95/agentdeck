@@ -18,7 +18,8 @@ export class SelfHostedBackend implements TeamBackend {
   /** url: the server's address, or a function that opens a way to it first (an SSH tunnel) and returns it. */
   constructor(
     private url: string | (() => Promise<string>),
-    private token: string,
+    /** A token, or what keeps a rotating sign-in current (credentials.ts). */
+    private auth: string | { token(base: string, rejected?: string): Promise<string> },
     readonly kind: 'selfhosted' | 'gcp' | 'aws' | 'railway' = 'selfhosted',
     private onClose?: () => void
   ) {}
@@ -32,11 +33,24 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   private async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    return http<T>((await this.base()) + path, {
-      method,
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    })
+    const base = await this.base()
+    const send = (token: string) =>
+      http<T>(base + path, {
+        method,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      })
+    if (typeof this.auth === 'string') return send(this.auth)
+    const token = await this.auth.token(base)
+    try {
+      return await send(token)
+    } catch (e) {
+      // The server refused it before its time (ended, or another computer rotated it): get a new one once.
+      if (!/answered 401/.test((e as Error).message)) throw e
+      const next = await this.auth.token(base, token)
+      if (next === token) throw e
+      return send(next)
+    }
   }
 
   async check(): Promise<void> {
@@ -53,6 +67,10 @@ export class SelfHostedBackend implements TeamBackend {
 
   createMember(name: string): Promise<{ id: string; name: string; token: string }> {
     return this.call('/v1/members', 'POST', { name })
+  }
+
+  reinvite(id: string): Promise<{ id: string; name: string; token: string }> {
+    return this.call('/v1/members/invite', 'POST', { id })
   }
 
   /** The team's whole history of work, page by page. */

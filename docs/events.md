@@ -20,7 +20,7 @@ curl -X POST "$AGENTDECK_URL/v1/feed-token" -H "Authorization: Bearer $ADMIN_TOK
 curl -X DELETE "$AGENTDECK_URL/v1/feed-token" -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
-Like agent tokens, it stops working when the member who made it is removed, or the admin token it was made with is changed.
+It runs out after 90 days (`FEED_TOKEN_DAYS`). Like agent tokens, it also stops working when the member who made it is removed, or the admin token it was made with is changed.
 
 ## Events
 

@@ -2,6 +2,7 @@
 // Env: DATABASE_URL, TEAM_TOKEN (admin token(s), comma-separated), TEAM_NAME (shown in the app), PORT (default 8787), DATABASE_SSL, DATABASE_POOL.
 // What it does is in core.mjs; this file only gives it a database, a port and its settings.
 import { ssoSettings } from './sso.mjs'
+import { lifetimes } from './sessions.mjs'
 import { readFileSync } from 'node:fs'
 import { teamServer } from './core.mjs'
 import { boardPages, listen } from './http.mjs'
@@ -26,6 +27,7 @@ const team = teamServer({
   pool,
   adminTokens,
   oidc,
+  life: lifetimes(process.env),
   teamName: process.env.TEAM_NAME,
   publicUrl: process.env.PUBLIC_URL,
   kind: process.env.AGENTDECK_KIND,

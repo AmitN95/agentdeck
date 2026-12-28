@@ -1377,3 +1377,24 @@ li.not_checked .run-mark { color: var(--t-amber); }
   .app.with-panel .split.on, .app.with-panel .main > .dash { padding-inline-end: 308px; }
 }
 .queue-pop:focus { outline: none; }
+
+/* The team window: teams and sections on the left, one section on the right. */
+.modal.wide.team-window { width: min(820px, calc(100vw - 48px)); height: min(600px, calc(100vh - 48px)); padding: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: hidden; }
+.team-nav { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; border-inline-end: 1px solid var(--line); overflow-y: auto; }
+.team-nav button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: start; border-color: transparent; background: none; box-shadow: none; flex: none; }
+.team-nav button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-nav button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.team-nav button[aria-current] { border-color: var(--line-strong); font-weight: 600; }
+.team-nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.team-nav .team-add { margin-top: auto; }
+.team-main { overflow-y: auto; padding: 18px 22px 22px; min-width: 0; }
+.team-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.team-head > div { flex: 1; min-width: 0; }
+.team-head h2 { margin: 0 0 2px; }
+.team-head p { margin: 0; }
+.team-head button { display: flex; align-items: center; gap: 6px; flex: none; }
+.team-doing { display: block; }
+.member-menu { position: relative; justify-self: end; }
+.member-menu summary { list-style: none; cursor: pointer; padding: 2px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.member-menu summary::-webkit-details-marker { display: none; }
+.member-menu > div { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 3; display: flex; flex-direction: column; gap: 4px; min-width: 150px; padding: 6px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--panel-shadow); }

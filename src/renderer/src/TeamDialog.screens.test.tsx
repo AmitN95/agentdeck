@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, beforeEach } from 'vitest'
 import type { TeamSummary, TeamsView } from '../../shared/types'
 import { stubApi } from './test/dom'
 import { TeamDialog } from './TeamDialog'
@@ -11,6 +11,8 @@ const acme = { id: 't1', name: 'Acme', backend: 'selfhosted', user: 'Amit', ok: 
 const view = { user: 'Amit', teams: [personal, acme] } as TeamsView
 const pre = { docker: true, dockerRunning: true, terraform: false, gcloud: false, aws: false, railway: false, node: true }
 
+let at: 'now' | 'people' | 'rules' | 'setup' | undefined
+beforeEach(() => void (at = undefined))
 const open = (api: Record<string, unknown> = {}, initial?: Parameters<typeof TeamDialog>[0]['initial']) => {
   const calls = stubApi({
     teams: vi.fn(() => Promise.resolve(view)),
@@ -20,7 +22,7 @@ const open = (api: Record<string, unknown> = {}, initial?: Parameters<typeof Tea
     ...api
   })
   const onClose = vi.fn()
-  render(<TeamDialog onClose={onClose} initial={initial} />)
+  render(<TeamDialog onClose={onClose} initial={at && (!initial || initial.name === 'team') ? { name: 'team', id: 't1', section: at } : initial} />)
   return { calls, onClose }
 }
 const click = (name: string | RegExp) => userEvent.click(screen.getByRole('button', { name }))
@@ -28,24 +30,65 @@ const click = (name: string | RegExp) => userEvent.click(screen.getByRole('butto
 describe('Team dialog: adding a team', () => {
   it('walks Your teams → Add a team → Join, and closes', async () => {
     const { onClose } = open()
-    await screen.findByText('Your teams')
-    await click('+ Add a team')
+    await screen.findByRole('navigation', { name: 'Teams and sections' })
+    await click('Add a team')
     expect(screen.getByRole('heading', { name: 'Add a team' })).toBeTruthy()
     await click(/Join a team/)
     expect(screen.getByRole('heading', { name: 'Join a team' })).toBeTruthy()
     await click('← Back')
     expect(screen.getByRole('heading', { name: 'Add a team' })).toBeTruthy()
     await click('← Back')
-    expect(screen.getByText('Your teams')).toBeTruthy()
+    expect(screen.getByRole('navigation', { name: 'Teams and sections' })).toBeTruthy()
     await click('Close')
     expect(onClose).toHaveBeenCalled()
   })
 
-  it('Personal cannot be opened; a team opens its screen', async () => {
-    open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'member', owner: false, name: 'Amit', team: 'Acme' })), repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)) })
-    await screen.findByText('Your teams')
-    await userEvent.click(screen.getByText('Acme').closest('button')!)
+  it('opens on a team you share with; Personal is not one, and each section is a click away', async () => {
+    open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'member', owner: false, name: 'Amit', team: 'Acme' })), teamPresence: vi.fn(() => Promise.resolve([{ id: 'p', teamId: 't1', user: 'Dana', repo: 'acme/shop', title: 'Coupons', status: 'running' }])), reviewAsks: vi.fn(() => Promise.resolve([{ id: 'a', teamId: 't1', from: 'Omer', title: 'Fix tax', pr: 'https://x.test/1' }])), reviewDone: vi.fn(() => Promise.resolve()) })
+    expect(await screen.findByText('Dana')).toBeTruthy()
+    expect(screen.getByText('Working')).toBeTruthy()
+    expect(screen.queryByText('Personal')).toBeNull()
+    await click('Done')
+    expect(screen.queryByText('Fix tax')).toBeNull()
+    await click('People')
     expect(await screen.findByText(/Ask your team admin/)).toBeTruthy()
+  })
+
+  it('shows who has not used their invite, and makes a new code for them', async () => {
+    at = 'people'
+    const reinviteMember = vi.fn(() => Promise.resolve('adk1_x'))
+    const member = (id: string, name: string, inviteExpires?: string) => ({ id, name, role: 'member', createdAt: '2026-12-01', revoked: false, inviteExpires })
+    open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: 'Acme', features: ['sessions'] })), members: vi.fn(() => Promise.resolve([member('1', 'Dana', '2999-01-01'), member('2', 'Omer', '2000-01-01')])), reinviteMember })
+    expect(await screen.findByText('Invite not used yet')).toBeTruthy()
+    expect(screen.getByText('Invite expired')).toBeTruthy()
+    const menu = screen.getByLabelText('Actions for Dana')
+    await userEvent.click(menu)
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect((menu.closest('details') as HTMLDetailsElement).open).toBe(false)
+    await userEvent.click(screen.getAllByRole('button', { name: 'New code' })[0])
+    expect(reinviteMember).toHaveBeenCalledWith('t1', '1')
+    expect(await screen.findByText(/Code for Dana/)).toBeTruthy()
+  })
+
+  it('switches team and section from the side, and Escape closes the window at once', async () => {
+    const beta = { ...acme, id: 't2', name: 'Beta' }
+    const { onClose } = open({ teams: vi.fn(() => Promise.resolve({ ...view, teams: [personal, acme, beta] })), teamInfo: vi.fn((id: string) => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: id === 't2' ? 'Beta Co' : 'Acme Co' })), members: vi.fn(() => Promise.resolve([])) })
+    expect(await screen.findByRole('heading', { name: 'Acme Co' })).toBeTruthy()
+    await click('Beta')
+    expect(await screen.findByRole('heading', { name: 'Beta Co' })).toBeTruthy()
+    await click('Invite')
+    expect(screen.getByPlaceholderText('Their name')).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('with no team yet, offers to add one and names the company sign-in', async () => {
+    const { onClose } = open({ teams: vi.fn(() => Promise.resolve({ ...view, teams: [personal] })) })
+    expect(await screen.findByRole('heading', { name: 'Add a team' })).toBeTruthy()
+    await click('Sign in with your company account')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalled()
   })
 
   describe('join with an invite code', () => {
@@ -60,7 +103,7 @@ describe('Team dialog: adding a team', () => {
       await userEvent.type(screen.getAllByRole('textbox')[1], 'Dana')
       await userEvent.click(join)
       expect(calls.joinTeam).toHaveBeenCalledWith('adk1_abc', 'Dana')
-      expect(await screen.findByText('Your teams')).toBeTruthy()
+      expect(await screen.findByRole('navigation', { name: 'Teams and sections' })).toBeTruthy()
     })
 
     it('shows why a code was refused (a damaged one, a wrong token) and lets the person retry', async () => {
@@ -118,7 +161,7 @@ describe('Team dialog: creating a team', () => {
     await userEvent.click(screen.getByRole('checkbox'))
     await click('Start team server')
     expect(calls.setupLocalServer).toHaveBeenCalledWith('My team', 'Amit', true)
-    expect(await screen.findByText('Your teams')).toBeTruthy()
+    expect(await screen.findByRole('navigation', { name: 'Teams and sections' })).toBeTruthy()
     await click('Close')
   })
 
@@ -181,6 +224,7 @@ describe('Team dialog: creating a team', () => {
 })
 
 describe('Team screen: repositories and remote agents', () => {
+  beforeEach(() => void (at = 'rules'))
   const team = (api: Record<string, unknown>) =>
     open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: 'Acme' })), members: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)), ...api }, { name: 'team', id: 't1' })
 
@@ -249,6 +293,7 @@ describe('Team screen: repositories and remote agents', () => {
   })
 
   it('shows the commands for connecting a remote agent only when asked', async () => {
+    at = 'setup'
     team({ repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve({ url: 'https://t.example.com/mcp', token: 'tok' })) })
     expect(screen.queryByText(/claude mcp add/)).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'Show how to connect' }))
@@ -257,6 +302,7 @@ describe('Team screen: repositories and remote agents', () => {
   })
 
   it('a Supabase team shows its shared invite code on request', async () => {
+    at = 'people'
     const sup = { ...acme, backend: 'cloud' } as TeamSummary
     open({ teams: vi.fn(() => Promise.resolve({ ...view, teams: [personal, sup] })), teamInfo: vi.fn(() => Promise.resolve(null)), shareCode: vi.fn(() => Promise.resolve('adk1_shared')), mcpEndpoint: vi.fn(() => Promise.resolve(null)) }, { name: 'team', id: 't1' })
     await userEvent.click(await screen.findByRole('button', { name: 'Show invite code' }))
@@ -275,8 +321,8 @@ describe('Team screen: repositories and remote agents', () => {
 describe('Team dialog: small paths', () => {
   it('Add a team → Create a team → pick a home → name and edit the fields', async () => {
     const { calls } = open({ setupLocalServer: vi.fn(() => Promise.resolve()) })
-    await screen.findByText('Your teams')
-    await click('+ Add a team')
+    await screen.findByRole('navigation', { name: 'Teams and sections' })
+    await click('Add a team')
     await click(/Create a team/)
     await userEvent.click(await screen.findByText('This computer'))
     await waitFor(() => expect((screen.getByRole('button', { name: 'Start team server' }) as HTMLButtonElement).disabled).toBe(false))
@@ -291,8 +337,8 @@ describe('Team dialog: small paths', () => {
 
   it('Add a team → connect with a URL and token instead; edits the name', async () => {
     const { calls } = open({ addTeam: vi.fn(() => Promise.resolve()) })
-    await screen.findByText('Your teams')
-    await click('+ Add a team')
+    await screen.findByRole('navigation', { name: 'Teams and sections' })
+    await click('Add a team')
     await click('Connect with a URL and token instead')
     const name = await screen.findByDisplayValue('Amit')
     await userEvent.clear(name)
@@ -332,6 +378,7 @@ describe('Team dialog: small paths', () => {
   }, 8000)
 
   it('does not warn about plain HTTP for a code that is not readable', async () => {
+    at = 'people'
     open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: 'Acme' })), members: vi.fn(() => Promise.resolve([])), repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)), inviteMember: vi.fn(() => Promise.resolve('adk1_!!!not-base64')) }, { name: 'team', id: 't1' })
     await userEvent.type(await screen.findByPlaceholderText('Their name'), 'Dana')
     await click('Create invite')
@@ -340,6 +387,7 @@ describe('Team dialog: small paths', () => {
   })
 
   it('keeps a member when removing them fails, showing why, and Cancel closes the question', async () => {
+    at = 'people'
     const dana = { id: 'id-Dana', name: 'Dana', role: 'member', createdAt: '2026-12-01T10:00:00.000Z', revoked: false }
     open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: 'Acme' })), members: vi.fn(() => Promise.resolve([dana])), repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)), revokeMember: vi.fn(() => Promise.reject(new Error('Cannot reach t.example.com'))) }, { name: 'team', id: 't1' })
     await screen.findByText('Dana')
@@ -354,6 +402,7 @@ describe('Team dialog: small paths', () => {
 })
 
 describe('Team screen: who approves suggested lessons', () => {
+  beforeEach(() => void (at = 'rules'))
   const open2 = (info: Record<string, unknown>, api: Record<string, unknown> = {}) =>
     open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, name: 'Amit', team: 'Acme', ...info })), members: vi.fn(() => Promise.resolve([])), repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)), ...api }, { name: 'team', id: 't1' })
 

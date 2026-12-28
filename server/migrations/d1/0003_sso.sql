@@ -6,9 +6,3 @@ create table if not exists sso_members (
   email     text not null,
   primary key (issuer, subject)
 );
-create table if not exists sso_sessions (
-  token_hash    text primary key,
-  member_id     text not null references members (id) on delete cascade,
-  id_token_hash text not null unique,
-  expires_at    text not null
-);

@@ -20,6 +20,12 @@ function check(cond: unknown, msg: string) {
 }
 const encodeInviteFor = (c: { backend: string; url: string; token: string; team?: string }) =>
   'adk1_' + Buffer.from(JSON.stringify({ u: c.url, t: c.token, k: c.backend, n: c.team })).toString('base64url')
+/** An invite code is not a token: joins with it, as the app does. */
+const redeemed = async <T extends { token: string }>(at: string, member: T): Promise<T> => {
+  const res = await fetch(`${at}/v1/invites/redeem`, { method: 'POST', body: JSON.stringify({ invite: member.token }) })
+  return { ...member, token: ((await res.json()) as { token: string }).token }
+}
+
 const tmp = mkdtempSync(join(tmpdir(), 'agentdeck-team-'))
 let n = 0
 /** A Team as if on its own machine, with its own ~/.agentdeck. */
@@ -346,7 +352,7 @@ if (process.env.SKIP_DOCKER) {
         const boardOf = async (token: string) => (await (await req(token, '/v1/board')).json()) as Board
         const repo = `github.com/acme/board-${Date.now()}`
         const people: { id: string; token: string }[] = []
-        for (const name of ['Board One', 'Board Two', 'Board Three']) people.push((await (await req(owner, '/v1/members', 'POST', { name })).json()) as { id: string; token: string })
+        for (const name of ['Board One', 'Board Two', 'Board Three']) people.push(await redeemed(server, (await (await req(owner, '/v1/members', 'POST', { name })).json()) as { id: string; token: string }))
         const usage = { 'claude-x': { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 } }
         const work = (n: number, pr: unknown = null) => ({ id: `${repo}-${n}`, repo, user: 'forged', agent: 'claude', tickets: [`BRD-${n}`], pr, tokens: usage })
         for (let n = 0; n < 4; n++) await req(people[n % 2].token, '/v1/work', 'PUT', [work(n)])
@@ -477,7 +483,7 @@ if (process.env.SKIP_DOCKER) {
         await Promise.all(Array.from({ length: 8 }, () => post('/v1/skills', JSON.stringify({ name, description: 'd', files: [{ path: 'SKILL.md', content: 'x' }] }))))
         const approved = ((await (await fetch(`${server}/v1/skills`, { headers: { authorization: `Bearer ${owner}` } })).json()) as { name: string; status: string }[]).filter((k) => k.name === name && k.status === 'approved')
         check(approved.length === 1, 'hostile: approvals at the same moment leave one approved version')
-        const invited = (await (await post('/v1/members', JSON.stringify({ name: 'mallory' }))).json()) as { id: string; token: string }
+        const invited = await redeemed(server, (await (await post('/v1/members', JSON.stringify({ name: 'mallory' }))).json()) as { id: string; token: string })
         const as = (token: string, path: string, body?: unknown, method = 'POST') =>
           fetch(`${server}${path}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } })
         const m = invited.token
@@ -685,7 +691,7 @@ if (process.env.SKIP_DOCKER) {
 
       // Security: a member cannot pose as someone else, date lessons in the future, or touch others' presence rows.
       {
-        const danaToken = decodeInvite(code).token
+        const danaToken = dana.config.token!
         const as = (tok: string, method: string, path: string, body: unknown) =>
           fetch(`${server}${path}`, { method, headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
         const fake = { id: crypto.randomUUID(), repo, text: 'Posing as the admin', author: 'Amit', session: 's', agent: 'claude', createdAt: '2099-01-01T00:00:00.000Z' }
@@ -763,7 +769,7 @@ if (process.env.SKIP_DOCKER) {
         const eve = machine('eve')
         const eveCode = await admin.invite('Eve')
         await eve.join(eveCode, 'Eve')
-        const eveToken = decodeInvite(eveCode).token
+        const eveToken = eve.config.token!
         const eveId = (await admin.members()).find((x) => x.name === 'Eve')!.id
         const role = (tok: string | null, body: unknown) => raw(tok, 'POST', '/v1/members/role', body as object)
         const unknownId = crypto.randomUUID()
@@ -817,6 +823,7 @@ if (process.env.SKIP_DOCKER) {
         const sam = await raw(eveToken, 'POST', '/v1/members', { name: 'Sam' })
         check(sam.status === 200 && typeof sam.json.token === 'string', 'api: a promoted admin can invite')
         check((await raw(eveToken, 'GET', '/v1/members')).json.some((m: { name: string }) => m.name === 'Sam'), 'api: and list members')
+        sam.json.token = (await redeemed(server, sam.json)).token
         check((await raw(eveToken, 'POST', '/v1/members/revoke', { id: sam.json.id })).status === 200, 'api: and remove a plain member')
         check((await raw(sam.json.token, 'GET', '/v1/whoami')).status === 401, 'api: whose token stops working at once')
         check((await role(OWNER, { id: sam.json.id, role: 'admin' })).status === 404, 'api: a removed member cannot be made admin (404)')
@@ -930,7 +937,7 @@ if (process.env.SKIP_DOCKER) {
         return { status: r.status, body: (await r.json()) as T }
       }
       type Set = { id: string; scope: string; prompt: string; status: string; author: string; mine: boolean; files: { name: string }[] }
-      const member = (await ask<{ id: string; token: string }>(OWNER, '/v1/members', { name: 'Cora' })).body
+      const member = await redeemed(server, (await ask<{ id: string; token: string }>(OWNER, '/v1/members', { name: 'Cora' })).body)
       const scope = `github.com/acme/ctx-${Date.now()}`
       const sets = async (token: string) => (await ask<Set[]>(token, '/v1/context')).body.filter((s) => s.scope === scope)
       const put = async (token: string, prompt: string) => (await ask<{ id: string; status: string }>(token, '/v1/context', { scope, prompt, files: [{ name: 'NOTES.md', content: 'x' }] })).body
@@ -994,7 +1001,7 @@ if (process.env.SKIP_DOCKER) {
     {
       const admin = machine('mcp-admin', { backend: 'selfhosted', user: 'Amit', url: server, token: 'test-team-token-0123456789' })
       const { decodeInvite } = await import('../../src/main/team/invite')
-      const token = decodeInvite(await admin.invite('Cloud agent')).token
+      const { token } = await redeemed(server, { token: decodeInvite(await admin.invite('Cloud agent')).token })
       let n = 0
       const rpc = async (method: string, params: object = {}, tok = token, notify = false) => {
         const r = await fetch(`${server}/mcp`, {
@@ -1070,8 +1077,10 @@ if (process.env.SKIP_DOCKER) {
       // Members: admin only.
       check((await call('invite_member', { name: 'Eve' })).isError === true, 'mcp: a member cannot invite')
       const inv = (await asAdmin('invite_member', { name: 'Bot' })).structuredContent
-      check(decodeInvite(inv.invite_code).token === inv.token, 'mcp: an admin agent invites; the code joins AgentDeck')
-      check((await call('team_info', {}, inv.token)).structuredContent.you === 'Bot', "mcp: the new member's token works")
+      const invite = decodeInvite(inv.invite_code).token
+      check(invite.startsWith('inv_') && !inv.token, 'mcp: an admin agent invites; the code joins AgentDeck, once')
+      inv.token = (await redeemed(server, { token: invite })).token
+      check((await call('team_info', {}, inv.token)).structuredContent.you === 'Bot', "mcp: joining with it gives a working token")
       await asAdmin('remove_member', { member_id: inv.member_id })
       check((await rpc('tools/list', {}, inv.token)).status === 401, 'mcp: a removed member is locked out at once')
 

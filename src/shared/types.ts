@@ -1126,6 +1126,8 @@ export interface Api {
   removeRepoRule(teamId: string, pattern: string): Promise<string[]>
   /** Creates a member and returns their invite code (shown once). */
   inviteMember(teamId: string, name: string): Promise<string>
+  /** A new one-time code for someone already in the team. */
+  reinviteMember(teamId: string, memberId: string): Promise<string>
   revokeMember(teamId: string, memberId: string): Promise<void>
   /** Creator only: make a member an admin, or an admin a member again. */
   setMemberRole(teamId: string, memberId: string, role: 'admin' | 'member'): Promise<void>
@@ -1183,6 +1185,9 @@ export interface TeamConfig {
   url?: string
   /** selfhosted, gcp, aws: your personal or admin token. cloud: the Supabase API key. */
   token?: string
+  /** Team servers with rotating sign-ins: what gets the next token, and when this one runs out (ms). */
+  refreshToken?: string
+  expiresAt?: number
   /** The team's display name, from the server or the invite. */
   team?: string
   /**
@@ -1249,6 +1254,8 @@ export interface Member {
   role?: 'admin' | 'member'
   createdAt: string
   revoked: boolean
+  /** An invite code they have not used yet, and when it runs out. */
+  inviteExpires?: string
 }
 
 /** Tools the setup screens check for, with whether each is installed. */

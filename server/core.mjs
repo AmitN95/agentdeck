@@ -14,6 +14,7 @@ import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
+import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
 import { badValue, downloadsAndRuns, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
@@ -269,6 +270,8 @@ export function teamServer({
   hostMembers = false,
   oidc = null,
   oidcFetch,
+  /** How long invites, sign-ins and agent tokens last (see lifetimes in sessions.mjs). */
+  life: lifeSettings,
   ticketsOnly = false,
   teamName = 'AgentDeck team',
   publicUrl,
@@ -318,7 +321,9 @@ export function teamServer({
     return meta
   }
 
-  const single = oidc && sso({ pool, config: oidc, HttpError, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
+  const life = { ...lifetimes(), ...lifeSettings }
+  const signIns = sessionStore({ pool, HttpError, life })
+  const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
   async function identify(req, address) {
@@ -335,14 +340,10 @@ export function teamServer({
     const given = Buffer.from(raw)
     if (tokens.some((t) => t.length === given.length && timingSafeEqual(t, given))) return { role: 'admin', name: 'admin', owner: true, adminHash: sha256(raw) }
     if (teamBoard.isKey(raw)) return teamBoard.identify(raw)
+    if (raw.startsWith(ACCESS_PREFIX)) return signedIn(raw)
     if (raw.startsWith(AGENT_PREFIX) || raw.startsWith(FEED_PREFIX)) return agent(raw)
     const { rows } = await pool.query('select id, name, role from members where token_hash = $1 and revoked_at is null', [sha256(raw)])
     if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id }
-    if (raw.startsWith('sso_')) {
-      const mine = await pool.query('select m.id, m.name, m.role, s.expires_at from sso_sessions s join members m on m.id = s.member_id where s.token_hash = $1 and m.revoked_at is null', [sha256(raw)])
-      const row = mine.rows[0]
-      if (row && row.expires_at.getTime() > Date.now()) return { role: row.role, name: row.name, id: row.id }
-    }
     const theirs = await signIn(raw)
     return theirs && { ...theirs, keyHash: sha256(raw) }
   }
@@ -356,17 +357,29 @@ export function teamServer({
   async function signOnLapsed(memberId) {
     const theirs = await pool.query('select 1 as x from sso_members where member_id = $1', [memberId])
     if (!theirs.rows.length) return false
-    const live = await pool.query('select expires_at from sso_sessions where member_id = $1 order by expires_at desc limit 1', [memberId])
-    return !(live.rows[0]?.expires_at.getTime() > Date.now())
+    const live = await pool.query('select ends_at, expires_at from sessions where member_id = $1 order by ends_at desc limit 20', [memberId])
+    return !live.rows.some((r) => r.ends_at.getTime() > Date.now() && r.expires_at.getTime() > Date.now())
+  }
+
+  /** An access token of a sign-in (see sessions.mjs): the server token's holder, or a member. */
+  async function signedIn(raw) {
+    const s = await signIns.check(raw)
+    if (!s) return null
+    // Changing the server's token ends the sign-ins made with it.
+    if (s.admin_hash) return tokens.some((t) => sha256(t) === s.admin_hash) ? { role: 'admin', name: 'admin', owner: true, adminHash: s.admin_hash, session: true } : null
+    const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [s.member_id])
+    return rows[0] ? { role: rows[0].role, name: rows[0].name, id: rows[0].id, session: true } : null
   }
 
   async function agent(raw) {
     const { rows } = await pool.query(
-      'select a.member_id, a.admin_hash, a.kind, a.name as admin_name, m.name from agent_tokens a left join members m on m.id = a.member_id and m.revoked_at is null where a.token_hash = $1',
+      'select a.member_id, a.admin_hash, a.kind, a.created_at, a.name as admin_name, m.name from agent_tokens a left join members m on m.id = a.member_id and m.revoked_at is null where a.token_hash = $1',
       [sha256(raw)]
     )
     const a = rows[0]
     if (!a) return null
+    // Agent and feed tokens run out; make a new one where the old was used.
+    if (a.created_at.getTime() + (a.kind === 'feed' ? life.feedDays : life.agentDays) * 86_400_000 <= Date.now()) return null
     const scope = a.kind === 'feed' ? { feed: true } : { agent: true }
     if (a.member_id && (await signOnLapsed(a.member_id))) return null
     if (a.member_id) return a.name && (!a.admin_hash || (await keyStands(a.admin_hash))) ? { role: 'member', name: a.name, id: a.member_id, ...scope } : null
@@ -620,7 +633,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -665,11 +678,31 @@ export function teamServer({
       admin(who)
       ownMembers()
       const { name } = await body(req)
-      const token = `adm_${randomBytes(24).toString('base64url')}`
       const id = randomUUID()
       const clean = line(name, 'name', 200)
-      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, clean, sha256(token)])
-      return { id, name: clean, token }
+      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, clean, sha256(randomBytes(32).toString('hex'))])
+      return { id, name: clean, ...(await signIns.invite(id)) }
+    },
+
+    // A new code for someone already in the team: a new computer, or a lapsed sign-in.
+    'POST /v1/members/invite': async (req, _url, who) => {
+      admin(who)
+      ownMembers()
+      const { id } = await body(req)
+      const { rows } = await pool.query('select name, role from members where id = $1 and revoked_at is null', [uid(id)])
+      if (!rows.length) throw new HttpError(404, 'no active member with that id')
+      // The code signs its holder in as that person.
+      if (rows[0].role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can make a new code for an admin")
+      return { id, name: rows[0].name, ...(await signIns.invite(id)) }
+    },
+
+    // Swaps a long-lived token (the server's own, or a member's from before sign-ins rotated) for a rotating pair.
+    'POST /v1/session': async (_req, _url, who) => {
+      if (who.session || who.keyHash || who.agent || who.feed) throw new HttpError(400, 'this sign-in cannot be exchanged')
+      if (who.owner) return signIns.open({ adminHash: who.adminHash })
+      const pair = await signIns.open({ memberId: who.id })
+      await signIns.retire(who.id)
+      return pair
     },
 
     'GET /v1/members': async (_req, _url, who) => {
@@ -677,7 +710,9 @@ export function teamServer({
       const { rows } = await pool.query(
         'select id, name, role, created_at, revoked_at from members order by revoked_at nulls first, created_at desc limit 500'
       )
-      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at }))
+      const unused = await pool.query('select member_id, expires_at from invites')
+      const codes = new Map(unused.rows.map((r) => [r.member_id, r.expires_at.toISOString()]))
+      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at, ...(codes.has(r.id) ? { inviteExpires: codes.get(r.id) } : {}) }))
     },
 
     'POST /v1/members/revoke': async (req, _url, who) => {
@@ -688,6 +723,7 @@ export function teamServer({
       const { rows } = await pool.query('select role from members where id = $1 and revoked_at is null', [uid(id)])
       if (rows[0]?.role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can remove an admin")
       await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [uid(id)])
+      await pool.query('delete from invites where member_id = $1', [uid(id)])
       return { ok: true }
     },
 
@@ -945,6 +981,7 @@ export function teamServer({
 
   const handleMcp = mcp({
     pool,
+    signIns,
     log,
     lessons,
     acceptRepo: (key) => repoRules.accepts(key),
@@ -969,7 +1006,21 @@ export function teamServer({
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
-      // The two calls made before there is a token.
+      // The calls made before there is a token.
+      if (url.pathname === '/v1/invites/redeem' || url.pathname === '/v1/session/refresh') {
+        if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        const sent = await body(req)
+        try {
+          if (url.pathname === '/v1/invites/redeem') return send(200, { ...(await signIns.redeem(sent.invite)), team: teamName })
+          const { adminHash, ...pair } = await signIns.refresh(sent.refreshToken)
+          if (adminHash && !tokens.some((t) => sha256(t) === adminHash)) throw new HttpError(401, 'the server token was changed: connect again with the new one')
+          return send(200, pair)
+        } catch (e) {
+          if (e.status === 401) await attempts.failed(address)
+          throw e
+        }
+      }
       if (url.pathname === '/v1/sso') {
         if (!single) return send(404, { error: 'this team has no single sign-on' })
         if (req.method === 'GET') return send(200, { ...single.public(), team: teamName })
