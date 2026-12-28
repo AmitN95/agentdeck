@@ -96,7 +96,8 @@ Shared plans need a team server: see [Start a team](#start-a-team-about-two-minu
 ### Follow the work on a board
 
 A team server also serves a board at `<server>/board`: who is on which ticket, where its pull request stands, and each
-ticket's history. Open it from **Team → Open team board**. It shows no titles, branch names, prompts or code.
+ticket's history. Open it from **Team → Open team board**. It shows no titles, branch names, prompts or code. The same
+page is the team's console: review suggested lessons, invite and remove people, and see how to connect.
 [Details](docs/board.md)
 
 ### Hear about it in Slack
@@ -129,6 +130,9 @@ Releases also publish the server as a container image, `ghcr.io/amitnakash95/age
 
 **Inside a service you already run.** The server's rules are separate from Node and Postgres, so a web service can host
 them itself, with its own sign-in and on Cloudflare D1 (experimental) if it has no Postgres. [How](docs/hosting.md). Nothing above needs it.
+
+**Updating (self-hosted).** For a server made with `server/setup.sh`, `server/upgrade.sh` backs it up, gets the newer files,
+restarts it and checks that it answers. For the cloud deploys, run the deploy script again.
 
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
@@ -327,7 +331,7 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | Team server: its rules and routes, and its MCP endpoint | `server/core.mjs`, `server/mcp.mjs` |
 | Team server: running it on Node and Postgres | `server/index.mjs`, `server/http.mjs`, `server/postgres.mjs`, `server/schema.sql` |
 | Team server: storage on Cloudflare D1, for other hosts (experimental) | `server/d1.mjs`, `server/migrations/d1/`; [`docs/hosting.md`](docs/hosting.md) |
-| Supabase schema | `supabase/schema.sql` |
+| Supabase schema, for teams already there (no new ones) | `supabase/schema.sql` |
 | Cloud deploys (Railway, GCP and AWS via Terraform) | `deploy/` |
 | UI (React + xterm.js); the Overview; the icon set | `src/renderer/src/`, `src/renderer/src/Dashboard.tsx`, `src/renderer/src/Icon.tsx` |
 
