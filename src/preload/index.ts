@@ -185,6 +185,7 @@ const api: Api = {
   diagnostics: () => ipcRenderer.invoke('diagnostics:text'),
   settings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  testPhonePing: () => ipcRenderer.invoke('ping:test'),
   tools: () => ipcRenderer.invoke('tools:list'),
   reviewToolImport: (file) => ipcRenderer.invoke('tools:reviewImport', file),
   applyToolImport: (file, choices) => ipcRenderer.invoke('tools:applyImport', file, choices),

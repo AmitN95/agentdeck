@@ -46,6 +46,7 @@ import { agentItems, sessionItems, sessionMenuKey, type SessionMenuActions, type
 import { installMenu } from './menu'
 import { BackupScheduler, readBackupFile, setAgentSource, setProfileSource, setSkillSource, setToolSource, apply as applyImport, collect, count, incomplete, preview, review, snapshot, stamp, writePrivate } from './backup'
 import { writeBackup, type BackupSkill } from '../shared/lessons'
+import { pingText, sendPing } from './ping'
 import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note } from './notify'
 import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
@@ -486,7 +487,17 @@ sessions.on('branch', (s: Session, prev: BranchState | undefined, now: BranchSta
   const note = prNote(s, prev, now)
   if (note) notify(note)
 })
+/** Your phone, when you are not looking and have asked for it; once a minute per session at most. */
+const pinged = new Map<string, number>()
+function phonePing(s: Session): void {
+  const text = pingText(s)
+  if (!settings.phonePingUrl || !text || quitting || (win?.isVisible() && win.isFocused()) || Date.now() - (pinged.get(s.id) ?? 0) < 60_000) return
+  pinged.set(s.id, Date.now())
+  void sendPing(settings.phonePingUrl, text).then((why) => why && console.warn(`Phone ping: ${why}`))
+}
+ipcMain.handle('ping:test', () => sendPing(settings.phonePingUrl, 'AgentDeck: this is a test. You will hear from it like this when a session needs you.'))
 sessions.on('attention', (s: Session, why: 'waiting' | 'exited') => {
+  phonePing(s)
   notify(sessionNote(s, why))
   if (why === 'exited') scanTools()
 })

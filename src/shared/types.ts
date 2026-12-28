@@ -690,6 +690,8 @@ export interface Settings {
   notifyLessons: boolean
   /** A new team-tool suggestion (off by default). */
   notifyTools: boolean
+  /** An https webhook that gets a short message when a session needs you or ends while you are away; '' is off. */
+  phonePingUrl: string
   /** Send your token counts to your team server's board: you see yours per ticket, others only large totals (off by default). */
   shareTokens: boolean
   /** Teammates see that you work in Atomic Chat, on the projects its conversations belong to (off by default). Never their titles. */
@@ -788,6 +790,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyTeam: true,
   notifyLessons: true,
   notifyTools: false,
+  phonePingUrl: '',
   shareTokens: false,
   atomicShare: false,
   backupSchedule: 'off',
@@ -968,6 +971,8 @@ export interface Api {
   showAtomicPackage(): void
   settings(): Promise<{ settings: Settings; login: LoginSupport }>
   setSettings(patch: Partial<Settings>): Promise<Settings>
+  /** Sends a test message to the phone webhook; '' when it worked, else what went wrong. */
+  testPhonePing(): Promise<string>
   onSettings(cb: (s: Settings) => void): () => void
   onCommand(cb: (c: AppCommand) => void): () => void
   /** The bell's list, newest first. */

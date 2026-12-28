@@ -148,6 +148,7 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                     />
                     <Toggle label="New team lessons" hint="A teammate saves a lesson on one of your projects (silent)." checked={settings.notifyLessons} onChange={(v) => set({ notifyLessons: v })} />
                     <Toggle label="Tool ideas" hint="AgentDeck spots work your agents keep repeating and suggests a tool (see Tools)." checked={settings.notifyTools} onChange={(v) => set({ notifyTools: v })} />
+                    <PhonePing url={settings.phonePingUrl} set={set} />
                   </section>
                 )}
 
@@ -365,5 +366,36 @@ function DiagnosticsRow() {
       <button onClick={() => window.api.openLogs()}>Open log folder</button>
       <button onClick={() => void copy()}>Copy diagnostics</button>
     </div>
+  )
+}
+
+function PhonePing({ url, set }: { url: string; set: (patch: Partial<Settings>) => void }) {
+  const [draft, setDraft] = useState(url)
+  const [said, setSaid] = useState('')
+  const bad = draft.trim() !== '' && !draft.trim().startsWith('https://')
+  const save = () => !bad && set({ phonePingUrl: draft.trim() })
+  return (
+    <>
+      <h3>Your phone</h3>
+      <p className="setting-hint">
+        When a session needs you, finishes or stops and AgentDeck is in the background, send a short message to a webhook of yours, such as an ntfy topic or a Slack
+        incoming webhook. It says the project and what happened, nothing else. Leave empty to send nothing.
+      </p>
+      <div className="row field-row">
+        <input type="url" aria-label="Webhook address for your phone" placeholder="https://ntfy.sh/your-own-long-topic-name" value={draft} onChange={(e) => (setDraft(e.target.value), setSaid(''))} onBlur={save} />
+        <button
+          disabled={!draft.trim() || bad}
+          onClick={async () => {
+            save()
+            setSaid('Sending…')
+            setSaid((await window.api.testPhonePing()) || 'Sent. Look at your phone.')
+          }}
+        >
+          Send a test
+        </button>
+      </div>
+      {bad && <p className="setting-hint">The address has to start with https://.</p>}
+      {said && <p className="setting-hint" role="status">{said}</p>}
+    </>
   )
 }
