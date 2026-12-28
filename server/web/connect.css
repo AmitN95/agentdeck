@@ -1,0 +1,22 @@
+:root { --bg: #07090f; --panel: #151a26; --text: #f2f4f9; --muted: #9aa3b8; --line: rgba(255, 255, 255, 0.14); --well: rgba(0, 0, 0, 0.28); --accent: #0a84ff; --red: #ff7b72; color-scheme: dark; }
+@media (prefers-color-scheme: light) { :root { --bg: #eef1f8; --panel: #fff; --text: #11151f; --muted: #566074; --line: rgba(20, 30, 50, 0.14); --well: rgba(20, 30, 50, 0.055); --accent: #0066d6; --red: #b4302a; color-scheme: light; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+main { max-width: 620px; margin: 40px auto; padding: 28px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; }
+@media (max-width: 660px) { main { margin: 12px; padding: 20px; } }
+h1 { font-size: 24px; margin: 0 0 8px; } h2 { font-size: 17px; margin: 28px 0 8px; }
+a { color: var(--accent); } li { margin: 10px 0; }
+.small, label span { color: var(--muted); font-size: 14px; }
+.copy { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+.copy code { flex: 1; min-width: 0; padding: 9px 11px; background: var(--well); border-radius: 10px; overflow-wrap: anywhere; font-size: 13.5px; }
+.copy.tall code { white-space: pre-wrap; }
+form { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
+input[type='password'], input:not([type]), textarea { width: 100%; padding: 11px 12px; font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: 10px; }
+.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+button { padding: 8px 14px; font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+button.primary, form button[type='submit'] { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.error { color: var(--red); }
+.lesson { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 12px 0; }
+.row { display: flex; gap: 8px; margin-top: 8px; }
+[hidden] { display: none !important; }

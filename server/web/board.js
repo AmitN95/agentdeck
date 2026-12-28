@@ -80,6 +80,13 @@ async function api(path, method = 'GET', bearer = token) {
   return answer
 }
 
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store' })
+  const answer = await r.json().catch(() => ({}))
+  if (!r.ok) throw Object.assign(new Error(answer.error || `The server answered ${r.status}`), { status: r.status })
+  return answer
+}
+
 /** A token, or an invite code (which carries one). */
 function tokenFrom(typed) {
   const code = typed.trim().replace(/^agentdeck:\/\/join\/?\??(code=)?/i, '')
@@ -88,7 +95,10 @@ function tokenFrom(typed) {
 }
 
 async function signIn(given) {
-  token = (await api('v1/board/session', 'POST', given)).token
+  // An invite code is spent here without ending the person's other sign-ins.
+  token = given.startsWith('inv_')
+    ? (await post('v1/board/code', { code: given })).token
+    : (await api('v1/board/session', 'POST', given)).token
   sessionStorage.setItem('board', token)
 }
 

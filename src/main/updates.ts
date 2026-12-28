@@ -43,6 +43,10 @@ const parse = (v: string): { core: number[]; pre: string[] } => {
 export const isPrerelease = (v: string): boolean => parse(v).pre.length > 0
 
 /** Is `latest` newer than `current`? Semver order: 0.1.0-rc.7 > 0.1.0-rc.2, and any rc comes before its release (0.1.0). */
+/** A team server from before this app: it says an older version, or (from before servers said one) none. */
+export const serverBehind = (info: { version?: string; hostMembers?: boolean; features?: string[] } | null, app: string): boolean =>
+  !!info?.features && !info.hostMembers && (!info.version || newer(app, info.version))
+
 export function newer(latest: string, current: string): boolean {
   const [a, b] = [parse(latest), parse(current)]
   for (let i = 0; i < 3; i++) if ((a.core[i] ?? 0) !== (b.core[i] ?? 0)) return (a.core[i] ?? 0) > (b.core[i] ?? 0)

@@ -31,7 +31,7 @@ export function lifetimes(env = {}) {
   }
 }
 
-export function sessionStore({ pool, HttpError, life, now = Date.now }) {
+export function sessionStore({ pool, HttpError, life, adminHashes = () => [], now = Date.now }) {
   const at = (ms) => new Date(ms).toISOString()
   const refused = () => new HttpError(401, 'this sign-in has ended: ask for a new invite code, or sign in again')
 
@@ -42,7 +42,8 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
   }
 
   /** A new sign-in, for a member or (adminHash) for the holder of the server's own token. */
-  async function open({ memberId = null, adminHash = null, maxMs = life.maxDays * DAY, idTokenHash = null }) {
+  /** scope: '' is a whole sign-in (the app's); 'mcp-agent' and 'mcp-admin' reach only /mcp; 'review' only reviews lessons. */
+  async function open({ memberId = null, adminHash = null, maxMs = life.maxDays * DAY, idTokenHash = null, scope = '', name = null }) {
     const id = randomUUID()
     const out = pair(id)
     const t = now()
@@ -53,12 +54,13 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
       'insert into sessions (id, member_id, admin_hash, access_hash, access_expires_at, refresh_hash, expires_at, ends_at, id_token_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [id, memberId, adminHash, sha256(out.token), at(t + ACCESS_SECONDS * 1000), sha256(out.refreshToken), at(Math.min(ends, t + life.idleDays * DAY)), at(ends), idTokenHash]
     )
+    if (scope) await pool.query('insert into session_scopes (session_id, scope, name) values ($1, $2, $3)', [id, scope, name])
     return out
   }
 
   /** Whose access token this is, or null. */
   async function check(token) {
-    const { rows } = await pool.query('select id, member_id, admin_hash, access_expires_at, expires_at, ends_at from sessions where access_hash = $1', [sha256(token)])
+    const { rows } = await pool.query('select s.id, s.member_id, s.admin_hash, s.access_expires_at, s.expires_at, s.ends_at, c.scope, c.name from sessions s left join session_scopes c on c.session_id = s.id where s.access_hash = $1', [sha256(token)])
     const s = rows[0]
     return s && [s.access_expires_at, s.expires_at, s.ends_at].every((d) => d.getTime() > now()) ? s : null
   }
@@ -99,6 +101,28 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
     return { token, expiresAt }
   }
 
+  /** Spends a one-time code, or recognizes the server's own token: whose it is. Ends nothing of theirs. */
+  async function use(given) {
+    const no = new HttpError(401, 'this invite code was already used or has expired: ask for a new one')
+    let token = typeof given === 'string' && given.length < 2000 ? given.trim() : ''
+    if (token.startsWith('adk1_')) {
+      try {
+        token = String(JSON.parse(Buffer.from(token.slice(5), 'base64url').toString('utf8')).t ?? '')
+      } catch {
+        throw no
+      }
+    }
+    if (!token) throw no
+    if (adminHashes().includes(sha256(token))) return { adminHash: sha256(token) }
+    if (!token.startsWith(INVITE_PREFIX)) throw no
+    const { rows } = await pool.query('delete from invites where token_hash = $1 returning member_id, expires_at', [sha256(token)])
+    const found = rows[0]
+    if (!found || new Date(found.expires_at).getTime() <= now()) throw no
+    const member = await pool.query('select name, role from members where id = $1 and revoked_at is null', [found.member_id])
+    if (!member.rows.length) throw no
+    return { memberId: found.member_id, ...member.rows[0] }
+  }
+
   /** Turns an invite into a sign-in. It works once; that person's earlier sign-ins, agent tokens and board views end. */
   async function redeem(token) {
     const no = new HttpError(401, 'this invite code was already used or has expired: ask for a new one')
@@ -121,5 +145,5 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
     await pool.query('update members set token_hash = $2 where id = $1', [memberId, sha256(secret(''))])
   }
 
-  return { open, check, end, refresh, invite, redeem, retire }
+  return { open, check, end, refresh, invite, use, redeem, retire }
 }

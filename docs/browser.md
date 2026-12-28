@@ -40,17 +40,12 @@ Good to know:
 
 ## Claude chat (claude.ai)
 
-1. In claude.ai, add a custom connector with the address AgentDeck shows (it ends in `/mcp`).
-2. Choose **API key**, send it as **Authorization: Bearer**, and paste the token. On Team and Enterprise plans an owner adds
-   the connector first ([Anthropic's guide](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp)).
-3. In a chat, turn the connector on and name the repository, such as `github.com/acme/shop`.
-
-Claude can then read the team's lessons, suggest one (a person approves it first) and see live sessions. A chat shows in the
-team only if Claude calls `start_session`, so ask for it when you want that, and its state is only what Claude reports.
-AgentDeck receives what Claude sends in those calls, never the conversation. What Claude reads from your team goes to
-Anthropic as part of the chat.
+Add the server's `/mcp` address as a custom connector and sign in with your invite code: see
+[Use your team without the app](connect.md). The app's **claude.ai chat** tab also offers a token to paste (**API key**,
+sent as **Authorization: Bearer**) under your own name; it lasts 30 days.
 
 ## Not supported
 
-- **ChatGPT** signs in to connectors with OAuth only, which the team server does not offer.
+- **ChatGPT**: not tried. The server's browser sign-in only returns to Claude and to programs on your computer unless
+  `OAUTH_REDIRECTS` lists another address.
 - **Chat history** from claude.ai or ChatGPT is not imported.

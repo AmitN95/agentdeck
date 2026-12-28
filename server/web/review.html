@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Review lessons · AgentDeck</title>
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="connect.css">
+</head>
+<body>
+<main>
+  <h1>Review suggested lessons</h1>
+  <p>What an assistant suggests reaches nobody until a person approves it.</p>
+  <form id="signin">
+    <label for="code">Your invite code (admins)</label>
+    <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="adk1_…">
+    <button type="submit">Show suggestions</button>
+  </form>
+  <p id="error" class="error" role="alert" hidden></p>
+  <p id="status" role="status"></p>
+  <div id="list"></div>
+  <p class="small">The sign-in lasts an hour and is forgotten when you close this page.</p>
+</main>
+<script src="review.js"></script>
+</body>
+</html>

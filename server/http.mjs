@@ -14,7 +14,7 @@ export const listen = (team, port, ready) =>
     }
   }).listen(port, ready)
 
-const PAGES = [['/board', 'board.html', 'text/html'], ['/board.js', 'board.js', 'text/javascript'], ['/board.css', 'board.css', 'text/css'], ['/mark.svg', 'mark.svg', 'image/svg+xml']]
+const PAGES = [['/board', 'board.html', 'text/html'], ['/board.js', 'board.js', 'text/javascript'], ['/board.css', 'board.css', 'text/css'], ['/mark.svg', 'mark.svg', 'image/svg+xml'], ['/connect', 'connect.html', 'text/html'], ['/connect.js', 'connect.js', 'text/javascript'], ['/connect.css', 'connect.css', 'text/css'], ['/review', 'review.html', 'text/html'], ['/review.js', 'review.js', 'text/javascript']]
 
 /** The board's page, read from web/. It holds no data: everything it shows comes from the API, with the reader's own sign-in. */
 export const boardPages = () =>

@@ -23,7 +23,7 @@ import { Retro } from './retro'
 import { AtomicChoices, atomicChats, atomicProject, AtomicThreads, type AtomicProject, type Thread } from './atomic'
 import { askAgent, Supervisor } from './supervisor'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig } from '../shared/sharedqueue'
-import { releasesUrl, Updates } from './updates'
+import { releasesUrl, serverBehind, Updates } from './updates'
 import { diagnosticsText } from './diagnostics'
 import { checkEnvironment } from './environment'
 import { logError } from './log'
@@ -1173,7 +1173,10 @@ ipcMain.handle('context:preview', async (_e, teamId: string, repo: string) => {
 })
 setInterval(() => void Promise.all(teams.all().map((t) => initialContext.sync(t))).catch(() => undefined), 10 * 60_000)
 
-ipcMain.handle('team:info', (_e, id: string) => teams.get(id).info().catch(() => null))
+ipcMain.handle('team:info', async (_e, id: string) => {
+  const info = await teams.get(id).info().catch(() => null)
+  return info && serverBehind(info, app.getVersion()) ? { ...info, behind: true } : info
+})
 /** Requests for review, on every team that can carry them. A team that does not answer is left out. */
 async function reviewAsks(): Promise<ReviewAsk[]> {
   const lists = await Promise.all(
