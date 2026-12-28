@@ -28,8 +28,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Intel: GitHub's Apple Silicon runners often cannot be had. It builds both Mac architectures (checked below).
-          - os: macos-15-intel
+          # Apple Silicon: the Intel runners stayed queued. It builds both Mac architectures (checked below).
+          - os: macos-15
             target: --mac
           - os: ubuntu-latest
             target: --linux
