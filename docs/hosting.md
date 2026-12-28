@@ -51,6 +51,7 @@ Only `pool` is required.
 | `keyStands(hash)` | Whether your own token with this SHA-256 (hex) still signs somebody in. The agent, feed and board tokens a person makes are tied to the token they made them with, and end when this answers `false`. Without it they end when the person's row is revoked |
 | `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Everyone's sessions and lessons, an admin's too, are listed under the name `signIn` gives; only an admin restoring a backup keeps the names in it. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
 | `ticketsOnly` | `true` to list only sessions on a ticket, under the ticket: no title and no branch name is kept, and a session without a ticket is not kept at all. The computer's name stays while the session is listed, as the app tells its own sessions by it. A lesson a person or an agent saves keeps the title of the session it came from |
+| `reposOf(who)` | The repositories one person sees, for a service with its own groups: `null` for all of them, or a list of `host/owner/name` and `host/owner/*`. An empty list is none. Without it everyone in the team sees everything. [Who sees what](#who-sees-what) |
 | `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP. By default the address the request came to |
 | `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk; on Workers, put the files in your bundle as text. Without it the app doesn't offer the board |
 | `attempts` | Counts wrong tokens per address: `{ limited(address), failed(address) }`. By default in memory, 30 a minute |
@@ -59,7 +60,7 @@ Only `pool` is required.
 | `onAnswer({ who, address, method, path, tools, status })` | Told about each answered request, for your own audit log. `address` is what you called `fetch` with. `tools` names what an agent did over MCP, never what it sent and not what was refused. Never holds the token, nor its hash. If it fails, `onError` is told and the answer stays as it was |
 | `onError(error)` | An unexpected error; `console.error` by default |
 
-`signIn` and `onAnswer` may be asynchronous, and the answer waits for them.
+`signIn`, `reposOf` and `onAnswer` may be asynchronous, and the answer waits for them.
 
 ## What it gives the host
 
@@ -71,6 +72,30 @@ Only `pool` is required.
 - `routes` lists every route with its `method`, `path`, whether it `writes`, and which limited sign-ins may use it
   (`agent`, `feed`, `board`), so you can check them against your own rules.
 - `work` reads who is on which ticket (`claims`) and what happened (`events`), for a page of your own.
+
+## Who sees what
+
+A team is one circle: everyone in it sees all of its work. A service with its own groups can narrow that with `reposOf`.
+Each person then gets only the repositories you name, in the app, on the board, over REST and over MCP:
+
+```js
+// `repositoriesOf` is yours. It answers ['github.com/acme/shop', 'github.com/acme-labs/*'], or [] for somebody in no group.
+const reposOf = (who) => (who.id ? repositoriesOf(who.id) : null)
+```
+
+- **What it covers:** sessions, the board, tickets, events, lessons, decisions, tools, project context, work plans and
+  review requests. Anything about another repository is left out of every answer, and refused when it is sent.
+- **Admins see everything,** and you are not asked about them. Their agent, board and feed are members, so you are asked
+  about those: `who.id` is the person behind them. No `id` means the team's creator, or a route you run yourself.
+- **You are asked once a request.** If `reposOf` fails or answers anything else, the request fails too. It never falls
+  back to every repository.
+- **Still for the whole team:** skills, token savers, the context for every project, people's names and the settings. An
+  admin approves what is shared there.
+- **A lesson for several projects** is read in each of them, and names them all.
+- **A ticket held on another project** looks free in the app. An agent that starts on it is told that someone on another
+  project has it, without a name.
+- **A folder without a git remote** has no address to name, so only people without a limit can share work on it.
+- **What you read yourself is not cut:** `work`, the webhook and the Slack digest carry the whole team's work.
 
 ## Storage
 

@@ -5,20 +5,24 @@ import { randomUUID } from 'node:crypto'
 const OPEN_PER_PAIR = 20
 const PR = /^https:\/\/[^\s<>"'`]{1,490}$/
 
-export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName }) {
+/** creator: whether the team has a creator who signs in with the server's own token, and so is no member. */
+export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: hasCreator = true }) {
   const teammates = async (who) => {
-    const { rows } = await pool.query('select id, name from members where revoked_at is null order by name limit 500')
-    // Whoever holds the server's own token is not in the members table.
-    return [{ id: 'admin', name: `${teamName} admin` }, ...rows].filter((r) => r.id !== ownerOf(who))
+    const { rows } = await pool.query('select id, name, role from members where revoked_at is null order by name limit 500')
+    const creator = hasCreator ? [{ id: 'admin', name: `${teamName} admin`, role: 'admin' }] : []
+    return [...creator, ...rows].filter((r) => r.id !== ownerOf(who))
   }
   return {
-    'GET /v1/teammates': async (_req, _url, who) => teammates(who),
+    'GET /v1/teammates': async (_req, _url, who) => (await teammates(who)).map(({ id, name }) => ({ id, name })),
 
     'POST /v1/review-asks': async (req, _url, who) => {
       const { to, repo, pr, title } = await body(req)
       if (typeof pr !== 'string' || !PR.test(pr)) throw new HttpError(400, 'invalid pr')
-      if (!(await teammates(who)).some((t) => t.id === to)) throw new HttpError(404, 'no such teammate')
+      const asked = (await teammates(who)).find((t) => t.id === to)
+      if (!asked) throw new HttpError(404, 'no such teammate')
       const ask = [ownerOf(who), to, line(repo, 'repo', 300), pr, line(title, 'title', 200)]
+      if (!(await maySee(ask[2], who))) throw new HttpError(403, notYours(ask[2]))
+      if (!(await maySee(ask[2], asked))) throw new HttpError(403, `${asked.name} has no access to ${ask[2]} in this team`)
       // Asking again about the same pull request replaces the earlier ask.
       await pool.query('delete from review_asks where from_id = $1 and to_id = $2 and url = $3', [ask[0], to, pr])
       const { rows } = await pool.query('select id from review_asks where from_id = $1 and to_id = $2 limit $3', [ask[0], to, OPEN_PER_PAIR])
@@ -30,7 +34,8 @@ export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName 
 
     'GET /v1/review-asks': async (_req, _url, who) => {
       const { rows } = await pool.query('select id, from_name, repo, url, title, created_at from review_asks where to_id = $1 order by created_at desc limit 100', [ownerOf(who)])
-      return rows.map((r) => ({ id: r.id, from: r.from_name, repo: r.repo, pr: r.url, title: r.title, createdAt: r.created_at.toISOString() }))
+      const seen = await Promise.all(rows.map((r) => maySee(r.repo, who)))
+      return rows.filter((_, i) => seen[i]).map((r) => ({ id: r.id, from: r.from_name, repo: r.repo, pr: r.url, title: r.title, createdAt: r.created_at.toISOString() }))
     },
 
     'POST /v1/review-asks/done': async (req, _url, who) => {

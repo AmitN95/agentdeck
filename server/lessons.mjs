@@ -77,7 +77,7 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
     const id = str(session, 'session', 64)
     const key = str(repo, 'repo', 300).toLowerCase()
     const [name] = tickets([ticket])
-    await acceptRepo(key)
+    await acceptRepo(key, who)
     const member = ownerOf(who)
     let { rows } = await pool.query(
       `select l.id, l.text, l.meta from lesson_given g join learnings l on l.id = g.lesson

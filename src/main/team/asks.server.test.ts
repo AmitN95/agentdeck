@@ -40,6 +40,16 @@ describe('asking a teammate to review', () => {
     expect((await call('GET', '/v1/review-asks', undefined, omer.token)).body).toEqual([])
   })
 
+  it('offers the creator only where somebody signs in with the server’s own token', async () => {
+    // A host with its own sign-in and no such token: nobody would ever read what is sent to "admin".
+    const person = { id: '00000000-0000-4000-8000-000000000001', name: 'Dana', role: 'member' }
+    const server = teamServer({ pool: d1(openD1()), hostMembers: true, signIn: async () => person })
+    const ask = (method: string, path: string, body?: object) =>
+      server.fetch(new Request(`https://team.test${path}`, { method, body: body && JSON.stringify(body), headers: { authorization: 'Bearer from-the-host' } }), {})
+    expect(await (await ask('GET', '/v1/teammates')).json()).toEqual([])
+    expect((await ask('POST', '/v1/review-asks', { to: 'admin', repo: 'r', pr: 'https://x.test/1', title: 't' })).status).toBe(404)
+  })
+
   it('refuses an address that is not https, a stranger, and yourself', async () => {
     const call = team()
     const ok = { to: 'admin', repo: 'r', pr: 'https://x.test/1', title: 't' }

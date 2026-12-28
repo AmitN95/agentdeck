@@ -17,11 +17,20 @@ export function normalizeRule(input) {
   return parts >= (wild ? 2 : 3) ? rule : null
 }
 
-/** Whether a repo key is accepted by these rules. */
-export function accepts(rules, key) {
-  if (!rules.length) return true
+/** Whether one of these rules is about a repo key. No rules: none is. */
+export function covers(rules, key) {
   const k = normalizeRepo(key)
   return rules.some((r) => (r.endsWith('/*') ? k.startsWith(r.slice(0, -1)) && k.length > r.length - 1 : k === r))
+}
+
+/** Whether a repo key is accepted by a team's rules. No rules means any repository. */
+export const accepts = (rules, key) => !rules.length || covers(rules, key)
+
+/** What a team's rules and a person's own both cover. An empty team list is any repository; an empty list of a person's own is none. */
+export function both(team, own) {
+  if (!team.length) return own
+  const inside = (rule, by) => (rule.endsWith('/*') ? by.some((b) => b.endsWith('/*') && rule.startsWith(b.slice(0, -1))) : covers(by, rule))
+  return [...new Set([...own.filter((r) => inside(r, team)), ...team.filter((r) => inside(r, own))])].sort()
 }
 
 /** The rules as SQL arguments: exact repo keys, and what the keys of an owner rule start with ('host/owner/'). */
@@ -35,6 +44,13 @@ export function ruleSql(rules) {
 /** SQL: whether `repo` is under one of the owners in this parameter. */
 export const underOwner = (param) =>
   `exists (select 1 from unnest(${param}::text[]) as o(value) where substr(repo, 1, length(o.value)) = o.value and length(repo) > length(o.value))`
+
+/** SQL: whether `repo` is under these rules. Adds their values to the query's `params`. */
+export function inRules(rules, params) {
+  const { exact, owners } = ruleSql(rules)
+  params.push(exact, owners)
+  return `(repo = any($${params.length - 1}) or ${underOwner(`$${params.length}`)})`
+}
 
 /** The rules, read from the database and kept for a few seconds (several server instances may share one database). */
 export class RepoRules {
@@ -65,3 +81,8 @@ export class RepoRules {
 
 export const refusal = (key) =>
   `this team accepts only the repositories its admin listed, and ${normalizeRepo(key)} is not one of them`
+
+export const notYours = (key) => `you have no access to ${normalizeRepo(key)} in this team; ask one of its admins`
+
+/** What GET /v1/repos answers somebody with no repository: no repo key has a capital letter, and to the app an empty list means any. */
+export const NOTHING = 'None yet'

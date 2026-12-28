@@ -48,7 +48,7 @@ export function column({ pr, sessions, held }) {
 }
 
 export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
-  const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, ownerOf, AGENTS } = helpers
+  const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
     if (!Number.isInteger(v) || v < 0 || v > 1e12) throw new HttpError(400, 'invalid tokens')
@@ -99,11 +99,16 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
   async function view(who) {
     const mine = ownerOf(who)
     const since = `now() - interval '${DAYS} days'`
+    // Left out before anything is put together: one ticket can be worked on in a repository this person sees and in one they do not.
+    const rowsFor = async (text, params = []) => {
+      const here = await within(who, params)
+      return acceptedOnly((await pool.query(text(here), params)).rows, (r) => r.repo, who)
+    }
     const [claims, live, reported, events] = await Promise.all([
-      log.claims(mine),
-      pool.query(`select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $1 limit 5000`, [[]]).then((r) => r.rows),
-      pool.query(`select * from session_work where updated_at >= ${since} order by updated_at limit 20000`).then((r) => r.rows),
-      pool.query(`select repo, tickets, at from work_events where at >= ${since} and tickets <> $1 order by seq desc limit 5000`, [[]]).then((r) => r.rows)
+      log.claims(mine).then((rows) => acceptedOnly(rows, (c) => c.repo, who)),
+      rowsFor((here) => `select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $1 ${here} limit 5000`, [[]]),
+      rowsFor((here) => `select * from session_work where updated_at >= ${since} ${here} order by updated_at limit 20000`),
+      rowsFor((here) => `select repo, tickets, at from work_events where at >= ${since} and tickets <> $1 ${here} order by seq desc limit 5000`, [[]])
     ])
 
     const found = new Map()
@@ -125,7 +130,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     for (const p of live) for (const name of p.tickets) ticket(name, p.repo, p.updated_at).sessions.push({ user: p.user_name, agent: p.agent, status: p.status, ...(p.reason && { reason: p.reason }), ...(p.model && { model: p.model }) })
     for (const c of claims) ticket(c.ticket, c.repo, Date.parse(c.renewedAt)).holder = { user: c.user, mine: c.mine }
 
-    const list = (await acceptedOnly([...found.values()], (t) => t.repo)).map((t) => ({
+    const list = [...found.values()].map((t) => ({
       ticket: t.ticket,
       repo: t.repo,
       column: column({ pr: t.pr, sessions: t.sessions, held: !!t.holder }),
@@ -135,7 +140,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
       ...(t.mine ? { myTokens: t.mine } : {}),
       lastAt: new Date(t.lastAt).toISOString()
     }))
-    const counted = await acceptedOnly(reported.filter((r) => r.tokens), (r) => r.repo)
+    const counted = reported.filter((r) => r.tokens)
     return {
       you: who.name,
       team: teamName,
@@ -167,7 +172,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
         }
         // Only work on a ticket is kept.
         if (!w.tickets.length) continue
-        await acceptRepo(w.repo)
+        await acceptRepo(w.repo, who)
         const member = ownerOf(who)
         const before = (await pool.query('select member, pr from session_work where session = $1', [w.session])).rows[0]
         if (before && before.member !== member) continue
