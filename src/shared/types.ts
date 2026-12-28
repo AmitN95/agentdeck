@@ -1127,6 +1127,8 @@ export interface Api {
   ticketHolders(): Promise<TicketHolder[]>
   /** A new token for a remote agent, or null when the team server is too old to make one. */
   agentToken(teamId: string): Promise<string | null>
+  /** Asks for a project folder and writes the Claude Code on the web setup into it. null: cancelled. */
+  webAgentSetup(): Promise<WebSetup | null>
   oldVersions(teamId: string): Promise<OldVersion[]>
   restoreVersion(teamId: string, kind: OldVersion['kind'], id: string): Promise<void>
   releaseTicket(teamId: string, ticket: string): Promise<void>
@@ -1210,6 +1212,13 @@ export interface OldVersion {
   preview: string
   author: string
   createdAt: string
+}
+
+/** What the Claude Code on the web setup wrote into a project. `ignored`: files git would not commit. */
+export interface WebSetup {
+  folder: string
+  files: string[]
+  ignored: string[]
 }
 
 export interface Member {

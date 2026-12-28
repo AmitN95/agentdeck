@@ -256,7 +256,7 @@ describe('Team screen: repositories and remote agents', () => {
   it('shows the commands for connecting a remote agent only when asked', async () => {
     team({ repoRules: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve({ url: 'https://t.example.com/mcp', token: 'tok' })) })
     expect(screen.queryByText(/claude mcp add/)).toBeNull()
-    await userEvent.click(await screen.findByRole('button', { name: 'Show connection commands' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Show how to connect' }))
     expect(screen.getByText(/claude mcp add --transport http agentdeck https:\/\/t.example.com\/mcp/)).toBeTruthy()
     expect(screen.getByText(/"mcpServers"/)).toBeTruthy()
   })

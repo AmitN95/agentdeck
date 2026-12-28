@@ -5,6 +5,7 @@
 // whatever goes wrong, it exits quietly.
 //   Name a session's ticket by typing `agentdeck pick ENG-12` as a message (`agentdeck drop` takes it back), or set
 //   AGENTDECK_TICKET. With AGENTDECK_ONLY_PICKED=1 only sessions named one of these ways are reported.
+//   In Claude Code on the web it also tells the agent the session is listed, and says why when it could not be.
 //   With AGENTDECK_TOKENS=1 a named session's token counts per model are shared too (read from the agent's own
 //   record on this computer; only the numbers and model names are sent).
 import { execFileSync } from 'node:child_process'
@@ -138,6 +139,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   }
   const keep = (state) => writeFileSync(file, JSON.stringify(state), { mode: 0o600 })
   const event = input.hook_event_name
+  const web = agent === 'claude' && env.CLAUDE_CODE_REMOTE === 'true'
   // A subagent's events carry its own model, not the session's.
   const model = (input.agent_id ? undefined : modelName(event === 'PostModelSwitch' ? input.to_model : input.model)) ?? last.model
   // A switch says nothing about the state: noted here, and sent with the next event that does.
@@ -210,7 +212,8 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
     id,
     repo,
     user: env.AGENTDECK_USER || userInfo().username,
-    machine: hostname(),
+    // A cloud session's machine name says nothing to a teammate.
+    machine: web ? 'Claude Code on the web' : hostname(),
     title: `${agent === 'codex' ? 'Codex' : 'Claude Code'} session`,
     branch: branch || 'HEAD',
     agent,
@@ -222,12 +225,24 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   }
   // A session that was listed as a guess moves to the id of a named one.
   if (last.id && last.id !== id) await withdraw(last.id)
-  const res = await api('/v1/presence', 'PUT', [row])
-  if (!res.ok) return
+  // Nobody can read a cloud session's hook log, so its first event says when the server was not reached.
+  const starting = web && event === 'SessionStart'
+  const res = await api('/v1/presence', 'PUT', [row]).catch((e) => {
+    if (!starting) throw e
+    return { ok: false }
+  })
+  if (!res.ok)
+    return starting
+      ? `AgentDeck: this session is not listed: the team server ${res.status ? `answered ${res.status}` : 'could not be reached'}. Tell your user to check AGENTDECK_URL, AGENTDECK_TOKEN and the allowed domains of this environment.`
+      : undefined
   keep({ ...last, seen, at: Date.now(), id, repo, ticket, model })
+  // The team server's MCP instructions ask an agent to register itself; the hook already has.
+  const listed = starting
+    ? `AgentDeck: a hook already lists this session for your team, so do not call start_session, update_session or end_session. For the team's lessons call team_lessons with repo ${repo}.`
+    : undefined
   // Only an event whose answer the agent reads: a note printed on any other would be lost.
-  if (!ticket || (event !== 'SessionStart' && event !== 'UserPromptSubmit')) return
-  const said = []
+  if (!ticket || (event !== 'SessionStart' && event !== 'UserPromptSubmit')) return listed
+  const said = listed ? [listed] : []
   if (event === 'SessionStart' || pick) {
     const claims = await api('/v1/claims', 'GET')
     const holder = claims.ok && (await claims.json()).find((c) => c.ticket === ticket && !c.mine)

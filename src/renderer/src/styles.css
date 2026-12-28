@@ -1265,3 +1265,16 @@ li.not_checked .run-mark { color: var(--t-amber); }
   .view-switch button > .icon { display: none; }
   .view-switch .tab-badge { top: -5px; left: auto; right: -2px; translate: none; }
 }
+
+/* Connecting an agent outside AgentDeck: a choice of place, then its numbered steps. */
+.connect-tabs { margin-bottom: 10px; width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.connect-steps { gap: 16px; }
+.connect-steps li > * { display: block; margin-top: 4px; }
+.connect-steps li > b:first-child { margin-top: 0; }
+.connect-steps li > .copy { display: flex; }
+.connect-steps code { overflow-wrap: anywhere; }
+/* What is to be pasted is read first, so it wraps instead of being cut off. */
+.connect-steps .copy code { white-space: pre-wrap; }
+.connect-steps a { color: var(--accent); }
+.connect-steps + p { margin-top: 12px; }
+.error a { color: inherit; }
