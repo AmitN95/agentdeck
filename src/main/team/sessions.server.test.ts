@@ -29,7 +29,7 @@ describe('invite codes', () => {
   it('work once, run out, and are not a token themselves', async () => {
     const t = team()
     const dana = await t.invite('Dana')
-    expect(Date.parse(dana.expiresAt) - Date.now()).toBeLessThanOrEqual(24 * 3_600_000)
+    expect(Date.parse(dana.expiresAt) - Date.now()).toBeLessThanOrEqual(3_600_000)
     expect(await t.who(dana.token)).toBe(401)
     expect((await t.call('GET', '/v1/members', undefined, OWNER)).body[0]).toMatchObject({ inviteExpires: dana.expiresAt })
     const first = await t.redeem(dana.token)
@@ -130,8 +130,8 @@ describe('agent tokens and lifetimes', () => {
   })
 
   it('come from the environment, within bounds', () => {
-    expect(lifetimes()).toEqual({ inviteHours: 24, idleDays: 30, maxDays: 180, agentDays: 30, feedDays: 90 })
-    expect(lifetimes({ INVITE_HOURS: '2' }).inviteHours).toBe(2)
-    for (const bad of [{ INVITE_HOURS: '0' }, { SESSION_IDLE_DAYS: 'x' }, { AGENT_TOKEN_DAYS: '9999' }]) expect(() => lifetimes(bad)).toThrow(/whole number/)
+    expect(lifetimes()).toEqual({ inviteMinutes: 60, idleDays: 30, maxDays: 180, agentDays: 30, feedDays: 90 })
+    expect(lifetimes({ INVITE_MINUTES: '15' }).inviteMinutes).toBe(15)
+    for (const bad of [{ INVITE_MINUTES: '0' }, { SESSION_IDLE_DAYS: 'x' }, { AGENT_TOKEN_DAYS: '9999' }]) expect(() => lifetimes(bad)).toThrow(/whole number/)
   })
 })

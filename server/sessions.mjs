@@ -1,4 +1,4 @@
-// How a person stays signed in. An invite code works once and runs out in hours. What it (or single sign-on) buys is a
+// How a person stays signed in. An invite code works once and runs out in an hour. What it (or single sign-on) buys is a
 // pair: an access token that lasts an hour, and a refresh token that is replaced every time it is used. An old refresh
 // token turning up again means somebody copied it, so that sign-in ends. Only hashes are stored.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -9,8 +9,8 @@ export const INVITE_PREFIX = 'inv_'
 export const ACCESS_SECONDS = 3600
 /** A refresh whose answer was lost may be sent again within this long. */
 const GRACE = 30_000
-const HOUR = 3_600_000
-const DAY = 24 * HOUR
+const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 const secret = (prefix) => `${prefix}${randomBytes(32).toString('base64url')}`
 const same = (a, b) => !!a && a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -23,7 +23,7 @@ export function lifetimes(env = {}) {
     return n
   }
   return {
-    inviteHours: read('INVITE_HOURS', 24, 720),
+    inviteMinutes: read('INVITE_MINUTES', 60, 1440),
     idleDays: read('SESSION_IDLE_DAYS', 30, 365),
     maxDays: read('SESSION_MAX_DAYS', 180, 730),
     agentDays: read('AGENT_TOKEN_DAYS', 30, 365),
@@ -93,7 +93,7 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
   /** A one-time code for a member. A new one replaces any they had. */
   async function invite(memberId) {
     const token = secret(INVITE_PREFIX)
-    const expiresAt = at(now() + life.inviteHours * HOUR)
+    const expiresAt = at(now() + life.inviteMinutes * MINUTE)
     await pool.query('delete from invites where member_id = $1', [memberId])
     await pool.query('insert into invites (token_hash, member_id, expires_at) values ($1, $2, $3)', [sha256(token), memberId, expiresAt])
     return { token, expiresAt }

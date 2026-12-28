@@ -119,7 +119,7 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `INVITE_HOURS` | 24 | How long an unused invite code works. |
+| `INVITE_MINUTES` | 60 | How long an unused invite code works (up to 1440, a day). |
 | `SESSION_IDLE_DAYS` | 30 | A sign-in not used for this long ends. |
 | `SESSION_MAX_DAYS` | 180 | A sign-in ends after this long in any case; the person needs a new code. |
 | `AGENT_TOKEN_DAYS` | 30 | How long a remote agent's or CI job's token works. Make a new one before then. |

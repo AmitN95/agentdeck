@@ -503,7 +503,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
   const code = invited && (
     <div className="invite">
       <p>
-        {invited.name ? `Code for ${invited.name}. ` : ''}Send it privately{isSupabase || !rotating ? ' (it works as their password)' : ': it works once, and only for a short time (a day unless your server says otherwise)'}. In AgentDeck they
+        {invited.name ? `Code for ${invited.name}. ` : ''}Send it privately{isSupabase || !rotating ? ' (it works as their password)' : ': it works once, and for one hour unless your server says otherwise'}. In AgentDeck they
         choose Team → Add a team → Join a team.
       </p>
       <Copy text={invited.code} />
