@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- **Session rows say their state in words** (Working, Needs you, Done, Stopped) under the title, which now has the whole
+  width. The count beside the logo says how many need you.
+- **Overview looks like what it is**, a panel you show or hide, so it no longer seems selected alongside Sessions or Tools.
+- **First run:** the setup list says which tools are optional, and New session offers **Choose a folder…** until you have a
+  project.
+- **Fix:** in a short window, New session's and other dialogs' buttons scrolled out of view.
+- **Fix:** the Task queue showed a task as running while its session was waiting for you.
+- **Fix:** the keyboard focus ring did not show on many buttons, such as the Settings menu and New session's tabs.
+- **Teammates' sessions** say Working or Waiting in words, like your own, and one running in Claude Code on the web is marked **web**.
+- **Short windows** give the sidebar's height back to the session list, and the Task queue bar stays on one line.
+- The session's time line says what each figure is; Tools keeps its tab names on one line and its pages one width.
+- **Fix:** the task queue's bar left the sidebar on Tools and on the full-window Overview. It now stays on every view.
+- **Claude in the browser:** **Team → your team → Connect agents outside AgentDeck** now sets a project up for Claude Code on the web
+  (its sessions show in the team with their state, and use its lessons) and gives the steps to add the team to claude.ai as
+  a custom connector. Your team server has to be on a public HTTPS address. [docs/browser.md](docs/browser.md)
+
 ## 0.14.0
 
 - **Updates has its own entry** in the Settings side menu, instead of sitting at the bottom of General.

@@ -289,7 +289,7 @@ export function App() {
           <img className="for-dark" src={mark} alt="" />
           <img className="for-light" src={markLight} alt="" />
           AgentDeck
-          {waiting > 0 && <span className="badge" title="Sessions that need you">{waiting}</span>}
+          {waiting > 0 && <span className="badge" title="Sessions that need you">{waiting} need{waiting === 1 ? 's' : ''} you</span>}
         </div>
         <button className="primary" onClick={() => setShowNew(true)}>
           <Icon name="plus" size={15} /> New session <kbd>{MOD}N</kbd>
@@ -385,7 +385,7 @@ export function App() {
                                   }}
                                   title="Right-click or Shift+F10 for actions, F2 to rename"
                                 >
-                                  <span className={`dot ${sessionState(s)}`} title={STATE_LABEL[sessionState(s)]} />
+                                  <span className={`dot ${sessionState(s)}`} aria-hidden="true" />
                                   <span className="session-title">{s.title}</span>
                                   {warningCount(s) > 0 && <span className="warn-mark" title="Has warnings: open the session for details"><Icon name="alert" size={12} /></span>}
                                   {!!s.subagents?.running && (
@@ -400,7 +400,10 @@ export function App() {
                                       {s.news.length}
                                     </span>
                                   )}
-                                  <span className="agent">{AGENTS[s.agent].label}</span>
+                                  <span className="session-sub">
+                                    <span className={`state-word ${sessionState(s)}`}>{STATE_LABEL[sessionState(s)]}</span>
+                                    <span className="agent"> · {AGENTS[s.agent].label}</span>
+                                  </span>
                                 </button>
                               ))}
                               {p.teammates.map((m) => (
@@ -409,11 +412,13 @@ export function App() {
                                   className="session teammate"
                                   title={`${m.user} · ${m.machine}${m.tickets?.length ? ` · ${m.tickets.join(', ')}` : ''}${m.branch ? ` · ${m.branch}` : ''}${m.agent in AGENTS ? ` · ${AGENTS[m.agent].label}` : ''}${m.model ? ` · ${m.model}` : ''}${m.reason && WAIT_REASON[m.reason] ? ` · ${WAIT_REASON[m.reason]}` : ''}`}
                                 >
-                                  <span className={`dot ${m.status}`} />
+                                  <span className={`dot ${m.status}`} aria-hidden="true" />
                                   <span className="session-title">{m.title}</span>
-                                  <span className="agent who">
-                                    {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
-                                    {m.user}
+                                  {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
+                                  {m.machine === 'Claude Code on the web' && <span className="remote-tag">web</span>}
+                                  <span className="session-sub">
+                                    {m.status === 'running' ? 'Working' : m.status === 'waiting' ? 'Waiting' : 'Stopped'}
+                                    <span className="agent who"> · {m.user}</span>
                                   </span>
                                 </div>
                               ))}
@@ -436,12 +441,12 @@ export function App() {
             <span>{github.name}</span>
           </div>
         )}
-        {view === 'sessions' && <Queue compact sessions={sessions} onOpen={openSession} prefill={plan} onPrefilled={() => setPlan(null)} openPlan={openPlan} onPlanOpened={() => setOpenPlan('')} />}
+        <Queue compact sessions={sessions} onOpen={openSession} prefill={plan} onPrefilled={() => setPlan(null)} openPlan={openPlan} onPlanOpened={() => setOpenPlan('')} />
         <div className="footer">
         <button className="team-status" onClick={() => setShowTeam(true)} title={offline.map((t) => `${t.name}: ${t.error}`).join('\n') || 'Your teams'}>
           <span className={`dot ${offline.length ? 'waiting' : 'running static'}`} />
           <span className="team-text">
-            {multiTeam ? `${teams!.teams.length - 1} team${teams!.teams.length > 2 ? 's' : ''}` : 'Local only · add a team'}
+            {multiTeam ? `${teams!.teams.length - 1} team${teams!.teams.length > 2 ? 's' : ''}` : <><span>Local only</span><small className="muted">Add a team</small></>}
             {(offline.length > 0 || pending > 0) && (
               <small>
                 {offline.length > 0 && <span className="warn">{offline.length} offline</span>}

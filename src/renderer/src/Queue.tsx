@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SharedQueueView, TeamQueues } from '../../shared/sharedqueue'
-import type { Project, QueueState, Session, Settings, SwarmView } from '../../shared/types'
+import { sessionState, STATE_LABEL, type Project, type QueueState, type Session, type Settings, type SwarmView } from '../../shared/types'
 import { ConfirmDialog } from './Confirm'
 import { AddTasks, type Prefill } from './AddTasks'
 import { Icon } from './Icon'
@@ -9,6 +9,14 @@ import { SharedQueues, waitingForYou } from './SharedQueues'
 import { shortTitle, Swarm } from './Swarm'
 
 const DOT: Record<string, string> = { running: 'working', done: 'done', failed: 'needs-you', proposed: 'needs-you' }
+
+/** A running task shows what its session is doing, so one that needs you never looks busy. */
+function QueueDot({ task, session }: { task: QueueState['tasks'][number]; session?: Session }) {
+  // Only "needs you" overrides: a session that finished a turn may still have its task running.
+  const live = task.status === 'running' && session && sessionState(session) === 'needs-you' ? 'needs-you' : null
+  const label = live ? STATE_LABEL[live] : task.status
+  return <span className={`dot ${live ?? DOT[task.status] ?? ''}`} role="img" aria-label={label} title={label} />
+}
 
 /** Your tasks, each run in its own session, and the queues shared with your team. Agents' proposals wait here for your approval. */
 export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPlan, onPlanOpened }: {
@@ -107,7 +115,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const row = (t: QueueState['tasks'][number], where = '') => (
     <li key={t.id}>
       <div className="queue-row">
-        <span className={`dot ${DOT[t.status] ?? ''}`} title={t.status} />
+        <QueueDot task={t} session={sessions.find((s) => s.id === t.sessionId)} />
         {t.sessionId && sessions.some((s) => s.id === t.sessionId) ? (
           <button className="queue-title" title={t.title} onClick={() => go(t.sessionId!)}>{t.title}</button>
         ) : (

@@ -84,7 +84,7 @@ export function Dashboard({
       )}
 
       <section className="tiles">
-        <Tile tone="amber" value={waiting.length} label="Needs you" hint={waiting[0] ? `longest ${ago(waiting[0].statusSince, now)}` : 'nothing blocked'} />
+        <Tile tone={waiting.length ? 'amber' : ''} value={waiting.length} label="Needs you" hint={waiting[0] ? `longest ${ago(waiting[0].statusSince, now)}` : 'nothing blocked'} />
         <Tile tone="green" value={running.length} label="Working now" hint={`${sessions.length - running.length - waiting.length} done`} />
         <Tile tone="blue" value={teammates.length} label="Teammates live" hint={remote.length ? `${remote.length} remote agent${remote.length === 1 ? '' : 's'}` : 'people in AgentDeck'} />
         <Tile

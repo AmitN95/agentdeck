@@ -74,11 +74,11 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
   const tokens = metrics ? metrics.tokens.input + metrics.tokens.output + metrics.tokens.cacheRead + metrics.tokens.cacheWrite : 0
   const cached = tokens ? Math.round((metrics!.tokens.cacheRead / tokens) * 100) : 0
   const items: { icon: IconName; text: string; title: string; tone?: string; cls?: string }[] = [
-    { icon: 'clock', text: duration(now - session.createdAt), title: `Started ${new Date(session.createdAt).toLocaleString()}` },
-    { icon: 'bolt', text: `${duration(t.working)} working`, title: 'Time the agent was producing output', cls: 'opt' },
+    { icon: 'clock', text: `open ${duration(now - session.createdAt)}`, title: `Started ${new Date(session.createdAt).toLocaleString()}` },
+    { icon: 'bolt', text: `agent busy ${duration(t.working)}`, title: 'Time the agent was producing output', cls: 'opt' },
     {
       icon: 'users',
-      text: t.waits ? `waited ${duration(t.waiting)} · ${t.waits}×` : 'never waited',
+      text: t.waits ? `waited for you ${duration(t.waiting)} · ${t.waits}×` : 'never waited for you',
       title: 'Time it sat waiting for you, and how many times it stopped to ask',
       tone: t.waits ? 'warn' : undefined
     }

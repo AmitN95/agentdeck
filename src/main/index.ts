@@ -1,3 +1,4 @@
+import { writeWebSetup } from './webagent'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
@@ -1145,6 +1146,12 @@ ipcMain.handle('team:role', (_e, id: string, memberId: string, role: string) =>
 )
 ipcMain.handle('team:agentToken', (_e, id: string) => teams.get(id).agentToken())
 ipcMain.handle('team:mcp', (_e, id: string) => teams.get(id).mcpEndpoint())
+// The folder is chosen in a dialog here, so the window cannot name where files are written.
+ipcMain.handle('team:webAgentSetup', async () => {
+  const opts: Electron.OpenDialogOptions = { properties: ['openDirectory'], title: 'Choose the project to set up', buttonLabel: 'Add files' }
+  const res = await (parent() ? dialog.showOpenDialog(parent()!, opts) : dialog.showOpenDialog(opts))
+  return res.canceled || !res.filePaths[0] ? null : writeWebSetup(res.filePaths[0])
+})
 ipcMain.handle('team:shareCode', (_e, id: string) => teams.get(id).shareCode())
 ipcMain.handle('team:prereqs', () => prerequisites())
 ipcMain.handle('app:projectDir', () => kitDir())

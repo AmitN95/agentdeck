@@ -618,7 +618,7 @@ sees each other's live sessions and shares lessons; each agent works in its own 
      the README (server/setup.sh, deploy/railway, deploy/gcp, deploy/aws). Before anything that creates paid cloud resources,
      show me what it will create and wait for my yes. The script ends by printing my admin invite code.
 5. Optional: connect this assistant to the team over MCP so it shares lessons and shows its work in my teammates'
-   sidebars: in AgentDeck open Team → my team → Connect a remote agent and run the command shown there.
+   sidebars: in AgentDeck open Team → my team → Connect agents outside AgentDeck and run the command shown there.
 
 Keep secrets (invite codes, tokens, server/.env) out of chats, commits and logs. If a step fails, read the error,
 fix the cause and retry; every script is safe to run again.
@@ -742,7 +742,7 @@ export const boost = 2
           <div class="top">Retry failed webhooks <span class="dot"></span></div>
           <div class="agent">codex · billing-api</div>
           <div class="branch">agent/retry-webhooks-7f2a19</div>
-          <div class="meta"><span>local</span><span>⏱ 9m</span><span>waited 2m</span></div>
+          <div class="meta"><span>local</span><span>⏱ 9m</span><span>waited for you 2m</span></div>
           <pre><span>dedupe on event id</span><span>add backoff: 1s, 4s, 16s</span><span><span class="c-amb">?</span> ok to run migrations?</span><span><span class="c-dim">needs you</span></span></pre>
           <div class="state">waiting for you</div>
         </div>
@@ -991,7 +991,7 @@ export const boost = 2
       </article>
       <article class="slide">
         <h3>Remote agents join the table.</h3>
-        <p>Every team server speaks MCP. Cloud sessions and CI jobs register their work, read the team's lessons and save new ones.</p>
+        <p>Every team server speaks MCP. Cloud sessions and CI jobs register their work, read the team's lessons and save new ones. Claude Code on the web and claude.ai chats connect too, to a server on a public HTTPS address.</p>
         <div class="demo"><div class="codebox"><span class="c-dim">$</span> claude mcp add --transport http agentdeck https://your-team.example.com/mcp</div></div>
       </article>
       <article class="slide">
