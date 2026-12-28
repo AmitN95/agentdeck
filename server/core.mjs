@@ -213,7 +213,8 @@ const FEED_PREFIX = 'feed_'
 const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
 const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
-const REVIEW_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/learnings', 'POST /v1/learnings/decide'])
+// The web console: the board, lesson review and the member list, and nothing an app or an agent does.
+const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -386,7 +387,7 @@ export function teamServer({
     if (!s.scope) return who
     // An assistant signed in through the browser reaches /mcp only, and without the person's rights unless they gave them.
     if (s.scope === 'mcp-agent') return { ...who, role: 'member', owner: false, agent: true, only: 'mcp' }
-    return { ...who, only: s.scope === 'review' ? 'review' : 'mcp' }
+    return { ...who, only: s.scope === 'web' ? 'web' : 'mcp' }
   }
 
   async function agent(raw) {
@@ -1041,14 +1042,13 @@ export function teamServer({
         if (out) return out
       }
       // The calls made before there is a token.
-      // A one-time code (or the server's token) for a browser page: the board for 12 hours, or lesson review for one.
-      if ((url.pathname === '/v1/board/code' || url.pathname === '/v1/review/session') && req.method === 'POST' && !hostMembers) {
+      // A one-time code (or the server's token) signs a browser in to the web console, for half a day.
+      if (url.pathname === '/v1/web/session' && req.method === 'POST' && !hostMembers) {
         if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
         try {
           const who = await signIns.use((await body(req)).code)
-          if (url.pathname === '/v1/board/code') return send(200, { token: await teamBoard.session(who.adminHash ? { name: 'admin', adminHash: who.adminHash } : { name: who.name, id: who.memberId }) })
-          const { token } = await signIns.open({ memberId: who.memberId, adminHash: who.adminHash, scope: 'review', maxMs: 3_600_000 })
-          return send(200, { token, team: teamName })
+          const pair = await signIns.open({ memberId: who.memberId, adminHash: who.adminHash, scope: 'web', maxMs: 12 * 3_600_000 })
+          return send(200, { ...pair, team: teamName, kind })
         } catch (e) {
           if (e.status === 401) await attempts.failed(address)
           throw e
@@ -1092,7 +1092,7 @@ export function teamServer({
         const who = (call.who = await identify(req, address))
         if (!who) return send(401, { error: 'invalid token' }, { 'www-authenticate': `Bearer realm="agentdeck"${assistants ? `, resource_metadata="${base}/.well-known/oauth-protected-resource"` : ''}` })
         if (who.old) return send(401, { error: 'this token is from an older version: connect again with a new invite code' })
-        if (who.only && who.only !== 'mcp') return send(403, { error: 'this sign-in only reviews lessons' })
+        if (who.only && who.only !== 'mcp') return send(403, { error: 'this sign-in is for the web page' })
         // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
         const asked = await body(req)
@@ -1107,7 +1107,7 @@ export function teamServer({
       if (!who) return send(401, { error: 'invalid token' })
       if (who.old && asked !== 'POST /v1/session') return send(401, { error: 'this token is from an older version: update AgentDeck, or ask for a new invite code' })
       if (who.only === 'mcp') return send(403, { error: 'this sign-in is for an assistant: it works over MCP only' })
-      if (who.only === 'review' && !REVIEW_ROUTES.has(asked)) return send(403, { error: 'this sign-in only reviews lessons' })
+      if (who.only === 'web' && !WEB_ROUTES.has(asked)) return send(403, { error: 'the web page cannot do this' })
       if (who.agent && !AGENT_ROUTES.has(asked)) return send(403, { error: 'an agent token cannot do this' })
       if (who.feed && !FEED_ROUTES.has(asked)) return send(403, { error: 'a feed token only reads claims and events' })
       // A board sign-in reads the board, and a link code does nothing but become one.

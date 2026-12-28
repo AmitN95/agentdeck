@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Use a team server without the app.** Add its `/mcp` address in claude.ai or Claude Code and paste your invite code on the page it opens. New pages: `/connect` (how to) and `/review` (approve suggested lessons). [docs/connect.md](docs/connect.md)
+- **Use a team server without the app.** Add its `/mcp` address in claude.ai or Claude Code and paste your invite code on the page it opens. The team board page is now a console in AgentDeck's design: board, lesson review, inviting and removing people, and how to connect (`/connect` shows that last part to anyone). [docs/connect.md](docs/connect.md)
 - **Fixed:** invite codes work on the team board page again.
 - **`server/upgrade.sh`** backs up, updates and restarts a Docker server, and says how to go back.
 - **The app says when a team server is older** than it.

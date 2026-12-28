@@ -33,9 +33,9 @@ const html = (status, body, returnsTo) => ({
   headers: {
     ...STYLE,
     'content-type': 'text/html; charset=utf-8',
-    'content-security-policy': `default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'${returnsTo ? ` ${new URL(returnsTo).origin}` : ''}`
+    'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'${returnsTo ? ` ${new URL(returnsTo).origin}` : ''}`
   },
-  body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>Connect to AgentDeck</title><link rel="stylesheet" href="../connect.css"></head><body><main>${body}</main></body></html>`
+  body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark light"><title>Connect to AgentDeck</title><link rel="icon" href="../mark.svg" type="image/svg+xml"><link rel="stylesheet" href="../board.css"><script src="../theme.js"></script></head><body><main class="signin glass"><img src="../mark.svg" alt="" width="72" height="72">${body}</main></body></html>`
 })
 
 async function form(req, HttpError) {
@@ -63,17 +63,17 @@ export function oauth({ pool, HttpError, signIns, teamName, redirects = [], admi
     return html(
       error ? 400 : 200,
       `<h1>Connect to ${esc(teamName)}</h1>
-<p>An assistant at <b>${esc(host)}</b> wants to use your team’s lessons and show what it is working on.</p>
+<p class="muted">An assistant at <b>${esc(host)}</b> wants to use your team’s lessons and show what it is working on.</p>
 <form method="post" action="authorize">${hidden}
 <label for="code">Your invite code</label>
 <input id="code" name="code" type="password" autocomplete="off" spellcheck="false" required autofocus placeholder="adk1_…">
-<label for="name">Your name <span>(only needed with the admin code)</span></label>
+<label for="name">Your name <span class="muted">(with the admin code)</span></label>
 <input id="name" name="name" autocomplete="name" maxlength="100">
 <label class="check"><input type="checkbox" name="manage" value="1"> Let this assistant invite and remove people (admins only)</label>
-<button type="submit">Connect</button>
+<button type="submit" class="primary">Connect</button>
 ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
 </form>
-<p class="small">Only continue if you started this yourself. Type the code here, never into a chat.</p>`,
+<p class="muted small">Only continue if you started this yourself. Type the code here, never into a chat.</p>`,
       params.redirect_uri
     )
   }

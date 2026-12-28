@@ -42,7 +42,7 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
   }
 
   /** A new sign-in, for a member or (adminHash) for the holder of the server's own token. */
-  /** scope: '' is a whole sign-in (the app's); 'mcp-agent' and 'mcp-admin' reach only /mcp; 'review' only reviews lessons. */
+  /** scope: '' is a whole sign-in (the app's); 'mcp-agent' and 'mcp-admin' reach only /mcp; 'web' is the web console. */
   async function open({ memberId = null, adminHash = null, maxMs = life.maxDays * DAY, idTokenHash = null, scope = '', name = null }) {
     const id = randomUUID()
     const out = pair(id)

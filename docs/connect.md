@@ -32,8 +32,9 @@ sign-in lasts no longer than `OIDC_SESSION_DAYS`.
 
 - **Your code** is the admin code the deploy script printed. Connecting with it, tick **Let this assistant invite and
   remove people** if you want to say "invite Dana" to Claude. Claude answers with a code to send to Dana.
-- **Approve lessons** at `https://your-server/review`. What assistants suggest reaches nobody until a person approves it.
-- **See who is on what** at `https://your-server/board`.
+- **The team console** at `https://your-server/board`: sign in with your code. It looks like AgentDeck and holds what the
+  server does: the board, **Lessons** (approve what assistants suggest; it reaches nobody until then), **People** (invite,
+  new codes, remove), **Tokens** and **Connect**. It works on a phone too. `/review` opens it on Lessons.
 - **A new code** for someone who already joined: only with your admin connection ("make a new code for Dana").
 
 ## Put a server online with Claude's help

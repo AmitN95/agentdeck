@@ -1,4 +1,5 @@
-// The address is worked out here, so a server published under a path still shows its own.
+// How to connect an assistant: fills in this server's own address, on /connect and in the console.
+{
 const url = new URL('mcp', location.href).href
 const set = (id, text) => (document.getElementById(id).textContent = text)
 set('url', url)
@@ -24,3 +25,4 @@ for (const b of document.querySelectorAll('[data-copy]'))
     b.textContent = 'Copied'
     setTimeout(() => (b.textContent = 'Copy'), 1500)
   })
+}

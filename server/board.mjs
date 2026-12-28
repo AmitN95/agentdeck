@@ -77,9 +77,6 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     return raw
   }
 
-  /** A read-only board session for someone who proved who they are with a code (see core.mjs). */
-  const session = (who) => key(BOARD_PREFIX, who, 12 * 3600)
-
   /** Who a link code or board session belongs to; a link code works once. Null when it is not one of ours, or too old. */
   async function identify(raw) {
     const link = raw.startsWith(LINK_PREFIX)
@@ -206,5 +203,5 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     'POST /v1/board/session': async (_req, _url, who) => ({ token: await key(BOARD_PREFIX, who, 12 * 3600), name: who.name })
   }
 
-  return { routes, identify, session, isKey: (raw) => raw.startsWith(LINK_PREFIX) || raw.startsWith(BOARD_PREFIX) }
+  return { routes, identify, isKey: (raw) => raw.startsWith(LINK_PREFIX) || raw.startsWith(BOARD_PREFIX) }
 }

@@ -139,37 +139,44 @@ describe('an assistant signing in from the browser', () => {
     for (let i = 0; i < 31; i++) await ok.post('/oauth/token', { grant_type: 'refresh_token', refresh_token: 'rt_no' })
     expect((await ok.post('/oauth/token', { grant_type: 'refresh_token', refresh_token: 'rt_no' })).status).toBe(429)
     expect((await ok.post('/oauth/token', { grant_type: 'refresh_token', refresh_token: pair.refresh_token })).status).toBe(200)
-    expect((await t.call('POST', '/v1/review/session', { code: 'x' })).status).toBe(429)
+    expect((await t.call('POST', '/v1/web/session', { code: 'x' })).status).toBe(429)
     const hosted = team({ hostMembers: true })
     expect((await hosted.call('GET', '/.well-known/oauth-authorization-server')).status).toBe(404)
   })
 })
 
 describe('the web pages', () => {
-  it('serve the guide, and take an invite code without ending other sign-ins', async () => {
+  it('are served, and an invite code opens the console without ending other sign-ins', async () => {
     const t = team()
-    for (const path of ['/connect', '/connect.js', '/connect.css', '/review', '/review.js', '/board']) expect((await t.send(path)).status, path).toBe(200)
+    for (const path of ['/connect', '/connect.js', '/theme.js', '/review', '/board', '/board.css']) expect((await t.send(path)).status, path).toBe(200)
     const dana = await t.invite('Dana')
     const app = (await t.call('POST', '/v1/invites/redeem', { invite: dana.token })).body
     const again = (await t.call('POST', '/v1/members/invite', { id: dana.id }, OWNER)).body
-    const board = await t.call('POST', '/v1/board/code', { code: again.token })
-    expect((await t.call('GET', '/v1/board', undefined, board.body.token)).status).toBe(200)
+    const web = await t.call('POST', '/v1/web/session', { code: again.token })
+    expect((await t.call('GET', '/v1/board', undefined, web.body.token)).status).toBe(200)
     expect((await t.call('GET', '/v1/whoami', undefined, app.token)).status).toBe(200)
-    expect((await t.call('POST', '/v1/board/code', { code: again.token })).status).toBe(401)
-    const own = await t.call('POST', '/v1/board/code', { code: OWNER })
-    expect((await t.call('GET', '/v1/board', undefined, own.body.token)).status).toBe(200)
+    expect((await t.call('POST', '/v1/web/session', { code: again.token })).status).toBe(401)
+    // A member's console neither manages people nor reaches the app's calls.
+    expect((await t.call('GET', '/v1/members', undefined, web.body.token)).status).toBe(403)
+    expect((await t.call('PUT', '/v1/presence', {}, web.body.token)).status).toBe(403)
+    expect((await t.call('POST', '/mcp', {}, web.body.token)).status).toBe(403)
   })
 
-  it('lets a person approve a suggestion, with a sign-in that does nothing else', async () => {
+  it('let the admin approve a suggestion and invite people, renew, and sign out', async () => {
     const t = team()
     const bot = await t.connect((await t.invite('Dana')).token)
     await t.tool(bot.access_token, 'save_lesson', { repo: 'github.com/acme/shop', text: 'Run the seed first' })
-    const review = (await t.call('POST', '/v1/review/session', { code: OWNER })).body.token
-    const [waiting] = (await t.call('GET', '/v1/learnings?all=1&review=1', undefined, review)).body
-    expect((await t.call('POST', '/v1/learnings/decide', { id: waiting.id, action: 'approve' }, review)).status).toBe(200)
-    expect((await t.call('GET', '/v1/members', undefined, review)).status).toBe(403)
-    expect((await t.call('POST', '/mcp', {}, review)).status).toBe(403)
+    const web = (await t.call('POST', '/v1/web/session', { code: OWNER })).body
+    const [waiting] = (await t.call('GET', '/v1/learnings?all=1&review=1', undefined, web.token)).body
+    expect((await t.call('POST', '/v1/learnings/decide', { id: waiting.id, action: 'approve' }, web.token)).status).toBe(200)
     expect((await t.tool(bot.access_token, 'team_lessons', { repo: 'github.com/acme/shop' })).content[0].text).toContain('Run the seed first')
+    expect((await t.call('POST', '/v1/members', { name: 'Omer' }, web.token)).body.token).toMatch(/^inv_/)
+    const renewed = (await t.call('POST', '/v1/session/refresh', { refreshToken: web.refreshToken })).body
+    // Still the console's own limits after renewing.
+    expect((await t.call('GET', '/v1/members', undefined, renewed.token)).status).toBe(200)
+    expect((await t.call('PUT', '/v1/presence', {}, renewed.token)).status).toBe(403)
+    expect((await t.call('DELETE', '/v1/session', undefined, renewed.token)).status).toBe(200)
+    expect((await t.call('GET', '/v1/whoami', undefined, renewed.token)).status).toBe(401)
   })
 
   it('say the server’s version, which the app compares with its own', async () => {
