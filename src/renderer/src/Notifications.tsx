@@ -2,6 +2,7 @@ import { useDialog } from './dialog'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Notice, NoticeKind } from '../../shared/types'
+import { useClosing } from './useClosing'
 import { Icon, type IconName } from './Icon'
 
 const LOOK: Record<NoticeKind, [IconName, string]> = {
@@ -20,10 +21,18 @@ const ago = (at: number) => {
   return min < 1 ? 'now' : min < 60 ? `${min}m` : min < 1440 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`
 }
 
+/** Above the bell's row with the same gap and left edge as the task queue's panel, however tall the footer is. */
+function above(bell: HTMLElement | null): React.CSSProperties | undefined {
+  const row = bell?.parentElement?.getBoundingClientRect()
+  const top = bell?.getBoundingClientRect().top
+  return row && top !== undefined ? { insetInlineStart: bell!.parentElement!.firstElementChild!.getBoundingClientRect().left, bottom: window.innerHeight - top + 8, maxHeight: top - 24 } : undefined
+}
+
 /** The bell: what happened while you were not looking, with one button to deal with each. */
 export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
   const [items, setItems] = useState<Notice[]>([])
   const [open, setOpen] = useState(false)
+  const { mounted, leaving } = useClosing(open)
   const root = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -38,6 +47,10 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
     return () => window.removeEventListener('agentdeck:notifications', toggle)
   }, [])
 
+  // After the render, not during it: React puts focus back where it was at the end of a render.
+  useEffect(() => {
+    if (leaving && document.activeElement?.closest('.bell-panel')) root.current?.focus()
+  }, [leaving])
   const unread = items.filter((n) => !n.read).length
   // The ones waiting on you stand out from the ones that only tell you something.
   const urgent = items.some((n) => !n.read && (n.kind === 'waiting' || n.kind === 'invite'))
@@ -54,10 +67,10 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
         <Icon name="bell" size={16} />
         {unread > 0 && <span className="bell-count">{unread > 99 ? '99+' : unread}</span>}
       </button>
-      {open &&
+      {mounted &&
         createPortal(
-          <div className="bell-back" onClick={() => setOpen(false)}>
-            <div ref={panel} className="bell-panel" role="dialog" aria-label="Notifications" onClick={(e) => e.stopPropagation()}>
+          <div className={`bell-back${leaving ? ' leaving' : ''}`} aria-hidden={leaving || undefined} onClick={() => setOpen(false)}>
+            <div ref={leaving ? null : panel} className="bell-panel" style={above(root.current)} role="dialog" aria-label="Notifications" onClick={(e) => e.stopPropagation()}>
               <div className="bell-head">
                 <h2>Notifications</h2>
                 {unread > 0 && <button type="button" className="link" onClick={() => void window.api.noticeRead()}>Mark all read</button>}

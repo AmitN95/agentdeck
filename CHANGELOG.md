@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Dropdown arrows are no longer clipped** by the field's rounded border.
+- **Tools tabs share one layout,** so switching no longer moves the title, tabs or content around.
+- **The task queue and notifications unfold** from their buttons and fold back, instead of popping up.
 - **Slack digest, opt-in:** set `SLACK_WEBHOOK_URL` on the team server for one message a day. Update the server to get it. [docs/events.md](docs/events.md#slack-digest)
 - **Review without leaving:** comment on lines in **Changes** and send them to the agent, **Discard** a file's uncommitted changes (with **Undo**), and jump to the next session that needs you (`⇧⌘J`).
 - **A simpler first run:** the start screen shows only what stands between you and a first session, with optional tools folded away, and the first **New session** asks for less.

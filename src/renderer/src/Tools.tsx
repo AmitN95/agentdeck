@@ -5,6 +5,7 @@ import { ConfirmDialog } from './Confirm'
 import { TeamSkills } from './Skills'
 import { InitialContextPanel } from './InitialContext'
 import { TeamTools } from './TeamTools'
+import { ToolPanel } from './ToolPanel'
 import { Savers } from './Savers'
 import { Agents } from './Agents'
 import { Profiles } from './Profiles'
@@ -104,32 +105,7 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
   return (
     <div className="dash tools">
       <header className="dash-head">
-        <div>
-          <h1>Tools</h1>
-          {sub === 'profiles' && <p className="muted">Your own setups on top of Claude Code, kept on this computer. Pick one in New session.</p>}
-          {sub === 'agents' && (
-            <p className="muted">
-              Your own reviewers and helpers, kept on this computer. Each run reports every item on its checklist.
-            </p>
-          )}
-          {sub === 'ideas' && (
-            <p className="muted">
-              Ideas from work your agents keep repeating, found in the sessions AgentDeck started (Claude Code and Codex). Read on this
-              computer; nothing is uploaded.
-            </p>
-          )}
-        </div>
-        {sub === 'ideas' && (
-        <div className="tools-scan">
-          <span className="muted">
-            {view ? `${view.sessionsRead} session${view.sessionsRead === 1 ? '' : 's'} read · ${ago(view.scannedAt)}` : 'Reading…'}
-          </span>
-          <button onClick={() => void scan()} disabled={busy}>
-            <Icon name="restart" size={14} />
-            {busy ? 'Looking…' : 'Look again'}
-          </button>
-        </div>
-        )}
+        <h1>Tools</h1>
       </header>
       <div className="tabs tools-tabs" role="tablist" aria-label="Tools">
         {TABS.map(([id, label, icon]) => {
@@ -153,14 +129,31 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
           ))}
         </div>
       )}
+      <div className="tool-page" key={sub}>
       {sub === 'review' && <ReviewDialog inline onClose={() => undefined} onChanged={() => window.dispatchEvent(new Event(REVIEW_CHANGED))} />}
       {sub === 'ideas' && error && <div className="error">{error}</div>}
 
       {sub === 'ideas' && (
         <>
-      <section className="tools-list" aria-label="Suggestions">
+      <ToolPanel
+        icon="sparkles"
+        title="Ideas"
+        about="From work your agents keep repeating in the sessions AgentDeck started (Claude Code and Codex). Read on this computer; nothing is uploaded."
+        actions={
+          <div className="tools-scan">
+            <span className="muted">
+              {view ? `${view.sessionsRead} session${view.sessionsRead === 1 ? '' : 's'} read · ${ago(view.scannedAt)}` : 'Reading…'}
+            </span>
+            <button onClick={() => void scan()} disabled={busy}>
+              <Icon name="restart" size={14} />
+              {busy ? 'Looking…' : 'Look again'}
+            </button>
+          </div>
+        }
+      >
+      <div className="tools-list">
         {view && view.suggestions.length === 0 && (
-          <div className="panel tools-empty">
+          <div className="tools-empty">
             <Icon name="tools" size={22} className="accent" />
             <strong>No ideas right now</strong>
             <p className="muted">
@@ -172,7 +165,9 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
         {view?.suggestions.map((s) => (
           <Suggestion key={s.id} s={s} onAccept={(d) => act(window.api.acceptTool(s.id, d))} onDismiss={() => act(window.api.dismissTool(s.id))} />
         ))}
-      </section>
+      </div>
+      <p className="muted tools-foot">A tool you accept is on for your sessions only, until you share it with a team.</p>
+      </ToolPanel>
 
       {view && view.accepted.length > 0 && (
         <section className="panel" aria-labelledby="tools-on">
@@ -212,6 +207,7 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
       {sub === 'savers' && <Savers />}
       {sub === 'skills' && <TeamSkills onAddTeam={onAddTeam} />}
       {sub === 'context' && <InitialContextPanel />}
+      </div>
       {removing && (
         <ConfirmDialog
           title={`Remove ${removing.type === 'command' ? removing.name : 'this note'}?`}
@@ -223,7 +219,6 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
           <p>New and running sessions on {removing.repoName} stop getting it. A copy already shared with a team stays with the team.</p>
         </ConfirmDialog>
       )}
-      {sub === 'ideas' && <p className="muted tools-foot">A tool you accept is on for your sessions only, until you share it with a team.</p>}
     </div>
   )
 }

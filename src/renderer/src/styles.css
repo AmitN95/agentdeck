@@ -146,6 +146,10 @@ input, select, textarea {
   transition: border-color var(--move) var(--ease), box-shadow var(--move) var(--ease), background-color var(--move) var(--ease);
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--focus), inset 0 1px 2px rgba(0, 0, 0, 0.18); outline: none; }
+/* Our own arrow: the built-in one sits against the border and gets clipped by the rounded corner. */
+select:not([multiple]):not([size]) { appearance: none; padding-inline-end: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23b4b8c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; text-overflow: ellipsis; }
+select:not([multiple]):not([size]):dir(rtl) { background-position: left 11px center; }
+:root[data-theme='light'] select:not([multiple]):not([size]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%234a5468' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E"); }
 kbd { font: 11px system-ui; opacity: 0.6; margin-inline-start: 6px; letter-spacing: 0.02em; }
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11.5px; }
@@ -998,7 +1002,15 @@ html[data-platform='darwin'] .popout { padding-top: 10px; }
 .queue-bar > :not(.queue-bar-name) { flex: none; white-space: nowrap; }
 legend .optional { margin-inline-start: 6px; }
 .queue-bar .badge { margin: 0; white-space: nowrap; }
-.queue-bar .chev { display: inline-block; color: var(--muted); transform: rotate(-90deg); }
+.queue-bar .chev { display: inline-block; color: var(--muted); transform: rotate(-90deg); transition: transform 220ms var(--ease); }
+/* The panel unfolds upward from its bar, and folds back into it. The negative inset keeps the shadow in view. */
+.queue-pop { animation: unfold 260ms var(--ease); }
+.queue-pop.leaving { animation: unfold 160ms ease-in reverse forwards; pointer-events: none; }
+.bell-panel { animation: unfold 260ms var(--ease); }
+.bell-back.leaving { pointer-events: none; }
+.bell-back.leaving .bell-panel { animation: unfold 160ms ease-in reverse forwards; }
+@keyframes unfold { from { clip-path: inset(100% -60px -60px -60px); opacity: 0; transform: translateY(10px); } 40% { opacity: 1; } to { clip-path: inset(-60px); transform: none; } }
+[data-motion='reduce'] .queue-bar .chev { transition: none; }
 .queue-bar[aria-expanded='true'] .chev { transform: rotate(90deg); }
 /* Solid, and no filter or transform: a dialog opened from inside still covers the whole window. */
 .queue-pop { position: fixed; z-index: 8; margin: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 140px); overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-xl); box-shadow: var(--panel-shadow); -webkit-app-region: no-drag; }
@@ -1306,3 +1318,27 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .commit-bar button { white-space: nowrap; }
 .brand button.badge { flex: none; width: auto; min-width: max-content; padding: 1px 8px; min-height: 0; border: 0; cursor: pointer; font-family: inherit; }
 .brand button.badge:hover { filter: brightness(1.06); }
+
+/* Tools: every tab is the same panel under a title and tabs that stay put */
+.tools { scrollbar-gutter: stable; }
+.tools .dash-head h1 { margin: 0 0 14px; }
+.tools .tools-tabs { margin: 0 0 14px; }
+.tools .tools-subtabs { margin: -4px 0 14px; }
+.tool-page { max-width: 860px; display: flex; flex-direction: column; gap: 14px; animation: fade 180ms ease-out; }
+.tool-page .agents, .tool-page .savers { gap: 14px; }
+.tool-page .panel { flex: none; }
+.tool-page .panel > header { padding: 16px 18px 12px; }
+.tool-page .panel h2 { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.tool-page .panel-body { padding: 0 18px 16px; gap: 10px; }
+.panel-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.panel > header.has-action .panel-actions button { white-space: nowrap; }
+.tool-page .tools-list { margin: 0; }
+.tool-page .tools-empty { padding: 4px 0; }
+.tool-page .tools-foot { margin: 0; }
+.tool-page .modal.review.inline { width: 100%; max-width: none; height: auto; min-height: 0; max-height: none; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--sheen), rgba(var(--ink), 0.035); box-shadow: inset 0 1px 0 var(--glass-edge), 0 10px 30px -20px rgba(0, 0, 0, 0.5); }
+.tool-page .review.inline > h2 { font-size: 14px; display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; }
+.tool-page .review.inline > h2 + p { font-size: 12px; margin: 2px 0 12px; }
+.tool-page .tools-empty { border-top: 1px solid var(--line); padding-top: 14px; }
+.tool-page .tools-empty > .icon { display: none; }
+.tool-page .panel .panel { box-shadow: none; }
+@media (max-width: 1000px) { .tools .tools-tabs button > .icon { display: none; } }

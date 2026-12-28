@@ -4,6 +4,7 @@ import type { SharedQueueView, TeamQueues } from '../../shared/sharedqueue'
 import { sessionState, STATE_LABEL, type Project, type QueueState, type Session, type Settings, type SwarmView } from '../../shared/types'
 import { ConfirmDialog } from './Confirm'
 import { AddTasks, type Prefill } from './AddTasks'
+import { useClosing } from './useClosing'
 import { Icon } from './Icon'
 import { SharedQueues, waitingForYou } from './SharedQueues'
 import { shortTitle, Swarm } from './Swarm'
@@ -32,6 +33,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
 }) {
   // In the sidebar it is one bar; the queue opens in a panel above it.
   const [shown, setShown] = useState(!compact)
+  const { mounted, leaving } = useClosing(shown)
   const bar = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [queue, setQueue] = useState<QueueState>({ tasks: [], paused: false, spentTokens: 0 })
@@ -288,7 +290,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
     // Above the bar, over the main view, so it is not squeezed into the sidebar.
     const at = bar.current?.getBoundingClientRect()
     return createPortal(
-      <div className="queue queue-pop" role="dialog" aria-label="Queued tasks" ref={panel} style={{ left: at?.left ?? 12, bottom: at ? window.innerHeight - at.top + 8 : 64 }}>
+      <div className={`queue queue-pop${leaving ? ' leaving' : ''}`} role="dialog" aria-label="Queued tasks" aria-hidden={leaving || undefined} ref={panel} style={{ left: at?.left ?? 12, bottom: at ? window.innerHeight - at.top + 8 : 64 }}>
         <div className="queue-head">
           <h2>Task queue</h2>
           {controls}
@@ -318,7 +320,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
           {controls}
         </div>
       )}
-      {shown && (compact ? pop() : body)}
+      {compact ? mounted && pop() : shown && body}
       {viewed && <Swarm swarm={viewed} onOpen={(id) => (setViewing(''), go(id))} onChanged={() => (loadSwarms(), load())} onClose={() => setViewing('')} />}
       {adding && settings && (
         <AddTasks
