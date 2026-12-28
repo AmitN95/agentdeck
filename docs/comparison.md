@@ -46,7 +46,7 @@ different trade-offs in platform, supported agents and price. Where AgentDeck is
 
 - **Memory and teams are the point**, not an extra: your own review agents with a checklist report, lessons, a notes vault, shared tools and skills, live team presence, remote agents over MCP.
 - **Your data stays yours**: no account, no telemetry; team storage is a server you run (this computer, a remote machine over SSH,
-  Railway, Google Cloud, AWS) or Supabase, and the code never leaves git.
+  Railway, Google Cloud, AWS), and the code never leaves git.
 - **Every major platform and several agents**, including local models, in one app.
 - **Open and checkable**: MIT licensed, with signed release checksums, build provenance and a published test and security process
   ([how to verify a download](RELEASING.md#verifying-a-download), [how it is tested](testing-and-fresh-install.md)).

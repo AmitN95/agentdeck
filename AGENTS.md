@@ -1,7 +1,7 @@
 # Working on AgentDeck
 
 AgentDeck is an Electron app (React renderer) that runs Claude Code, Codex and other agent sessions in git worktrees,
-with an optional self-hosted or Supabase team backend. The repository is public and MIT licensed.
+with an optional self-hosted team server (teams already on Supabase still work; no new ones are offered). The repository is public and MIT licensed.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) too. "Under the hood" in the [README](README.md#under-the-hood) says which file
 does what.
