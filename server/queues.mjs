@@ -55,17 +55,18 @@ export function cleanReports(input) {
 }
 
 /** creator: whether the team has a creator who signs in with the server's own token, and so is no member. */
-export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator: hasCreator = true }) {
+export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, creator: hasCreator = true }) {
   const me = (who) => who.id ?? 'admin'
   async function find(id) {
     const { rows } = await pool.query('select id, owner, doc from team_queues where id = $1', [String(id)])
     return rows[0]
   }
-  const invited = (row, who) => row && (row.owner === me(who) || row.doc.members.includes(me(who)))
+  /** Your own queue, or one you are invited to on a repository you see. */
+  const invited = async (row, who) => !!row && (row.owner === me(who) || (row.doc.members.includes(me(who)) && (await maySee(row.doc.repo, who))))
   const gone = () => new HttpError(404, 'no such queue')
   return {
     'GET /v1/queues': async (_req, _url, who) => {
-      const [{ rows }, people, creator] = await Promise.all([
+      const [found, people, creator] = await Promise.all([
         pool.query(
           // Your own first: queues others invite you to cannot push yours off the list.
           'select id, owner, doc from team_queues where owner = $1 or doc->\'members\' ? $1 order by (owner = $1) desc, updated_at desc limit 100',
@@ -74,6 +75,8 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator:
         pool.query('select id, name from members where revoked_at is null order by name limit 500'),
         pool.query("select value from team_settings where key = 'creator_name'")
       ])
+      const mine = await Promise.all(found.rows.map((r) => invited(r, who)))
+      const rows = found.rows.filter((_, i) => mine[i])
       const claims = rows.length
         ? (await pool.query('select queue_id, task_id, member from team_queue_claims where queue_id = any($1)', [rows.map((r) => r.id)])).rows
         : []
@@ -97,7 +100,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator:
       const input = await body(req)
       const doc = cleanQueue(input)
       if (!doc) throw new HttpError(400, 'a queue needs a name, a repository and valid tasks')
-      await acceptRepo(doc.repo)
+      await acceptRepo(doc.repo, who)
       // The creator signs in with the server's own token, which carries no name: keep the one their app sends.
       const by = who.owner && !who.id && label(input.by, 200)
       if (by) await pool.query(`insert into team_settings (key, value) values ('creator_name', $1) on conflict (key) do update set value = excluded.value`, [by])
@@ -126,7 +129,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator:
     'POST /v1/queues/claim': async (req, _url, who) => {
       const { id, task } = await body(req)
       const row = await find(id)
-      if (!invited(row, who)) throw gone()
+      if (!(await invited(row, who))) throw gone()
       const free = row.doc.started && row.doc.tasks.some((t) => t.id === task && !t.assignee)
       const approved = (await pool.query("select 1 from team_queue_replies where queue_id = $1 and member = $2 and answer = 'approved'", [row.id, me(who)])).rowCount
       if (!free || (!approved && row.owner !== me(who))) return { won: false }
@@ -139,7 +142,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, newId, creator:
       const { id, answer, hash, tasks, reports } = await body(req)
       if (answer !== 'approved' && answer !== 'declined') throw new HttpError(400, 'answer is approved or declined')
       const row = await find(id)
-      if (!invited(row, who)) throw gone()
+      if (!(await invited(row, who))) throw gone()
       await pool.query(
         `insert into team_queue_replies (queue_id, member, answer, tasks, hash, reports) values ($1, $2, $3, $4, $5, $6)
          on conflict (queue_id, member) do update set answer = $3, tasks = $4, hash = $5, reports = $6`,

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Groups, for a service that hosts the team server itself:** it can say which repositories each person sees (`reposOf`). Nothing about the others reaches them, in the app, on the board or over MCP, and they cannot send anything about them. Teams on AgentDeck's own server see no change. [docs/hosting.md](docs/hosting.md#who-sees-what)
+- **Fixed:** a ticket worked on in two repositories no longer shows, on the board, the people and pull request of the one the team stopped accepting.
+- **Fixed:** where a service decides who is in the team, asking for a review no longer offers the server's admin, whom nobody can sign in as.
+
 ## 0.17.0
 
 - **Use a team server without the app.** Add its `/mcp` address in claude.ai or Claude Code and paste your invite code on the page it opens. The team board page is now a console in AgentDeck's design: board, lesson review, inviting and removing people, and how to connect (`/connect` shows that last part to anyone). [docs/connect.md](docs/connect.md)
