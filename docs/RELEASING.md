@@ -9,6 +9,19 @@
 The macOS build runs on an Apple Silicon runner (`macos-15`), which makes both the Intel and Apple Silicon apps; a step checks each app carries its own architecture. If the macOS build does not finish (no runner, or an error), the draft is still made from the Linux and Windows files and says it has no macOS downloads. Read the failed job before publishing such a draft.
 Publishing such a release as the latest one breaks that platform's download links and update check until the next full release.
 
+When GitHub has no Mac runner, set the repository variable `MAC_BUILD` to `local`
+(`gh variable set MAC_BUILD --body local`; delete it afterwards). The draft is then made at once from Linux and Windows.
+Build the Mac files from the tagged commit on a Mac, check them, and add them to the draft with their own checksums:
+
+```bash
+npm ci && npm run build
+CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac -c.mac.identity=- -c.mac.hardenedRuntime=false --publish never
+(cd dist && shasum -a 256 *.dmg *.zip *.blockmap latest-mac.yml > SHA256SUMS-mac.txt)
+gh release upload vX.Y.Z dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml dist/SHA256SUMS-mac.txt
+```
+
+Such Mac files have no build provenance and their checksum file is not signed: say so in the release notes.
+
 A release candidate works the same: set `package.json` to `0.1.0-rc.1`, merge, tag `v0.1.0-rc.1`. A tag with a
 suffix makes a draft marked as a pre-release, which the in-app updater offers only to people already on a pre-release (a normal release it offers to everyone).
 For the final release set the version back to `0.1.0` and tag `v0.1.0`.
