@@ -12,6 +12,7 @@
 - **Teammates' sessions** say Working or Waiting in words, like your own.
 - **Short windows** give the sidebar's height back to the session list, and the Task queue bar stays on one line.
 - The session's time line says what each figure is; Tools keeps its tab names on one line and its pages one width.
+- **Fix:** the task queue's bar left the sidebar on Tools and on the full-window Overview. It now stays on every view.
 
 ## 0.14.0
 
