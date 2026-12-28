@@ -61,8 +61,8 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, 
     const { rows } = await pool.query('select id, owner, doc from team_queues where id = $1', [String(id)])
     return rows[0]
   }
-  /** Your own queue, or one you are invited to on a repository you see. */
-  const invited = async (row, who) => !!row && (row.owner === me(who) || (row.doc.members.includes(me(who)) && (await maySee(row.doc.repo, who))))
+  /** On a repository you see: your own queue, or one you are invited to. */
+  const invited = async (row, who) => !!row && (row.owner === me(who) || row.doc.members.includes(me(who))) && (await maySee(row.doc.repo, who))
   const gone = () => new HttpError(404, 'no such queue')
   return {
     'GET /v1/queues': async (_req, _url, who) => {
@@ -106,11 +106,14 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, 
       if (by) await pool.query(`insert into team_settings (key, value) values ('creator_name', $1) on conflict (key) do update set value = excluded.value`, [by])
       if (input.id) {
         const row = await find(input.id)
-        if (!row || row.owner !== me(who)) throw gone()
-        await pool.query('update team_queues set doc = $2, updated_at = now() where id = $1', [row.id, doc])
+        if (row?.owner !== me(who) || !(await maySee(row.doc.repo, who))) throw gone()
         // A claim lasts while its task is unassigned and its claimer is in the plan, so nobody who is away holds a task for good.
         const open = doc.tasks.filter((t) => !t.assignee).map((t) => t.id)
-        await pool.query('delete from team_queue_claims where queue_id = $1 and not (task_id = any($2) and member = any($3))', [row.id, open, [row.owner, ...doc.members]])
+        // What people approved and reported was about the repository it had, so none of it counts on another one. Who declined stays out.
+        const left = row.doc.repo === doc.repo
+          ? [['delete from team_queue_claims where queue_id = $1 and not (task_id = any($2) and member = any($3))', [row.id, open, [row.owner, ...doc.members]]]]
+          : [['delete from team_queue_claims where queue_id = $1', [row.id]], ["delete from team_queue_replies where queue_id = $1 and answer <> 'declined'", [row.id]]]
+        await pool.batch([['update team_queues set doc = $2, updated_at = now() where id = $1', [row.id, doc]], ...left])
         return { id: row.id }
       }
       const id = newId()

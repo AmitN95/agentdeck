@@ -211,8 +211,93 @@ describe('who sees which repository', () => {
     const shared = lesson(SHOP, 'both', { status: 'suggested', repos: [SHOP, VAULT] })
     await t.call('POST', '/v1/learnings', shared)
     t.sees.set(t.lior.id, [SHOP])
-    expect(await t.call('POST', '/v1/learnings/decide', { id: shared.id, action: 'approve' }, t.lior.token)).toEqual({ status: 403, body: { error: NO_ACCESS } })
+    const refused = await t.call('POST', '/v1/learnings/decide', { id: shared.id, action: 'approve' }, t.lior.token)
+    expect(refused).toEqual({ status: 403, body: { error: 'this lesson is also for a repository you have no access to in this team; ask one of its admins to decide' } })
     expect((await t.call('POST', '/v1/learnings/decide', { id: shared.id, action: 'approve' }, t.dana.token)).status).toBe(200)
+  })
+
+  it.each([
+    ['kept with a repository they see', SHOP, [VAULT], undefined],
+    ['kept with one they do not', VAULT, [SHOP, VAULT], [SHOP]]
+  ])('names only the repositories they see in a lesson for several, %s', async (_which, repo, repos, left) => {
+    const t = await filled()
+    const shared = lesson(repo, 'both', { repos })
+    await t.call('POST', '/v1/learnings', shared)
+    const agent = (await t.call('POST', '/v1/agent-token', {}, t.lior.token)).body.token
+    const ticket = { repo: SHOP, ticket: 'SHP-1' }
+    /** Every way to read it from the shop, for one person and their agent. */
+    const answers = async () => ({
+      asked: (await t.call('GET', `/v1/learnings?repo=${SHOP}`, undefined, t.lior.token)).body,
+      given: (await t.call('POST', '/v1/lessons/give', { session: 'l1', ...ticket }, t.lior.token)).body.lessons,
+      again: (await t.call('POST', '/v1/lessons/give', { session: 'l1', ...ticket }, t.lior.token)).body.lessons,
+      tool: (await t.tool(agent, 'team_lessons', { repo: SHOP })).structuredContent.lessons,
+      started: (await t.tool(agent, 'start_session', { ...ticket, title: 'x' })).structuredContent.lessons
+    } as Record<string, { text: string; repo?: string; repos?: string[] }[]>)
+    const find = (rows: { text: string }[]) => rows.find((l) => l.text === 'both')
+    for (const [how, rows] of Object.entries(await answers())) expect(find(rows), how).toMatchObject({ repos })
+    t.sees.set(t.lior.id, [SHOP])
+    for (const [how, rows] of Object.entries(await answers())) {
+      expect(find(rows), how).toMatchObject({ text: 'both' })
+      expect((find(rows) as { repos?: string[] }).repos, how).toEqual(left)
+      expect(JSON.stringify(rows), how).not.toMatch(HIDDEN)
+    }
+    expect(find((await answers()).asked)).toMatchObject({ repo: SHOP })
+    const all = (await t.call('GET', '/v1/learnings?all=1&review=1', undefined, t.lior.token)).body as { repo: string }[]
+    expect(new Set(all.map((l) => l.repo))).toEqual(new Set([SHOP]))
+    expect(JSON.stringify(all)).not.toMatch(HIDDEN)
+    // Somebody who sees both reads both.
+    expect(find((await t.call('GET', `/v1/learnings?repo=${SHOP}`, undefined, t.dana.token)).body)).toMatchObject({ repo, repos })
+  })
+
+  it('neither gives again nor lets them mark a lesson from a repository they no longer see', async () => {
+    const t = await filled()
+    const give = async (repo: string) => (await t.call('POST', '/v1/lessons/give', { session: 'l1', repo, ticket: 'BIG-1' }, t.lior.token)).body.lessons.map((l: { text: string }) => l.text)
+    const mark = async (more: object) => (await t.call('POST', '/v1/lessons/mark', { lesson: t.ids.falcon, mark: 'helped', ...more }, t.lior.token)).status
+    expect(await give(VAULT)).toEqual(['falcon'])
+    expect(await mark({ session: 'l1' })).toBe(200)
+    const marks = async () => JSON.stringify((await t.call('GET', '/v1/events')).body.events.filter((e: { type: string }) => e.type === 'lesson.marked'))
+    const before = await marks()
+    t.sees.set(t.lior.id, [SHOP])
+    // The same session and ticket, now in the shop.
+    expect(await give(SHOP)).toEqual(['corner'])
+    expect(await give(SHOP)).toEqual(['corner'])
+    expect([await mark({ session: 'l1' }), await mark({})]).toEqual([404, 404])
+    expect(await marks()).toBe(before)
+    expect((await t.call('POST', '/v1/lessons/mark', { lesson: t.ids.corner, mark: 'helped', session: 'l1' }, t.lior.token)).status).toBe(200)
+  })
+
+  it('hides a plan from the one who made it when they no longer see its repository', async () => {
+    const t = await filled()
+    const { id } = (await t.call('POST', '/v1/queues', queue(VAULT, 'falcon', [t.dana.id]), t.lior.token)).body
+    const listed = async (token: string) => (await t.call('GET', '/v1/queues', undefined, token)).body.queues.map((q: { id: string }) => q.id)
+    expect(await listed(t.lior.token)).toContain(id)
+    t.sees.set(t.lior.id, [SHOP])
+    expect(await listed(t.lior.token)).toEqual([t.ids['corner queue']])
+    // Moving it to a repository they see does not bring it back, and its tasks are not theirs to take.
+    expect((await t.call('POST', '/v1/queues', { ...queue(SHOP, 'corner', [t.dana.id]), id }, t.lior.token)).status).toBe(404)
+    expect((await t.call('POST', '/v1/queues/claim', { id, task: 't1' }, t.lior.token)).status).toBe(404)
+    expect((await t.call('GET', '/v1/queues', undefined, t.dana.token)).body.queues).toMatchObject([{ id, repo: VAULT, name: 'falcon plan', claims: {} }])
+    // Deleting what they made still works.
+    await t.call('POST', '/v1/queues/remove', { id }, t.lior.token)
+    expect(await listed(t.dana.token)).toEqual([])
+  })
+
+  it('keeps no approval, report or claim when a plan moves to another repository', async () => {
+    const t = await filled()
+    const plan = { ...queue(VAULT, 'falcon', [t.dana.id, 'admin']), share: true }
+    const { id } = (await t.call('POST', '/v1/queues', plan, t.lior.token)).body
+    await t.call('POST', '/v1/queues/reply', { id, answer: 'declined' })
+    const reports = { t1: 'what the falcon work came to' }
+    await t.call('POST', '/v1/queues/reply', { id, answer: 'approved', hash: 'h', tasks: { t1: 'done' }, reports }, t.dana.token)
+    expect((await t.call('POST', '/v1/queues/claim', { id, task: 't1' }, t.dana.token)).body).toEqual({ won: true })
+    const own = async () => (await t.call('GET', '/v1/queues', undefined, t.lior.token)).body.queues.find((q: { id: string }) => q.id === id)
+    // Only the one who made it changes it. Another edit of theirs keeps what people answered.
+    expect((await t.call('POST', '/v1/queues', { ...plan, id }, t.dana.token)).status).toBe(404)
+    await t.call('POST', '/v1/queues', { ...plan, name: 'falcon plan 2', id }, t.lior.token)
+    expect(await own()).toMatchObject({ name: 'falcon plan 2', claims: { t1: t.dana.id }, replies: expect.arrayContaining([expect.objectContaining({ member: t.dana.id, reports })]) })
+    await t.call('POST', '/v1/queues', { ...queue(SHOP, 'corner', [t.dana.id, 'admin']), share: true, id }, t.lior.token)
+    // Who declined stays out until they say otherwise.
+    expect(await own()).toEqual(expect.objectContaining({ repo: SHOP, claims: {}, replies: [expect.objectContaining({ member: 'admin', answer: 'declined', reports: {} })] }))
   })
 
   it('tells who asks for a review that the one asked cannot see it', async () => {
