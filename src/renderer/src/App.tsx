@@ -415,6 +415,7 @@ export function App() {
                                   <span className={`dot ${m.status}`} aria-hidden="true" />
                                   <span className="session-title">{m.title}</span>
                                   {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
+                                  {m.machine === 'Claude Code on the web' && <span className="remote-tag">web</span>}
                                   <span className="session-sub">
                                     {m.status === 'running' ? 'Working' : m.status === 'waiting' ? 'Waiting' : 'Stopped'}
                                     <span className="agent who"> · {m.user}</span>

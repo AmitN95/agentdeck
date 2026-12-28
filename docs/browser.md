@@ -25,7 +25,7 @@ none of your rights.
    access, remove the member it belongs to.
 4. Under **Network access**, choose **Limited** and add your server's host to **Allowed domains**.
 
-A session then shows in the team as **Claude Code session**, on **Claude Code on the web**, with its repository, branch,
+A session then shows in the team as **Claude Code session**, on **Claude Code on the web** (marked **web** in the sidebar), with its repository, branch,
 model and state, and why it waits. A session on a ticket is given the ticket's lessons. The hook tells the agent it is
 already listed, and how to read the project's lessons. If the server cannot be reached, the agent is told so at the start.
 

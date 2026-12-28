@@ -110,6 +110,8 @@ body {
 input, textarea, .term, .patch, .stat, code, .copy { user-select: text; }
 button, input, select, textarea { font: inherit; color: inherit; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
+/* Buttons that set a shadow of their own (tabs, menus, the queue) must not take the ring away from a keyboard user. */
+button:focus-visible, a:focus-visible, summary:focus-visible, [role='tab']:focus-visible { box-shadow: var(--focus) !important; }
 
 /* Buttons: feedback on press, not release. */
 button {
@@ -503,7 +505,7 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .conflict .versions span { font-size: 11.5px; }
 .conflict .tabs { align-self: flex-start; }
 .modal { max-height: calc(100vh - 48px); overflow-y: auto; }
-.modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: var(--glass-strong); backdrop-filter: blur(20px); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
+.modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--panel); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-weight: 500; }
 .check-row input { margin-top: 3px; }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */

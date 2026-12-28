@@ -62,3 +62,12 @@ it('keeps a dialog’s buttons in view while the dialog scrolls', () => {
 it('gives a short window’s height to the session list', () => {
   expect(css).toMatch(/@media \(max-height: 640px\) \{[^@]*\.sidebar \.github-profile \{ display: none; \}/)
 })
+
+it('keeps scrolled text from showing through a dialog’s pinned buttons', () => {
+  const footer = css.split('\n').find((line) => line.startsWith('.modal > .row.end:last-child'))
+  expect(footer).toMatch(/background: [^;]*, var\(--panel\);/)
+})
+
+it('keeps the keyboard focus ring over a button’s own shadow', () => {
+  expect(css).toMatch(/button:focus-visible,[^{]*\[role='tab'\]:focus-visible \{ box-shadow: var\(--focus\) !important; \}/)
+})

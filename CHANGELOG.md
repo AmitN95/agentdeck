@@ -9,7 +9,8 @@
   project.
 - **Fix:** in a short window, New session's and other dialogs' buttons scrolled out of view.
 - **Fix:** the Task queue showed a task as running while its session was waiting for you.
-- **Teammates' sessions** say Working or Waiting in words, like your own.
+- **Fix:** the keyboard focus ring did not show on many buttons, such as the Settings menu and New session's tabs.
+- **Teammates' sessions** say Working or Waiting in words, like your own, and one running in Claude Code on the web is marked **web**.
 - **Short windows** give the sidebar's height back to the session list, and the Task queue bar stays on one line.
 - The session's time line says what each figure is; Tools keeps its tab names on one line and its pages one width.
 - **Fix:** the task queue's bar left the sidebar on Tools and on the full-window Overview. It now stays on every view.
