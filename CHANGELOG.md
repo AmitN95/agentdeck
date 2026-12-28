@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.1
 
 - **Groups, for a service that hosts the team server itself:** it can say which repositories each person sees (`reposOf`). Nothing about the others reaches them, in the app, on the board or over MCP, and they cannot send anything about them. Teams on AgentDeck's own server see no change. [docs/hosting.md](docs/hosting.md#who-sees-what)
 - **Fixed:** a ticket worked on in two repositories no longer shows, on the board, the people and pull request of the one the team stopped accepting.
