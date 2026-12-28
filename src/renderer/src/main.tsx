@@ -5,8 +5,10 @@ import { App } from './App'
 import { ErrorBoundary } from './ErrorBoundary'
 import { OverviewWindow } from './OverviewWindow'
 import { arrowKeys } from './arrows'
+import { animateLeaving } from './leave'
 
 window.addEventListener('keydown', arrowKeys)
+animateLeaving(document.body)
 
 window.addEventListener('error', (e) => window.api.reportError(String(e.error?.stack ?? e.message)))
 window.addEventListener('unhandledrejection', (e) => window.api.reportError(String(e.reason?.stack ?? e.reason)))

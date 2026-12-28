@@ -84,7 +84,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
       if (!panel.current?.contains(at) && !bar.current?.contains(at) && !at.closest?.('.modal-bg')) setShown(false)
     }
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.modal-bg')) setShown(false)
+      if (e.key === 'Escape' && !document.querySelector('.modal-bg:not(.ghost)')) setShown(false)
     }
     document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', esc)

@@ -1342,3 +1342,12 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .tool-page .tools-empty > .icon { display: none; }
 .tool-page .panel .panel { box-shadow: none; }
 @media (max-width: 1000px) { .tools .tools-tabs button > .icon { display: none; } }
+
+/* One motion for everything that opens and closes: in over 260ms, out over 160ms (see leave.ts). */
+.handoff-pop, .warnings-pop { animation: drop 260ms var(--ease); }
+.modal-bg.ghost { animation: fade 160ms ease-in reverse forwards !important; pointer-events: none; }
+.modal-bg.ghost > .modal { animation: materialize 160ms ease-in reverse forwards !important; }
+.handoff-pop.ghost, .warnings-pop.ghost { animation: drop 160ms ease-in reverse forwards; pointer-events: none; }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+/* Nothing to show looks the same everywhere. */
+.empty-note, .bell-empty { color: var(--muted); font-size: 13px; text-align: center; line-height: 1.5; margin: 0; padding: 18px 16px; text-wrap: balance; }

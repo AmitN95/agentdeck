@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Dialogs and pop-ups close as smoothly as they open,** and empty lists all look the same.
 - **Dropdown arrows are no longer clipped** by the field's rounded border.
 - **Tools tabs share one layout,** so switching no longer moves the title, tabs or content around.
 - **The task queue and notifications unfold** from their buttons and fold back, instead of popping up.

@@ -108,7 +108,7 @@ export function App() {
     () =>
       window.api.onCommand((c) => {
         // A dialog is modal: the menu does not stack another on it, or act on what is behind it.
-        const modal = !!document.querySelector('.modal-bg')
+        const modal = !!document.querySelector('.modal-bg:not(.ghost)')
         if (modal && ['new-session', 'tickets', 'add-tasks', 'teams', 'settings', 'search', 'notifications', 'step-session', 'next-for-you'].includes(c.type)) return
         if (modal && c.type === 'session-action' && (c.action === 'rename' || c.action === 'learning' || c.action === 'changes')) return
         if (c.type === 'session-action') {
@@ -231,7 +231,7 @@ export function App() {
   // Cmd+N new session, Cmd+1..9 jump to a session.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(isMac ? e.metaKey : e.ctrlKey) || document.querySelector('.modal-bg')) return
+      if (!(isMac ? e.metaKey : e.ctrlKey) || document.querySelector('.modal-bg:not(.ghost)')) return
       // ⌘N, ⌘0, ⌘, and text size come from the app menu (commands below).
       if (/^[1-9]$/.test(e.key)) {
         const s = ordered[Number(e.key) - 1]
