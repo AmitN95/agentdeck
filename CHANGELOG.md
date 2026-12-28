@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 - **Use a team server without the app.** Add its `/mcp` address in claude.ai or Claude Code and paste your invite code on the page it opens. The team board page is now a console in AgentDeck's design: board, lesson review, inviting and removing people, and how to connect (`/connect` shows that last part to anyone). [docs/connect.md](docs/connect.md)
 - **Fixed:** invite codes work on the team board page again.
