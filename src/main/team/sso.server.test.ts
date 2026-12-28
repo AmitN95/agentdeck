@@ -83,7 +83,7 @@ describe('single sign-on', () => {
     const oidc = ssoSettings({ OIDC_ISSUER: ISSUER, OIDC_CLIENT_ID: 'app', OIDC_DOMAINS: 'acme.test' })
     const server = teamServer({ pool: d1(openD1()), adminTokens: [OWNER], teamName: 'Acme', oidc, oidcFetch: provider })
     const get = (async (url: string, init: RequestInit) => {
-      if (url.startsWith('https://team.test')) return server.fetch(new Request(url, init), { address: '192.0.2.1' })
+      if (new URL(url).origin === 'https://team.test') return server.fetch(new Request(url, init), { address: '192.0.2.1' })
       if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json({ authorization_endpoint: `${ISSUER}/auth`, token_endpoint: `${ISSUER}/token` })
       return Response.json({ id_token: idToken() })
     }) as typeof fetch
