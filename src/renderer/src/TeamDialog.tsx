@@ -607,7 +607,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                       <details className="member-menu" onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.open && (e.preventDefault(), (e.currentTarget.open = false))}>
                         <summary aria-label={`Actions for ${m.name}`}>⋯</summary>
                         <div onClick={(e) => e.currentTarget.closest('details')!.removeAttribute('open')}>
-                          {rotating && (
+                          {rotating && (info.owner || m.neverJoined) && (
                             <button title="A new one-time code: for a new computer, or a sign-in that ran out" onClick={() => void give(m.name, () => window.api.reinviteMember(team.id, m.id))}>
                               New code
                             </button>

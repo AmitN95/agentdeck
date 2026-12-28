@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Tokens rotate and expire.** Invite codes work once and last an hour. Sign-ins refresh every hour and end if a used refresh token comes back. Agent tokens last 30 days, feed tokens 90. Admins can make a new code for anyone. **Upgrading:** update apps with the server (older apps cannot join with the new codes), and make new agent tokens for CI older than 30 days.
+- **Tokens rotate and expire.** Invite codes work once and last an hour. Sign-ins refresh every hour and end if a used refresh token comes back. Agent tokens last 30 days, feed tokens 90. Admins can make a new code for someone who has not joined yet, the creator for anyone. Leaving a team signs you out on the server. **Upgrading:** update apps with the server (older apps cannot join with the new codes), and make new agent tokens for CI older than 30 days.
 - **A new team window:** teams and sections down the side (Now, People, Sharing rules, Connect and data) instead of one long page.
 - **Fixes from a full review:** agent tokens of someone who signed in with a company account stop when their sign-in runs out; the sign-in checks the provider is the one the server named; links from tickets and pull requests open only web pages; team form fields are announced to screen readers; team forms no longer show two button rows; the task queue pop-up takes the keyboard, so Tab and Escape no longer go to the terminal behind it; the Overview takes less room in a small window.
 - **Single sign-on** (OpenID Connect) for self-hosted team servers, off until set up: teammates sign in with their company account instead of passing invite codes.

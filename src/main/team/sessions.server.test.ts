@@ -51,7 +51,9 @@ describe('invite codes', () => {
     const old = (await t.redeem(dana.token)).body
     const admin = (await t.redeem(omer.token)).body
     await t.call('POST', '/v1/members/role', { id: omer.id, role: 'admin' }, OWNER)
-    const again = (await t.call('POST', '/v1/members/invite', { id: dana.id }, admin.token)).body
+    // An admin cannot sign in as someone who has already joined.
+    expect((await t.call('POST', '/v1/members/invite', { id: dana.id }, admin.token)).status).toBe(403)
+    const again = (await t.call('POST', '/v1/members/invite', { id: dana.id }, OWNER)).body
     expect(await t.who(old.token)).toBe(200) // nothing changes until the new code is used
     expect((await t.redeem(again.token)).status).toBe(200)
     expect(await t.who(old.token)).toBe(401)
@@ -60,6 +62,49 @@ describe('invite codes', () => {
     expect((await t.call('POST', '/v1/members/invite', { id: omer.id }, OWNER)).status).toBe(200)
     await t.call('POST', '/v1/members/revoke', { id: dana.id }, OWNER)
     expect((await t.call('POST', '/v1/members/invite', { id: dana.id }, OWNER)).status).toBe(404)
+  })
+})
+
+describe('a new code', () => {
+  it('may be made by an admin only for someone who never joined', async () => {
+    const t = team()
+    const omer = await t.invite('Omer')
+    const admin = (await t.redeem(omer.token)).body
+    await t.call('POST', '/v1/members/role', { id: omer.id, role: 'admin' }, OWNER)
+    const late = await t.invite('Late')
+    const members = async () => (await t.call('GET', '/v1/members', undefined, OWNER)).body as { id: string; neverJoined?: boolean }[]
+    expect((await members()).find((m) => m.id === late.id)).toMatchObject({ neverJoined: true })
+    // Twice: the second code is still a first one.
+    expect((await t.call('POST', '/v1/members/invite', { id: late.id }, admin.token)).status).toBe(200)
+    const code = (await t.call('POST', '/v1/members/invite', { id: late.id }, admin.token)).body.token
+    expect((await t.redeem(code)).status).toBe(200)
+    expect((await t.call('POST', '/v1/members/invite', { id: late.id }, admin.token)).status).toBe(403)
+    // The creator's new code for them is not one an admin may renew.
+    await t.call('POST', '/v1/members/invite', { id: late.id }, OWNER)
+    expect((await t.call('POST', '/v1/members/invite', { id: late.id }, admin.token)).status).toBe(403)
+  })
+
+  it('ends what the person had when used: sign-ins, agent tokens and board views', async () => {
+    const t = team()
+    const dana = await t.invite('Dana')
+    const one = (await t.redeem(dana.token)).body
+    const agent = (await t.call('POST', '/v1/agent-token', { name: 'Dana' }, one.token)).body.token
+    const link = (await t.call('POST', '/v1/board/link', {}, one.token)).body.code
+    const board = (await t.call('POST', '/v1/board/session', {}, link)).body.token
+    const uses = async () => [(await t.call('GET', '/v1/claims', undefined, agent)).status, (await t.call('GET', '/v1/board', undefined, board)).status]
+    expect(await uses()).toEqual([200, 200])
+    await t.redeem((await t.call('POST', '/v1/members/invite', { id: dana.id }, OWNER)).body.token)
+    expect(await uses()).toEqual([401, 401])
+  })
+
+  it('signing out ends that sign-in only', async () => {
+    const t = team()
+    const one = (await t.redeem((await t.invite('Dana')).token)).body
+    const two = (await t.redeem((await t.invite('Omer')).token)).body
+    expect((await t.call('DELETE', '/v1/session', undefined, one.token)).status).toBe(200)
+    expect([await t.who(one.token), (await t.refresh(one.refreshToken)).status, await t.who(two.token)]).toEqual([401, 401, 200])
+    expect((await t.call('DELETE', '/v1/session', undefined, OWNER)).status).toBe(200)
+    expect(await t.who(OWNER)).toBe(200)
   })
 })
 

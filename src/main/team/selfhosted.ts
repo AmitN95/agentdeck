@@ -53,6 +53,11 @@ export class SelfHostedBackend implements TeamBackend {
     }
   }
 
+  /** Ends this sign-in on the server. A long-lived token from an older setup has nothing to end. */
+  async signOut(): Promise<void> {
+    if (typeof this.auth !== 'string') await this.call('/v1/session', 'DELETE')
+  }
+
   async check(): Promise<void> {
     await this.call('/v1/whoami')
   }

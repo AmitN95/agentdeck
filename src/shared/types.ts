@@ -1256,6 +1256,8 @@ export interface Member {
   revoked: boolean
   /** An invite code they have not used yet, and when it runs out. */
   inviteExpires?: string
+  /** They have never signed in, so an admin (not only the creator) may make them a new code. */
+  neverJoined?: boolean
 }
 
 /** Tools the setup screens check for, with whether each is installed. */

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -63,6 +63,31 @@ describe('the app’s sign-in to a team server', () => {
     paths.length = 0
     await dana.info()
     expect(paths).toContain('/v1/session/refresh')
+  })
+
+  it('writes only the sign-in into the shared file, never brings a left team back, and signs out on the server', async () => {
+    serve()
+    const home = folder()
+    const app = new Team(home)
+    await app.setConfig(config({ token: OWNER }))
+    const file = join(app.dir, 'config.json')
+    const hook = new Team(home)
+    // The app renames the team while the hook still holds the older copy, then the hook refreshes.
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), team: 'Renamed', expiresAt: 0 }))
+    ;(hook.config as TeamConfig).expiresAt = 0
+    await hook.members()
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ team: 'Renamed', token: hook.config.token })
+
+    const before = hook.config.token!
+    await hook.signOut()
+    const who = await fetch(`${BASE}/v1/whoami`, { headers: { authorization: `Bearer ${before}` } })
+    expect(who.status).toBe(401)
+
+    const late = new Team(home)
+    rmSync(app.dir, { recursive: true, force: true })
+    late.config.expiresAt = 0
+    await late.members().catch(() => {})
+    expect(existsSync(file)).toBe(false)
   })
 
   it('takes what another process wrote instead of refreshing again', async () => {

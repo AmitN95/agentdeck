@@ -1133,6 +1133,7 @@ ipcMain.handle('team:sso', async (_e, server: string) => {
 ipcMain.handle('team:leave', async (_e, id: string) => {
   // The team's lessons disappear from this computer: keep a private copy first (Settings → Lessons → Import restores it).
   if (teams.has(id) && id !== 'personal') await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch(() => undefined)
+  if (teams.has(id) && id !== 'personal') await teams.get(id).signOut()
   teams.leave(id)
   if (id !== 'personal') initialContext.forget(id)
   return teamsChanged()

@@ -366,9 +366,9 @@ export function teamServer({
     const s = await signIns.check(raw)
     if (!s) return null
     // Changing the server's token ends the sign-ins made with it.
-    if (s.admin_hash) return tokens.some((t) => sha256(t) === s.admin_hash) ? { role: 'admin', name: 'admin', owner: true, adminHash: s.admin_hash, session: true } : null
+    if (s.admin_hash) return tokens.some((t) => sha256(t) === s.admin_hash) ? { role: 'admin', name: 'admin', owner: true, adminHash: s.admin_hash, session: s.id } : null
     const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [s.member_id])
-    return rows[0] ? { role: rows[0].role, name: rows[0].name, id: rows[0].id, session: true } : null
+    return rows[0] ? { role: rows[0].role, name: rows[0].name, id: rows[0].id, session: s.id } : null
   }
 
   async function agent(raw) {
@@ -681,7 +681,7 @@ export function teamServer({
       const id = randomUUID()
       const clean = line(name, 'name', 200)
       await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, clean, sha256(randomBytes(32).toString('hex'))])
-      return { id, name: clean, ...(await signIns.invite(id)) }
+      return { id, name: clean, ...(await signIns.invite(id, true)) }
     },
 
     // A new code for someone already in the team: a new computer, or a lapsed sign-in.
@@ -693,7 +693,11 @@ export function teamServer({
       if (!rows.length) throw new HttpError(404, 'no active member with that id')
       // The code signs its holder in as that person.
       if (rows[0].role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can make a new code for an admin")
-      return { id, name: rows[0].name, ...(await signIns.invite(id)) }
+      // Someone who has joined has things only they may read (agent and profile backups, work plans).
+      const pending = await pool.query('select first_join from invites where member_id = $1', [id])
+      const firstJoin = !!pending.rows[0]?.first_join
+      if (!firstJoin && !who.owner) throw new HttpError(403, "only the team's creator can make a new code for someone who has already joined")
+      return { id, name: rows[0].name, ...(await signIns.invite(id, firstJoin)) }
     },
 
     // Swaps a long-lived token (the server's own, or a member's from before sign-ins rotated) for a rotating pair.
@@ -705,14 +709,20 @@ export function teamServer({
       return pair
     },
 
+    // Signing out: leaving a team ends the sign-in, not only forgets it.
+    'DELETE /v1/session': async (_req, _url, who) => {
+      if (who.session) await signIns.end(who.session)
+      return { ok: true }
+    },
+
     'GET /v1/members': async (_req, _url, who) => {
       admin(who)
       const { rows } = await pool.query(
         'select id, name, role, created_at, revoked_at from members order by revoked_at nulls first, created_at desc limit 500'
       )
-      const unused = await pool.query('select member_id, expires_at from invites')
-      const codes = new Map(unused.rows.map((r) => [r.member_id, r.expires_at.toISOString()]))
-      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at, ...(codes.has(r.id) ? { inviteExpires: codes.get(r.id) } : {}) }))
+      const unused = await pool.query('select member_id, expires_at, first_join from invites')
+      const codes = new Map(unused.rows.map((r) => [r.member_id, { inviteExpires: r.expires_at.toISOString(), ...(r.first_join ? { neverJoined: true } : {}) }]))
+      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at, ...codes.get(r.id) }))
     },
 
     'POST /v1/members/revoke': async (req, _url, who) => {

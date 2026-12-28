@@ -58,7 +58,7 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
 
   /** Whose access token this is, or null. */
   async function check(token) {
-    const { rows } = await pool.query('select member_id, admin_hash, access_expires_at, expires_at, ends_at from sessions where access_hash = $1', [sha256(token)])
+    const { rows } = await pool.query('select id, member_id, admin_hash, access_expires_at, expires_at, ends_at from sessions where access_hash = $1', [sha256(token)])
     const s = rows[0]
     return s && [s.access_expires_at, s.expires_at, s.ends_at].every((d) => d.getTime() > now()) ? s : null
   }
@@ -90,16 +90,16 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
     return { ...out, adminHash: s.admin_hash }
   }
 
-  /** A one-time code for a member. A new one replaces any they had. */
-  async function invite(memberId) {
+  /** A one-time code for a member. A new one replaces any they had. firstJoin: they have never signed in. */
+  async function invite(memberId, firstJoin) {
     const token = secret(INVITE_PREFIX)
     const expiresAt = at(now() + life.inviteMinutes * MINUTE)
     await pool.query('delete from invites where member_id = $1', [memberId])
-    await pool.query('insert into invites (token_hash, member_id, expires_at) values ($1, $2, $3)', [sha256(token), memberId, expiresAt])
+    await pool.query('insert into invites (token_hash, member_id, expires_at, first_join) values ($1, $2, $3, $4)', [sha256(token), memberId, expiresAt, firstJoin])
     return { token, expiresAt }
   }
 
-  /** Turns an invite into a sign-in. It works once; earlier sign-ins and tokens of that person end. */
+  /** Turns an invite into a sign-in. It works once; that person's earlier sign-ins, agent tokens and board views end. */
   async function redeem(token) {
     const no = new HttpError(401, 'this invite code was already used or has expired: ask for a new one')
     if (typeof token !== 'string' || token.length > 200 || !token.startsWith(INVITE_PREFIX)) throw no
@@ -108,7 +108,10 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
     if (!found || new Date(found.expires_at).getTime() <= now()) throw no
     const member = await pool.query('select name from members where id = $1 and revoked_at is null', [found.member_id])
     if (!member.rows.length) throw no
-    await pool.query('delete from sessions where member_id = $1', [found.member_id])
+    // Ended rather than deleted: a single sign-on ID token stays used.
+    await pool.query('update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where member_id = $1', [found.member_id, at(now())])
+    await pool.query('delete from agent_tokens where member_id = $1', [found.member_id])
+    await pool.query('delete from board_keys where member_id = $1', [found.member_id])
     await retire(found.member_id)
     return { ...(await open({ memberId: found.member_id })), name: member.rows[0].name }
   }
@@ -118,5 +121,5 @@ export function sessionStore({ pool, HttpError, life, now = Date.now }) {
     await pool.query('update members set token_hash = $2 where id = $1', [memberId, sha256(secret(''))])
   }
 
-  return { open, check, refresh, invite, redeem, retire }
+  return { open, check, end, refresh, invite, redeem, retire }
 }

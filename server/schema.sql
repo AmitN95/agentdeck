@@ -325,5 +325,6 @@ create table if not exists sessions (
 create table if not exists invites (
   token_hash text primary key,
   member_id  uuid not null references members (id) on delete cascade,
-  expires_at timestamptz not null
+  expires_at timestamptz not null,
+  first_join boolean not null default false
 );

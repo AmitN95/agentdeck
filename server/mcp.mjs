@@ -363,7 +363,7 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
       const name = line(a.name, 'name', 200)
       const id = randomUUID()
       await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(randomBytes(32).toString('hex'))])
-      const { token, expiresAt } = await signIns.invite(id)
+      const { token, expiresAt } = await signIns.invite(id, true)
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
       const url = publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`

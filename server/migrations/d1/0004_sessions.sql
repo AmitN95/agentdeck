@@ -16,5 +16,6 @@ create table if not exists sessions (
 create table if not exists invites (
   token_hash text primary key,
   member_id  text not null references members (id) on delete cascade,
-  expires_at text not null
+  expires_at text not null,
+  first_join integer not null default 0
 );

@@ -98,14 +98,20 @@ export class Team {
         const saved = this.readConfig()
         return saved.url === config.url ? saved : null
       },
+      // Only the sign-in is written: the app, its hooks and its MCP process share this file, and each may hold an
+      // older copy of the rest. A team that was left or repointed meanwhile is not brought back.
       save: () => {
-        if (this.config === config) this.writeConfig()
+        if (this.config !== config) return
+        const saved = this.readConfig()
+        if (saved.url !== config.url) return
+        const { token, refreshToken, expiresAt } = config
+        this.writeConfig({ ...saved, token, refreshToken, expiresAt })
       }
     }
   }
 
-  private writeConfig(): void {
-    writeWhole(this.configFile, JSON.stringify(this.config, null, 2), 0o600)
+  private writeConfig(config = this.config): void {
+    writeWhole(this.configFile, JSON.stringify(config, null, 2), 0o600)
     // A copy of an older token is not something to keep.
     rmSync(`${this.configFile}.bak`, { force: true })
     chmodSync(this.configFile, 0o600) // holds the token
@@ -243,6 +249,11 @@ export class Team {
   shareCode(): string {
     if (this.config.backend !== 'cloud' || !this.config.url || !this.config.token) throw new Error('Only for Supabase teams')
     return encodeInvite({ url: this.config.url, token: this.config.token, kind: 'cloud', team: this.config.team ?? 'AgentDeck team' })
+  }
+
+  /** Ends this computer's sign-in on the server. Best effort: an old or unreachable server is left as it is. */
+  async signOut(): Promise<void> {
+    if (this.backend instanceof SelfHostedBackend) await this.backend.signOut().catch(() => {})
   }
 
   /** Fills in the team's name from its server when it is not known yet (teams set up by URL and token). */
