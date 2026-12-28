@@ -1,4 +1,5 @@
 import type { AgentDef } from '../../shared/agents'
+import type { ExportEvent } from '../../shared/activity-csv'
 import type { ReviewAsk, Teammate } from '../../shared/asks'
 import type { ProfileDef } from '../../shared/profiles'
 import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails } from '../../shared/types'
@@ -52,6 +53,18 @@ export class SelfHostedBackend implements TeamBackend {
 
   createMember(name: string): Promise<{ id: string; name: string; token: string }> {
     return this.call('/v1/members', 'POST', { name })
+  }
+
+  /** The team's whole history of work, page by page. */
+  async workEvents(): Promise<ExportEvent[]> {
+    const all: ExportEvent[] = []
+    for (let after = 0; ; ) {
+      const page = await this.call<{ events: ExportEvent[]; next: number; latest: number }>(`/v1/events?after=${after}&limit=1000`)
+      all.push(...page.events)
+      // A page can come back empty when its events are for repositories the team no longer accepts.
+      if (page.next <= after || page.next >= page.latest) return all
+      after = page.next
+    }
   }
 
   teammates(): Promise<Teammate[]> {

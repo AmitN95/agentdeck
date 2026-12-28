@@ -57,6 +57,10 @@ describe('asking a teammate to review', () => {
     await owner.reviewDone(ask.id)
     expect(await owner.reviewAsks()).toEqual([])
 
+    const run = (role: string) => Team.prototype.activityExport.call({ info: async () => ({ role }), server: () => owner } as never)
+    expect(await run('admin')).toMatch('"when","what","who"')
+    await expect(run('member')).rejects.toThrow('admin')
+
     const reviewing = Team.prototype.reviewing
     const as = (features: string[]) => reviewing.call({ info: async () => ({ features }), server: () => owner } as never)
     expect(await as(['review-asks'])).toBe(owner)

@@ -974,6 +974,8 @@ export interface Api {
   setSettings(patch: Partial<Settings>): Promise<Settings>
   /** Sends a test message to the phone webhook; '' when it worked, else what went wrong. */
   testPhonePing(): Promise<string>
+  /** Saves the team's activity as CSV; the file's path, or null when cancelled. Admins only. */
+  exportActivity(teamId: string): Promise<string | null>
   /** Who in this session's team can be asked to review. */
   teammates(sessionId: string): Promise<Teammate[]>
   /** Sends the session's pull request and shared title to one teammate. */

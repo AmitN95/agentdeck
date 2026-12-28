@@ -559,6 +559,7 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
       )}
 
       {info?.role === 'admin' && info.features?.includes('versions') && <OldVersions teamId={team.id} />}
+      {info?.role === 'admin' && !isSupabase && team.backend !== 'local' && <ExportActivity teamId={team.id} />}
 
       <ConnectAgent teamId={team.id} />
 
@@ -629,6 +630,28 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
  * any other, so a private repository cannot reach this team by a wrong click.
  */
 /** What newer approvals replaced, to read or bring back. */
+export function ExportActivity({ teamId }: { teamId: string }) {
+  const [said, setSaid] = useState('')
+  return (
+    <>
+      <h3>Activity record</h3>
+      <p className="muted">Who started and finished what, pull requests and lesson decisions, as a CSV file for an audit. It lists events and ranks nobody.</p>
+      <button
+        className="fit"
+        onClick={() =>
+          void window.api.exportActivity(teamId).then(
+            (file) => setSaid(file ? `Saved to ${file}` : ''),
+            (e: Error) => setSaid(e.message)
+          )
+        }
+      >
+        Export activity…
+      </button>
+      {said && <p className="muted" role="status">{said}</p>}
+    </>
+  )
+}
+
 function OldVersions({ teamId }: { teamId: string }) {
   const [versions, setVersions] = useState<OldVersion[]>([])
   const [error, setError] = useState('')

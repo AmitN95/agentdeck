@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { activityCsv } from '../../shared/activity-csv'
 import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -138,6 +139,13 @@ export class Team {
   /** The team's server, when it can carry requests for review. */
   async reviewing(): Promise<SelfHostedBackend | null> {
     return (await this.info())?.features?.includes('review-asks') ? this.server() : null
+  }
+
+  /** Everything the team server recorded, as a spreadsheet; for its admins. */
+  async activityExport(): Promise<string> {
+    const server = this.server()
+    if (!server || (await this.info())?.role !== 'admin') throw new Error('Only a team admin can export the team’s activity.')
+    return activityCsv(await server.workEvents(), await server.listDecisions('all'))
   }
 
   async members(): Promise<Member[]> {

@@ -822,6 +822,14 @@ const backups = new BackupScheduler(
 )
 setInterval(() => void backups.tick(settings), 60 * 60 * 1000)
 const parent = () => (win && !win.isDestroyed() ? win : undefined)
+ipcMain.handle('team:export-activity', async (_e, id: string) => {
+  const csv = await teams.get(id).activityExport()
+  const opts = { title: 'Export team activity', defaultPath: `agentdeck-activity-${stamp()}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] }
+  const res = await (parent() ? dialog.showSaveDialog(parent()!, opts) : dialog.showSaveDialog(opts))
+  if (res.canceled || !res.filePath) return null
+  writePrivate(res.filePath, csv)
+  return res.filePath
+})
 ipcMain.handle('lessons:export', async () => {
   const opts = { title: 'Export lessons', defaultPath: `agentdeck-lessons-${stamp()}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] }
   const res = await (parent() ? dialog.showSaveDialog(parent()!, opts) : dialog.showSaveDialog(opts))

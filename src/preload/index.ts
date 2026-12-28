@@ -186,6 +186,7 @@ const api: Api = {
   settings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   testPhonePing: () => ipcRenderer.invoke('ping:test'),
+  exportActivity: (teamId) => ipcRenderer.invoke('team:export-activity', teamId),
   teammates: (id) => ipcRenderer.invoke('asks:teammates', id),
   askReview: (id, to) => ipcRenderer.invoke('asks:send', id, to),
   reviewAsks: () => ipcRenderer.invoke('asks:list'),
