@@ -7,7 +7,7 @@
 
 import { lessonMeta } from './lessons.mjs'
 import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
-import { oneLine } from './input.mjs'
+import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, verdict } from './review.mjs'
 
@@ -145,8 +145,8 @@ const TOOLS = [
   {
     name: 'invite_member',
     title: 'Invite a member (admin)',
-    description: 'Create a member and return their one-time invite code (adk1_…) for AgentDeck. Admins only.',
-    inputSchema: obj({ name: { type: 'string', maxLength: 200 } }, ['name'])
+    description: 'A one-time invite code (adk1_…): for a new person give name; for someone already in the team, their member_id (from team_info). Tell them to use it on the server’s /connect page or in AgentDeck. Admins only.',
+    inputSchema: obj({ name: { type: 'string', maxLength: 200 }, member_id: { type: 'string', maxLength: 64 } }, [])
   },
   {
     name: 'remove_member',
@@ -360,17 +360,29 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
 
     async invite_member(a, who, _client, headers, base) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can invite members.')
-      const name = line(a.name, 'name', 200)
-      const id = randomUUID()
-      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(randomBytes(32).toString('hex'))])
-      const { token, expiresAt } = await signIns.invite(id, true)
+      let id = a.member_id ? String(a.member_id).toLowerCase() : ''
+      let name
+      let firstJoin = true
+      if (id) {
+        // A new code for someone already in the team, under the same rules as POST /v1/members/invite.
+        const found = /^[0-9a-f-]{36}$/.test(id) ? (await pool.query('select name, role from members where id = $1 and revoked_at is null', [id])).rows[0] : null
+        if (!found) throw new ToolError('No active member with that id.')
+        firstJoin = !!(await pool.query('select first_join from invites where member_id = $1', [id])).rows[0]?.first_join
+        if (!who.owner && (found.role === 'admin' || !firstJoin)) throw new ToolError("Only the team's creator can make a new code for an admin or for someone who has already joined.")
+        name = found.name
+      } else {
+        name = line(a.name, 'name', 200)
+        id = randomUUID()
+        await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(randomBytes(32).toString('hex'))])
+      }
+      const { token, expiresAt } = await signIns.invite(id, firstJoin)
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
-      const url = publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
+      const url = noSlash(publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`)
       const code = 'adk1_' + Buffer.from(JSON.stringify({ u: url, t: token, k: kind, n: teamName })).toString('base64url')
       return ok(
-        `Invited ${name} (member_id ${id}). Send privately: the code works once, until ${expiresAt}.\nAgentDeck: Team → Add a team → Join a team → ${code}`,
-        { member_id: id, invite_code: code, expires_at: expiresAt }
+        `Code for ${name} (member_id ${id}). Send privately: it works once, until ${expiresAt}.\nCode: ${code}\nWithout the app: ${url}/connect\nWith AgentDeck: Team → Add a team → Join a team.`,
+        { member_id: id, invite_code: code, expires_at: expiresAt, connect_page: `${url}/connect` }
       )
     },
 

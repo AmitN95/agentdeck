@@ -4,27 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>AgentDeck team board</title>
+  <title>AgentDeck team console</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="board.css">
 </head>
 <body>
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
-    <h1>Team board</h1>
-    <p class="muted">In AgentDeck, choose <b>Team → Open team board</b>.<br>Or paste your invite code or token here.</p>
+    <h1>Team console</h1>
+    <p class="muted">Paste your invite code (admins: the admin code).<br>No code yet? <a href="connect">How to connect</a>.</p>
     <label for="code" class="sr">Invite code or token</label>
-    <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code or token">
-    <button type="submit" class="primary">Open the board</button>
+    <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
+    <button type="submit" class="primary">Sign in</button>
     <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
 
   <div id="app" class="app" hidden>
     <aside class="sidebar glass">
       <div class="brand"><img src="mark.svg" alt="" width="44" height="44"><span><strong>AgentDeck</strong><small id="team"></small></span></div>
-      <nav class="tabs" aria-label="View">
-        <button type="button" data-view="board" aria-pressed="true"></button>
-        <button type="button" data-view="tokens" aria-pressed="false"></button>
+      <nav class="nav" aria-label="View">
+        <button type="button" class="repo" data-view="board" aria-pressed="true"></button>
+        <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
+        <button type="button" class="repo" data-view="connect" aria-pressed="false"></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>
@@ -57,6 +60,50 @@
         <div id="empty" class="empty" hidden></div>
       </section>
 
+      <section id="view-lessons" hidden>
+        <div class="tabs" role="group" aria-label="Which lessons">
+          <button type="button" data-kind="suggested" aria-pressed="true">Waiting for review</button>
+          <button type="button" data-kind="approved" aria-pressed="false">Approved</button>
+        </div>
+        <div id="lessons" class="stack"></div>
+      </section>
+
+      <section id="view-people" class="stack" hidden>
+        <form id="invite" class="panel">
+          <h2>Invite someone</h2>
+          <div class="row"><label for="invitee" class="sr">Their name</label><input id="invitee" autocomplete="off" maxlength="200" required placeholder="Their name"><button type="submit" class="primary">Create invite</button></div>
+        </form>
+        <div id="code-box" class="panel" hidden></div>
+        <section class="panel">
+          <h2>Members</h2>
+          <div id="members"></div>
+        </section>
+      </section>
+
+      <section id="view-connect" class="stack" hidden>
+      <section class="panel">
+        <h2>Claude in the browser, desktop or phone</h2>
+        <ol class="steps">
+        <li>Open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">claude.ai → Connectors</a> and choose <b>Add → Add custom connector</b>.</li>
+        <li>Paste this address and press <b>Continue</b>, then <b>Add</b>.
+          <div class="copy"><code id="url"></code><button type="button" data-copy="url">Copy</button></div></li>
+        <li>A page from this server opens. Paste your invite code there and press <b>Connect</b>.</li>
+      </ol>
+      <p class="muted">On Claude Team or Enterprise, an owner adds the connector once, then each person presses <b>Connect</b>.</p>
+      <p id="warn" class="error" hidden></p>
+      </section>
+      <section class="panel">
+        <h2>Or let Claude walk you through it</h2>
+        <p class="muted">Paste this into a Claude chat.</p>
+        <div class="copy tall"><code id="prompt"></code><button type="button" data-copy="prompt">Copy</button></div>
+      </section>
+      <section class="panel">
+        <h2>Claude Code</h2>
+        <div class="copy"><code id="cli"></code><button type="button" data-copy="cli">Copy</button></div>
+        <p class="muted">Then type <code>/mcp</code> in Claude Code and choose <b>Authenticate</b>.</p>
+      </section>
+      </section>
+
       <section id="view-tokens" hidden>
         <p id="rule" class="note"></p>
         <div id="totals" class="totals"></div>
@@ -78,5 +125,6 @@
   </dialog>
 
   <script src="board.js"></script>
+  <script src="connect.js"></script>
 </body>
 </html>

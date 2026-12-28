@@ -14,8 +14,9 @@ import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
+import { oauth } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
-import { badValue, downloadsAndRuns, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
+import { badValue, downloadsAndRuns, oneLine, noSlash, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
 const STATUSES = new Set(['running', 'waiting', 'exited'])
@@ -212,6 +213,8 @@ const FEED_PREFIX = 'feed_'
 const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
 const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
+// The web console: the board, lesson review and the member list, and nothing an app or an agent does.
+const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -278,6 +281,8 @@ export function teamServer({
   kind = 'selfhosted',
   version = '',
   pages = {},
+  /** Extra addresses an assistant's browser sign-in may return to, besides Claude's and this computer's. */
+  oauthRedirects = [],
   webhookUrl,
   webhookSecret,
   attempts = failedSignIns(),
@@ -322,7 +327,10 @@ export function teamServer({
   }
 
   const life = { ...lifetimes(), ...lifeSettings }
-  const signIns = sessionStore({ pool, HttpError, life })
+  const adminHashes = () => tokens.map((t) => sha256(t))
+  const signIns = sessionStore({ pool, HttpError, life, adminHashes })
+  // Where the host decides who is in the team, there are no invite codes to sign in with.
+  const assistants = !hostMembers && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
@@ -342,8 +350,9 @@ export function teamServer({
     if (teamBoard.isKey(raw)) return teamBoard.identify(raw)
     if (raw.startsWith(ACCESS_PREFIX)) return signedIn(raw)
     if (raw.startsWith(AGENT_PREFIX) || raw.startsWith(FEED_PREFIX)) return agent(raw)
+    // A permanent member token from before sign-ins rotated: good for one thing only, being swapped for a rotating one.
     const { rows } = await pool.query('select id, name, role from members where token_hash = $1 and revoked_at is null', [sha256(raw)])
-    if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id }
+    if (rows[0]) return { role: rows[0].role, name: rows[0].name, id: rows[0].id, old: true }
     const theirs = await signIn(raw)
     return theirs && { ...theirs, keyHash: sha256(raw) }
   }
@@ -365,10 +374,20 @@ export function teamServer({
   async function signedIn(raw) {
     const s = await signIns.check(raw)
     if (!s) return null
+    let who
     // Changing the server's token ends the sign-ins made with it.
-    if (s.admin_hash) return tokens.some((t) => sha256(t) === s.admin_hash) ? { role: 'admin', name: 'admin', owner: true, adminHash: s.admin_hash, session: s.id } : null
-    const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [s.member_id])
-    return rows[0] ? { role: rows[0].role, name: rows[0].name, id: rows[0].id, session: s.id } : null
+    if (s.admin_hash) {
+      if (!adminHashes().includes(s.admin_hash)) return null
+      who = { role: 'admin', name: s.name || 'admin', owner: true, adminHash: s.admin_hash, session: s.id }
+    } else {
+      const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [s.member_id])
+      if (!rows[0]) return null
+      who = { role: rows[0].role, name: rows[0].name, id: rows[0].id, session: s.id }
+    }
+    if (!s.scope) return who
+    // An assistant signed in through the browser reaches /mcp only, and without the person's rights unless they gave them.
+    if (s.scope === 'mcp-agent') return { ...who, role: 'member', owner: false, agent: true, only: 'mcp' }
+    return { ...who, only: s.scope === 'web' ? 'web' : 'mcp' }
   }
 
   async function agent(raw) {
@@ -633,7 +652,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -1016,10 +1035,31 @@ export function teamServer({
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
+      // This server's own address, as the person reaching it knows it.
+      const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
+      if (assistants) {
+        const out = await assistants.handle(req, url, { base, address })
+        if (out) return out
+      }
       // The calls made before there is a token.
+      // A one-time code (or the server's token) signs a browser in to the web console, for half a day.
+      if (url.pathname === '/v1/web/session' && req.method === 'POST' && !hostMembers) {
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        try {
+          const who = await signIns.use((await body(req)).code)
+          const pair = await signIns.open({ memberId: who.memberId, adminHash: who.adminHash, scope: 'web', maxMs: 12 * 3_600_000 })
+          return send(200, { ...pair, team: teamName, kind })
+        } catch (e) {
+          if (e.status === 401) await attempts.failed(address)
+          throw e
+        }
+      }
       if (url.pathname === '/v1/invites/redeem' || url.pathname === '/v1/session/refresh') {
         if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }
-        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        // A refresh is only held back once it is wrong (see oauth.mjs); guessing at invite codes is held back up front.
+        const redeeming = url.pathname === '/v1/invites/redeem'
+        const tooMany = () => send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        if (redeeming && (await attempts.limited(address))) return tooMany()
         const sent = await body(req)
         try {
           if (url.pathname === '/v1/invites/redeem') return send(200, { ...(await signIns.redeem(sent.invite)), team: teamName })
@@ -1027,7 +1067,10 @@ export function teamServer({
           if (adminHash && !tokens.some((t) => sha256(t) === adminHash)) throw new HttpError(401, 'the server token was changed: connect again with the new one')
           return send(200, pair)
         } catch (e) {
-          if (e.status === 401) await attempts.failed(address)
+          if (e.status === 401) {
+            if (!redeeming && (await attempts.limited(address))) return tooMany()
+            await attempts.failed(address)
+          }
           throw e
         }
       }
@@ -1047,7 +1090,9 @@ export function teamServer({
         // Streamable HTTP without server-sent streams: POST in, JSON out. GET (a stream) is not offered.
         if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }
         const who = (call.who = await identify(req, address))
-        if (!who) return send(401, { error: 'invalid token' }, { 'www-authenticate': 'Bearer realm="agentdeck"' })
+        if (!who) return send(401, { error: 'invalid token' }, { 'www-authenticate': `Bearer realm="agentdeck"${assistants ? `, resource_metadata="${base}/.well-known/oauth-protected-resource"` : ''}` })
+        if (who.old) return send(401, { error: 'this token is from an older version: connect again with a new invite code' })
+        if (who.only && who.only !== 'mcp') return send(403, { error: 'this sign-in is for the web page' })
         // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
         const asked = await body(req)
@@ -1060,6 +1105,9 @@ export function teamServer({
       if (!route) return send(404, { error: 'not found' })
       const who = (call.who = await identify(req, address))
       if (!who) return send(401, { error: 'invalid token' })
+      if (who.old && asked !== 'POST /v1/session') return send(401, { error: 'this token is from an older version: update AgentDeck, or ask for a new invite code' })
+      if (who.only === 'mcp') return send(403, { error: 'this sign-in is for an assistant: it works over MCP only' })
+      if (who.only === 'web' && !WEB_ROUTES.has(asked)) return send(403, { error: 'the web page cannot do this' })
       if (who.agent && !AGENT_ROUTES.has(asked)) return send(403, { error: 'an agent token cannot do this' })
       if (who.feed && !FEED_ROUTES.has(asked)) return send(403, { error: 'a feed token only reads claims and events' })
       // A board sign-in reads the board, and a link code does nothing but become one.

@@ -1212,6 +1212,10 @@ export interface TeamsView {
 
 export interface TeamInfo {
   team: string
+  /** The server's version (older ones say none). */
+  version?: string
+  /** Set by the app: the server is older than it and should be updated. */
+  behind?: boolean
   /** admin can invite and remove members. */
   role: 'admin' | 'member'
   /** The team's creator (holds the server's own admin token): the only one who can make members admins. */

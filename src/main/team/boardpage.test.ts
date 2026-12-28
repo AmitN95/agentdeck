@@ -22,7 +22,8 @@ const BOARD = {
   totals: { minTickets: 5, minPeople: 3, repos: [{ name: 'github.com/acme/app', tickets: 9, tokens: 2_000_000 }], models: [{ name: 'opus', tickets: 5, tokens: 900 }] }
 }
 
-let server: { board: unknown; events: unknown[]; fail: Record<string, number | 'offline'> }
+let server: { board: unknown; events: unknown[]; fail: Record<string, number | 'offline'>; more: Record<string, unknown> }
+let sent: { path: string; method: string; body?: Record<string, unknown> }[]
 let asked: string[]
 let timers: (() => void)[]
 
@@ -56,7 +57,8 @@ beforeEach(() => {
   document.body.innerHTML = web('board.html').split('<body>')[1].split('<script')[0]
   sessionStorage.clear()
   localStorage.clear()
-  server = { board: structuredClone(BOARD), events: [], fail: {} }
+  server = { board: structuredClone(BOARD), events: [], fail: {}, more: {} }
+  sent = []
   asked = []
   timers = []
   const add = document.addEventListener.bind(document)
@@ -67,14 +69,16 @@ beforeEach(() => {
   vi.stubGlobal('setInterval', (fn: () => void) => timers.push(fn))
   vi.stubGlobal('clearInterval', () => undefined)
   vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[\\"]/g, '\\$&') })
-  vi.stubGlobal('fetch', async (path: string, init: { headers: { authorization: string } }) => {
+  vi.stubGlobal('fetch', async (path: string, init: { method?: string; headers: { authorization?: string }; body?: string }) => {
     asked.push(`${path} ${init.headers.authorization}`)
+    sent.push({ path, method: init.method ?? 'GET', body: init.body && JSON.parse(init.body) })
     const key = path.split('?')[0]
     const failure = server.fail[key]
     if (failure === 'offline') throw new Error('Failed to fetch')
     if (failure) return { ok: false, status: failure, json: async () => ({ error: 'no' }) }
-    const answers: Record<string, unknown> = { 'v1/board/session': { token: 'adb_session' }, 'v1/board': server.board, 'v1/events': { events: structuredClone(server.events) } }
-    return { ok: true, status: 200, json: async () => answers[key] }
+    const answers: Record<string, unknown> = { 'v1/board/session': { token: 'adb_session' }, 'v1/board': server.board, 'v1/events': { events: structuredClone(server.events) }, ...server.more }
+    // A second page of lessons is empty.
+    return { ok: true, status: 200, json: async () => (/after=./.test(path) ? [] : answers[key]) }
   })
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
@@ -103,13 +107,14 @@ describe('signing in', () => {
   })
 
   it('asks for an invite code or token, and accepts either', async () => {
+    server.fail['v1/web/session'] = 401
     await open('')
     expect($('signin').hidden).toBe(false)
     expect(asked).toEqual([])
     type('code', `agentdeck://join?code=adk1_${btoa(JSON.stringify({ t: 'member-token' }))}`)
     $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
     await settle()
-    expect(asked[0]).toBe('v1/board/session Bearer member-token')
+    expect(asked.slice(0, 2)).toEqual(['v1/web/session undefined', 'v1/board/session Bearer member-token'])
     expect($<HTMLInputElement>('code').value).toBe('')
     expect(cards()).toHaveLength(4)
     press('#out')
@@ -120,6 +125,7 @@ describe('signing in', () => {
   it('says when a token is refused, or the server cannot be reached', async () => {
     await open('')
     for (const [failure, said] of [[401, 'That code or token was not accepted.'], ['offline', 'Failed to fetch']] as const) {
+      server.fail['v1/web/session'] = failure
       server.fail['v1/board/session'] = failure
       type('code', 'wrong')
       $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
@@ -131,7 +137,7 @@ describe('signing in', () => {
   it('says to open the board again when a link has expired', async () => {
     server.fail['v1/board/session'] = 401
     await open()
-    expect($('signin-error').textContent).toContain('Open the board from AgentDeck again')
+    expect($('signin-error').textContent).toContain('open the board from AgentDeck')
   })
 
   it('keeps the session when a reload finds the server down, and recovers', async () => {
@@ -217,7 +223,7 @@ describe('the board', () => {
     expect($('view-board').hidden).toBe(true)
     expect($('title').textContent).toBe('Tokens')
     expect($('rule').textContent).toContain('never per person')
-    expect(all('.panel h2').map((h) => h.textContent)).toEqual(['By repository', 'By model'])
+    expect(all('#totals .panel h2').map((h) => h.textContent)).toEqual(['By repository', 'By model'])
     expect($('totals').textContent).toContain('acme/app2.0M9 tickets')
     press('[data-view="board"]')
     expect($('view-board').hidden).toBe(false)
@@ -314,5 +320,84 @@ it('keeps the stylesheet honest about hidden parts and the preferences it follow
   expect(css).toContain('[hidden] { display: none !important; }')
   for (const q of ['prefers-reduced-motion', 'prefers-reduced-transparency', 'prefers-contrast']) expect(css).toContain(q)
   // The policy the server sends allows no inline style and nothing from elsewhere.
-  expect(web('board.html')).not.toMatch(/style=|<style|https?:/)
+  // Nothing is loaded from elsewhere; the only outside address is a link the person follows.
+    expect(web('board.html')).not.toMatch(/style=|<style|src="https?:|<link[^>]+https?:/)
+})
+
+describe('the console, signed in with a code', () => {
+  const LESSONS = [
+    { id: 'a', repo: 'github.com/acme/app', text: 'Run the seed first', author: 'Dana', status: 'suggested', createdAt: now },
+    { id: 'b', repo: 'github.com/acme/site', text: '<img src=x onerror=alert(1)>', author: 'Omer', createdAt: now }
+  ]
+  const MEMBERS = [
+    { id: '1', name: 'Dana', role: 'member', revoked: false, neverJoined: true },
+    { id: '2', name: 'Omer', role: 'admin', revoked: false },
+    { id: '3', name: 'Gone', role: 'member', revoked: true }
+  ]
+  const button = (within: string, label: string): HTMLButtonElement => all(`${within} button`).find((b) => b.textContent === label) as HTMLButtonElement
+  const click = async (b: HTMLElement): Promise<void> => {
+    b.click()
+    await settle()
+  }
+  const signIn = async (who: Record<string, unknown>): Promise<void> => {
+    server.more = {
+      'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' },
+      'v1/whoami': who,
+      'v1/members': MEMBERS,
+      'v1/members/invite': { token: 'inv_new', expiresAt: now },
+      'v1/members/revoke': { ok: true },
+      'v1/members/role': { ok: true },
+      'v1/learnings/decide': { ok: true },
+      'v1/session': { ok: true },
+      'v1/learnings': LESSONS
+    }
+    await open('')
+    type('code', 'inv_abc')
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await settle()
+  }
+
+  it('shows an admin the lessons to review, and approves the edited text', async () => {
+    await signIn({ role: 'admin', owner: true })
+    await click(document.querySelector<HTMLElement>('[data-view="lessons"]')!)
+    expect($('subtitle').textContent).toBe('1 waiting for review · 1 approved')
+    const text = document.querySelector('textarea')!
+    text.value = 'Run the seed, then test'
+    text.dispatchEvent(new Event('input'))
+    await click(button('#lessons', 'Approve'))
+    expect(sent.find((x) => x.path === 'v1/learnings/decide')!.body).toEqual({ id: 'a', action: 'approve', text: 'Run the seed, then test' })
+    await click(document.querySelector<HTMLElement>('[data-kind="approved"]')!)
+    expect($('lessons').textContent).toContain('<img src=x onerror=alert(1)>')
+    expect(all('#lessons img')).toEqual([])
+    await click(button('#lessons', 'Remove'))
+    await click(button('#lessons', 'Remove: sure?'))
+    expect(sent.filter((x) => x.path === 'v1/learnings/decide').at(-1)!.body).toEqual({ id: 'b', action: 'reject' })
+  })
+
+  it('invites people and asks twice before removing one', async () => {
+    await signIn({ role: 'admin', owner: true })
+    await click(document.querySelector<HTMLElement>('[data-view="people"]')!)
+    expect(all('.member')).toHaveLength(3)
+    await click(button('#members', 'New code'))
+    const code = /adk1_[\w-]+/.exec($('code-box').querySelector('code')!.textContent!)![0]
+    expect(JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/')))).toMatchObject({ t: 'inv_new', k: 'selfhosted', n: 'Acme' })
+    await click(button('#members', 'Make admin'))
+    await click(button('#members', 'Remove'))
+    expect(sent.some((x) => x.path === 'v1/members/revoke')).toBe(false)
+    await click(button('#members', 'Remove: sure?'))
+    expect(sent.find((x) => x.path === 'v1/members/revoke')!.body).toEqual({ id: '1' })
+    await click($('out'))
+    expect(sent.at(-1)).toMatchObject({ path: 'v1/session', method: 'DELETE' })
+    expect(sessionStorage.getItem('refresh')).toBeNull()
+    expect($('code-box').textContent).toBe('')
+  })
+
+  it('gives a member no member list and no approve button', async () => {
+    await signIn({ role: 'member' })
+    expect(document.querySelector<HTMLElement>('[data-view="people"]')!.hidden).toBe(true)
+    await click(document.querySelector<HTMLElement>('[data-view="lessons"]')!)
+    expect($('lessons').textContent).toContain('Run the seed first')
+    expect(button('#lessons', 'Approve')).toBeUndefined()
+  })
 })

@@ -34,6 +34,7 @@ const team = teamServer({
   version: JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version,
   webhookUrl: process.env.WEBHOOK_URL,
   webhookSecret: process.env.WEBHOOK_SECRET,
+  oauthRedirects: (process.env.OAUTH_REDIRECTS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
   pages: boardPages()
 })
 setInterval(() => void team.cleanUp().catch(() => {}), 3_600_000)

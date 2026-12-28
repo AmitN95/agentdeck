@@ -127,6 +127,11 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 
 **Updating an existing server.** Members' apps swap their old token for a rotating sign-in the first time they connect. Update the apps first: an app from before this cannot join with the new codes. Agent and feed tokens older than their limit stop working at once, so make new ones for CI. On D1 hosts, apply `server/migrations/d1/0003_sso.sql` and `0004_sessions.sql`.
 
+## Updating a server
+
+`cd server && ./upgrade.sh` backs up the database (to `~/.agentdeck/server-backups`), gets the newer files, restarts and
+checks the server, and prints how to go back. Deployed to Railway, Google Cloud or AWS: run the deploy script again.
+
 ## Single sign-on
 
 Let teammates join with their company account (Google Workspace, Microsoft Entra ID, Okta, or any OpenID Connect provider) instead of passing invite codes around. It is off until you set it up.

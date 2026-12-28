@@ -328,3 +328,20 @@ create table if not exists invites (
   expires_at timestamptz not null,
   first_join boolean not null default false
 );
+-- What a limited sign-in may reach, and the name an admin gave their assistant. A sign-in without a row is a whole one.
+create table if not exists session_scopes (
+  session_id uuid primary key references sessions (id) on delete cascade,
+  scope      text not null,
+  name       text
+);
+-- One-time codes of the browser sign-in for assistants (oauth.mjs), a minute long.
+create table if not exists oauth_codes (
+  code_hash    text primary key,
+  member_id    uuid references members (id) on delete cascade,
+  admin_hash   text,
+  scope        text not null,
+  name         text,
+  redirect_uri text not null,
+  challenge    text not null,
+  expires_at   timestamptz not null
+);

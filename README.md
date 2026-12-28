@@ -140,6 +140,9 @@ Each deploy script checks your tools and sign-in, asks before creating anything,
 
 ### Connect remote agents over MCP
 
+**No app needed:** with just a team server, people can use it from claude.ai or Claude Code by adding its address and
+pasting their invite code. See [Use your team without the app](docs/connect.md).
+
 Every team server also speaks [MCP](https://modelcontextprotocol.io) at `/mcp`, so agents outside AgentDeck (a cloud session, a CI job, a teammate's other machine) share the same memory. **Team → your team → Connect agents outside AgentDeck** gives you the command, e.g.:
 
 ```bash

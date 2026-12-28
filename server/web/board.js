@@ -1,4 +1,4 @@
-// The team board. Everything from the server is written as text, never as markup.
+// The team console: board, lessons, people. Everything from the server is written as text, never as markup.
 'use strict'
 
 // Icons from AgentDeck's own set (src/renderer/src/Icon.tsx): one line style, in the text's colour.
@@ -17,7 +17,10 @@ const ICONS = {
   tokens: 'M12 3c4.1 0 7.5 1.1 7.5 2.5S16.1 8 12 8 4.5 6.9 4.5 5.5 7.9 3 12 3Z M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13 M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5',
   popout: 'M14 4h6v6 M20 4l-8 8 M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   leave: 'M9.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3.5 M15 16.5l4.5-4.5L15 7.5 M19.5 12H9.5',
-  appearance: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Z'
+  appearance: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Z',
+  lesson: 'M12 3.5a6 6 0 0 1 3.5 10.9c-.6.45-1 1.1-1 1.85v.25h-5v-.25c0-.75-.4-1.4-1-1.85A6 6 0 0 1 12 3.5Z M10 19.5h4',
+  people: 'M9 5a3.25 3.25 0 1 1 0 6.5A3.25 3.25 0 0 1 9 5Z M2.75 19c0-3.2 2.7-5.25 6.25-5.25s6.25 2.05 6.25 5.25 M16 5.25a3.25 3.25 0 0 1 0 6 M17.5 14c2.3.5 3.75 2.3 3.75 5',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'
 }
 const COLUMNS = [
   { id: 'waiting', name: 'Needs a person', icon: 'clock', tone: 'amber', hint: 'agents waiting', none: 'No agent is waiting.' },
@@ -50,7 +53,7 @@ function icon(name, size = 15) {
   return svg
 }
 
-const SIGNED_OUT = 'Signed out. Open the board from AgentDeck again.'
+const SIGNED_OUT = 'Signed out. Sign in again, or open the board from AgentDeck.'
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n))
 const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 function ago(iso) {
@@ -64,6 +67,15 @@ const avatarClass = (name) => `avatar c${[...name].reduce((n, c) => n + c.codePo
 const initials = (name) => name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase()
 
 let token = sessionStorage.getItem('board')
+// Held by a sign-in with a code: it may review lessons and manage people, and renews itself. A link from the app only reads.
+let refreshToken = sessionStorage.getItem('refresh')
+let renewing
+let me = null
+let kind = sessionStorage.getItem('kind') || 'selfhosted'
+let lessons = null
+let lessonKind = 'suggested'
+const edits = new Map()
+let members = null
 let timer
 let data
 let drawn = ''
@@ -72,12 +84,34 @@ let mine = false
 let view = 'board'
 let opened = 0
 
-async function api(path, method = 'GET', bearer = token) {
-  // A relative address, so a server published under a path still works.
-  const r = await fetch(path, { method, headers: { authorization: `Bearer ${bearer}` }, cache: 'no-store' })
+const failure = (r, answer) => Object.assign(new Error(answer.error || `The server answered ${r.status}`), { status: r.status })
+
+// Addresses are relative, so a server published under a path still works.
+async function send(path, method, bearer, body) {
+  const r = await fetch(path, { method, headers: { ...(bearer && { authorization: `Bearer ${bearer}` }), ...(body && { 'content-type': 'application/json' }) }, ...(body && { body: JSON.stringify(body) }), cache: 'no-store' })
   const answer = await r.json().catch(() => ({}))
-  if (!r.ok) throw Object.assign(new Error(answer.error || `The server answered ${r.status}`), { status: r.status })
+  if (!r.ok) throw failure(r, answer)
   return answer
+}
+
+function keep(pair) {
+  token = pair.token
+  refreshToken = pair.refreshToken ?? null
+  sessionStorage.setItem('board', token)
+  if (refreshToken) sessionStorage.setItem('refresh', refreshToken)
+  else sessionStorage.removeItem('refresh')
+}
+
+async function api(path, method = 'GET', body) {
+  try {
+    return await send(path, method, token, body)
+  } catch (e) {
+    if (e.status !== 401 || !refreshToken) throw e
+    // The hour-long token ran out: renew once, however many calls found out together.
+    renewing ??= send('v1/session/refresh', 'POST', null, { refreshToken }).then(keep).finally(() => (renewing = null))
+    await renewing
+    return send(path, method, token, body)
+  }
 }
 
 /** A token, or an invite code (which carries one). */
@@ -87,9 +121,22 @@ function tokenFrom(typed) {
   return JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/'))).t
 }
 
+/** The one-time code from the app's link: a read-only board. */
+async function signInFromLink(code) {
+  keep({ token: (await send('v1/board/session', 'POST', code)).token })
+}
+
+/** What was typed: an invite or admin code opens the console; any other token the server knows, the board. */
 async function signIn(given) {
-  token = (await api('v1/board/session', 'POST', given)).token
-  sessionStorage.setItem('board', token)
+  try {
+    const pair = await send('v1/web/session', 'POST', null, { code: given })
+    kind = pair.kind
+    sessionStorage.setItem('kind', kind)
+    keep(pair)
+  } catch (e) {
+    if (e.status !== 401 || given.startsWith('inv_')) throw e
+    await signInFromLink(given)
+  }
 }
 
 function showSignIn(message) {
@@ -97,7 +144,14 @@ function showSignIn(message) {
   token = null
   data = null
   drawn = ''
+  refreshToken = null
+  me = lessons = members = null
+  edits.clear()
+  view = 'board'
   sessionStorage.removeItem('board')
+  sessionStorage.removeItem('refresh')
+  $('code-box').replaceChildren()
+  $('code-box').hidden = true
   if ($('sheet').open) $('sheet').close()
   $('app').hidden = true
   $('signin').hidden = false
@@ -208,7 +262,7 @@ function empty(filtered) {
   img.src = 'mark.svg'
   img.alt = ''
   img.width = img.height = 96
-  const parts = [img, el('h2', '', filtered ? 'No tickets match' : 'No tickets yet'), el('p', '', filtered ? 'Try another search, or show every repository.' : 'Start a session from a ticket in AgentDeck and it appears here.')]
+  const parts = [img, el('h2', '', filtered ? 'No tickets match' : 'No tickets yet'), el('p', '', filtered ? 'Try another search, or show every repository.' : 'Work started in AgentDeck or by a connected assistant appears here.')]
   if (filtered) {
     const b = el('button', '', 'Clear filters')
     b.type = 'button'
@@ -224,8 +278,9 @@ function empty(filtered) {
 }
 
 function drawRepos() {
+  const items = view === 'lessons' ? ofKind(lessonKind) : data.tickets
   const counts = new Map()
-  for (const t of data.tickets) counts.set(t.repo, (counts.get(t.repo) || 0) + 1)
+  for (const t of items) counts.set(t.repo, (counts.get(t.repo) || 0) + 1)
   const row = (value, label, n) => {
     const b = el('button', 'repo', icon(value ? 'ticket' : 'board'), el('span', '', label), el('span', 'count', String(n)))
     b.type = 'button'
@@ -238,7 +293,7 @@ function drawRepos() {
     })
     return b
   }
-  $('repos').replaceChildren(row('', 'All repositories', data.tickets.length), ...[...counts].sort().map(([r, n]) => row(r, repoName(r), n)))
+  $('repos').replaceChildren(row('', 'All repositories', items.length), ...[...counts].sort().map(([r, n]) => row(r, repoName(r), n)))
 }
 
 function drawTotals() {
@@ -261,6 +316,143 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
+const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', connect: 'Connect' }
+const admin = () => me?.role === 'admin'
+const reviews = () => admin() || me?.reviewBy === 'members'
+
+function action(label, className, run) {
+  const b = el('button', className, label)
+  b.type = 'button'
+  b.addEventListener('click', async () => {
+    fail()
+    b.disabled = true
+    try {
+      await run()
+    } catch (e) {
+      fail(e.message)
+    }
+    b.disabled = false
+  })
+  return b
+}
+
+async function loadLessons() {
+  const all = []
+  for (let after = ''; ; ) {
+    const page = await api(`v1/learnings?all=1&review=1&after=${after}`)
+    if (!page.length) break
+    all.push(...page)
+    after = page[page.length - 1].id
+  }
+  lessons = all.filter((l) => l.status !== 'rejected').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+}
+
+const ofKind = (k) => (lessons || []).filter((l) => (l.status === 'suggested' ? 'suggested' : 'approved') === k)
+
+async function decide(lesson, decision, text) {
+  await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(text !== undefined && { text }) })
+  edits.delete(lesson.id)
+  await loadLessons()
+  draw()
+}
+
+function lessonCard(l) {
+  const head = el('div', 'card-head', el('span', 'card-repo', `${repoName(l.repo)} · ${l.author}`), el('time', 'muted', ago(l.createdAt)))
+  const box = el('article', 'panel lesson', head)
+  if (l.status === 'suggested' && reviews()) {
+    const text = el('textarea')
+    text.value = edits.get(l.id) ?? l.text
+    text.rows = 3
+    text.maxLength = 4000
+    text.setAttribute('aria-label', 'Lesson text')
+    text.addEventListener('input', () => edits.set(l.id, text.value))
+    box.append(text, el('div', 'row', action('Approve', 'primary', () => decide(l, 'approve', text.value)), action('Reject', '', () => decide(l, 'reject'))))
+  } else {
+    box.append(el('p', '', l.text))
+    if (l.status !== 'suggested' && admin()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
+  }
+  return box
+}
+
+/** A button that asks once more before it does something that cannot be taken back. */
+function confirmed(label, run) {
+  let sure = false
+  const b = action(label, 'danger', async () => {
+    if (sure) return run()
+    sure = true
+    b.textContent = `${label}: sure?`
+  })
+  return b
+}
+
+function drawLessons() {
+  const words = $('search').value.trim().toLowerCase()
+  const list = ofKind(lessonKind).filter((l) => (!repo || l.repo === repo) && (!words || `${l.text} ${l.repo} ${l.author}`.toLowerCase().includes(words)))
+  for (const b of document.querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', String(b.dataset.kind === lessonKind))
+  const none = lessonKind === 'suggested' ? 'Nothing is waiting. What an assistant suggests shows up here, and reaches nobody until approved.' : 'No approved lessons yet.'
+  $('lessons').replaceChildren(...(list.length ? list.map(lessonCard) : [el('p', 'note', lessons ? none : 'Loading…')]))
+}
+
+async function loadMembers() {
+  members = await api('v1/members')
+}
+
+function showCode(name, invite) {
+  const code = 'adk1_' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ u: new URL('.', location.href).href.replace(/\/$/, ''), t: invite.token, k: kind, n: data.team })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  const message = `Join ${data.team} on AgentDeck: open ${new URL('connect', location.href).href} and use this code (works once, until ${when(invite.expiresAt)}):\n${code}`
+  const copy = action('Copy message', 'primary', async () => {
+    await navigator.clipboard?.writeText(message)
+    copy.textContent = 'Copied'
+  })
+  $('code-box').replaceChildren(el('h2', '', `Invite for ${name}`), el('p', 'muted', 'Send it privately. It is shown only now.'), el('div', 'copy tall', el('code', '', message), copy))
+  $('code-box').hidden = false
+}
+
+async function change(path, body) {
+  await api(path, 'POST', body)
+  await loadMembers()
+  draw()
+}
+
+function memberRow(m) {
+  const state = m.revoked ? 'removed' : m.neverJoined ? 'invited, not joined yet' : m.role
+  const row = el('div', 'member', el('span', avatarClass(m.name), initials(m.name)), el('span', 'who', el('span', '', m.name), el('small', 'muted', state)))
+  if (m.revoked) return row
+  // The server decides who may; these only keep what it would refuse out of sight.
+  if (me.owner || (m.role !== 'admin' && m.neverJoined))
+    row.append(
+      action('New code', '', async () => {
+        showCode(m.name, await api('v1/members/invite', 'POST', { id: m.id }))
+      })
+    )
+  if (me.owner) row.append(action(m.role === 'admin' ? 'Make member' : 'Make admin', '', () => change('v1/members/role', { id: m.id, role: m.role === 'admin' ? 'member' : 'admin' })))
+  if (me.owner || m.role !== 'admin') row.append(confirmed('Remove', () => change('v1/members/revoke', { id: m.id })))
+  return row
+}
+
+function drawPeople() {
+  $('members').replaceChildren(...(members?.length ? members.map(memberRow) : [el('p', 'note', members ? 'Nobody has been invited yet.' : 'Loading…')]))
+}
+
+function subtitle() {
+  if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
+  if (view === 'people') return 'Each person gets their own one-time code.'
+  if (view === 'connect') return 'Add this team to Claude. No app needed.'
+  const live = data.tickets.flatMap((t) => t.sessions)
+  const people = new Set(live.map((s) => s.user)).size
+  return `${data.tickets.length} ticket${data.tickets.length === 1 ? '' : 's'} in the last ${data.days} days · ${people} ${people === 1 ? 'person' : 'people'} working now`
+}
+
+async function show(next) {
+  view = next
+  repo = ''
+  draw()
+  if (next === 'lessons') await loadLessons()
+  else if (next === 'people') await loadMembers()
+  else return
+  draw()
+}
+
 function draw() {
   const list = shown()
   const filtered = !!(repo || mine || $('search').value.trim())
@@ -270,12 +462,17 @@ function draw() {
   drawTotals()
   $('mine').setAttribute('aria-pressed', String(mine))
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view))
-  $('view-board').hidden = view !== 'board'
-  $('view-tokens').hidden = view !== 'tokens'
-  $('title').textContent = view === 'board' ? 'Board' : 'Tokens'
-  const live = data.tickets.flatMap((t) => t.sessions)
-  const people = new Set(live.map((s) => s.user)).size
-  $('subtitle').textContent = `${data.tickets.length} ticket${data.tickets.length === 1 ? '' : 's'} in the last ${data.days} days · ${people} ${people === 1 ? 'person' : 'people'} working now`
+  for (const name of Object.keys(TITLES)) $(`view-${name}`).hidden = view !== name
+  $('title').textContent = TITLES[view]
+  $('subtitle').textContent = subtitle()
+  // Search and the repository list belong to the board and the lessons.
+  const searches = view === 'board' || view === 'lessons'
+  $('search').parentElement.hidden = !searches
+  $('search').placeholder = view === 'lessons' ? 'Search lessons' : 'Search tickets'
+  $('mine').hidden = view !== 'board'
+  $('repos-title').hidden = $('repos').hidden = !searches
+  if (view === 'lessons') drawLessons()
+  if (view === 'people') drawPeople()
 
   const columns = COLUMNS.map((c) => ({ ...c, tickets: list.filter((t) => t.column === c.id) }))
   $('tiles').replaceChildren(...columns.slice(0, 4).map((c) => el('div', `tile ${c.tone} ${c.tickets.length ? 'some' : ''}`, el('b', '', String(c.tickets.length)), el('strong', '', c.name), el('small', '', c.hint))))
@@ -298,6 +495,13 @@ function draw() {
 }
 
 async function load() {
+  if (refreshToken && !me) {
+    me = await api('v1/whoami')
+    for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
+    if (location.pathname.endsWith('/review')) view = 'lessons'
+    await loadLessons()
+    drawn = ''
+  }
   const next = await api('v1/board')
   data = next
   $('signin').hidden = true
@@ -330,7 +534,7 @@ async function start() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code')
   if (code) history.replaceState(null, '', location.pathname)
   try {
-    if (code) await signIn(code)
+    if (code) await signInFromLink(code)
     if (!token) return showSignIn()
     if (!data) {
       $('app').hidden = false
@@ -356,8 +560,21 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-document.querySelector('[data-view="board"]').append(icon('board'), 'Board')
-document.querySelector('[data-view="tokens"]').append(icon('tokens'), 'Tokens')
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+$('invite').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const name = $('invitee').value.trim()
+  fail()
+  try {
+    showCode(name, await api('v1/members', 'POST', { name }))
+    $('invitee').value = ''
+    await loadMembers()
+    draw()
+  } catch (error) {
+    fail(error.message)
+  }
+})
+for (const b of document.querySelectorAll('[data-kind]')) b.addEventListener('click', () => ((lessonKind = b.dataset.kind), (repo = ''), draw()))
 $('mine').append(icon('person'), 'Only mine')
 $('theme').append(icon('appearance', 16))
 $('out').append(icon('leave', 16))
@@ -373,15 +590,18 @@ $('signin').addEventListener('submit', async (e) => {
     showSignIn(error.status === 401 ? 'That code or token was not accepted.' : error.message)
   }
 })
-$('out').addEventListener('click', () => showSignIn())
+$('out').addEventListener('click', () => {
+  if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
+  showSignIn()
+})
 $('theme').addEventListener('click', () => {
   theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]
   localStorage.setItem('theme', theme)
   applyTheme(theme)
 })
-for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => data && ((view = b.dataset.view), draw()))
+for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => data && show(b.dataset.view).catch((e) => fail(e.message)))
 $('mine').addEventListener('click', () => data && ((mine = !mine), draw()))
-$('search').addEventListener('input', () => data && ((view = 'board'), draw()))
+$('search').addEventListener('input', () => data && ((view = view === 'lessons' ? 'lessons' : 'board'), draw()))
 $('close').addEventListener('click', () => $('sheet').close())
 // A click beside the sheet closes it, as Escape does.
 $('sheet').addEventListener('click', (e) => e.target === $('sheet') && e.offsetX < 0 && $('sheet').close())

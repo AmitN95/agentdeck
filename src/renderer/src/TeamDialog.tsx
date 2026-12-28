@@ -546,6 +546,11 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
               {admin && (info.owner ? ' (creator and admin)' : ' (admin)')} · {team.ok ? 'connected' : <span className="warn">offline: {team.error}</span>}
               {!!team.pending && ` · ${team.pending} lesson(s) waiting to upload${team.pendingReason ? ` (${team.pendingReason})` : ''}`}
             </p>
+            {info?.behind && (
+              <p className="warn">
+                This team server is older than the app{info.version ? ` (${info.version})` : ''}. To update it, run <code>server/upgrade.sh</code> where it runs, or your deploy script again.
+              </p>
+            )}
           </div>
           {(canInvite || isSupabase) && (
             <button className="primary" onClick={() => setSection('people')}>

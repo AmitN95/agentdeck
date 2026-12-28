@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Use a team server without the app.** Add its `/mcp` address in claude.ai or Claude Code and paste your invite code on the page it opens. The team board page is now a console in AgentDeck's design: board, lesson review, inviting and removing people, and how to connect (`/connect` shows that last part to anyone). [docs/connect.md](docs/connect.md)
+- **Fixed:** invite codes work on the team board page again.
+- **`server/upgrade.sh`** backs up, updates and restarts a Docker server, and says how to go back.
+- **The app says when a team server is older** than it.
+
+**Changed:** a permanent member token from before 0.16.0 now does one thing: the app swaps it for a rotating sign-in. Scripts that still send one need a new token.
+
+**Upgrading a server:** back up, then run `server/upgrade.sh` (or your deploy script). On D1 hosts apply `server/migrations/d1/0005_oauth.sql`. New optional settings: `PUBLIC_URL`, `OAUTH_REDIRECTS`.
+
 ## 0.16.0
 
 - **Tokens rotate and expire.** Invite codes work once and last an hour. Sign-ins refresh every hour and end if a used refresh token comes back. Agent tokens last 30 days, feed tokens 90. Admins can make a new code for someone who has not joined yet, the creator for anyone. Leaving a team signs you out on the server. **Upgrading:** update apps with the server (older apps cannot join with the new codes), and make new agent tokens for CI older than 30 days.
