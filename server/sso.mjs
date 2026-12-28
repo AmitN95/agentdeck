@@ -91,7 +91,13 @@ export function sso({ pool, config, HttpError, fetch: get = fetch, now = Date.no
         member = { id: randomUUID(), name }
         // Their members row has a token nobody holds; they come in through sso_sessions.
         await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [member.id, name, sha256(randomBytes(32).toString('hex'))])
-        await pool.query('insert into sso_members (issuer, subject, member_id, email) values ($1, $2, $3, $4)', [claims.iss, claims.sub, member.id, claims.email])
+        try {
+          await pool.query('insert into sso_members (issuer, subject, member_id, email) values ($1, $2, $3, $4)', [claims.iss, claims.sub, member.id, claims.email])
+        } catch {
+          // The same person signed in twice at once and the other one got there first: theirs is the member.
+          await pool.query('delete from members where id = $1', [member.id])
+          throw new HttpError(409, 'sign-in refused: another sign-in was in progress, try again')
+        }
       }
       const token = `sso_${randomBytes(24).toString('base64url')}`
       await pool.query('delete from sso_sessions where expires_at < $1', [new Date(now()).toISOString()])

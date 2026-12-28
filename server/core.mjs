@@ -352,6 +352,14 @@ export function teamServer({
    * It stops working when the member is removed, the admin token it was made with is changed, or the host's own token it was made
    * with ends.
    */
+  /** Someone who came in by single sign-on holds tokens that outlast it: they work only while a sign-in of theirs does. */
+  async function signOnLapsed(memberId) {
+    const theirs = await pool.query('select 1 as x from sso_members where member_id = $1', [memberId])
+    if (!theirs.rows.length) return false
+    const live = await pool.query('select expires_at from sso_sessions where member_id = $1 order by expires_at desc limit 1', [memberId])
+    return !(live.rows[0]?.expires_at.getTime() > Date.now())
+  }
+
   async function agent(raw) {
     const { rows } = await pool.query(
       'select a.member_id, a.admin_hash, a.kind, a.name as admin_name, m.name from agent_tokens a left join members m on m.id = a.member_id and m.revoked_at is null where a.token_hash = $1',
@@ -360,6 +368,7 @@ export function teamServer({
     const a = rows[0]
     if (!a) return null
     const scope = a.kind === 'feed' ? { feed: true } : { agent: true }
+    if (a.member_id && (await signOnLapsed(a.member_id))) return null
     if (a.member_id) return a.name && (!a.admin_hash || (await keyStands(a.admin_hash))) ? { role: 'member', name: a.name, id: a.member_id, ...scope } : null
     return tokens.some((t) => sha256(t) === a.admin_hash) ? { role: 'member', name: a.admin_name, ...scope } : null
   }

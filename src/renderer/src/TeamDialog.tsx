@@ -28,6 +28,7 @@ export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?
   const back: Screen | null =
     screen.name === 'home' ? null : screen.name === 'team' || screen.name === 'add' ? { name: 'home' } : { name: 'add' }
 
+  const form = screen.name === 'join' || screen.name === 'sso' || screen.name === 'manual' || (screen.name === 'create' && !!screen.where)
   return (
     <div className="modal-bg" onClick={onClose}>
       <div ref={dialog} className="modal wide" role="dialog" aria-modal="true" aria-label="Teams" onClick={(e) => e.stopPropagation()}>
@@ -39,9 +40,14 @@ export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?
         {screen.name === 'sso' && <CompanySignIn onJoined={done} />}
         {screen.name === 'create' && <Create user={view.user} where={screen.where} onPick={(w) => setScreen({ name: 'create', where: w })} onDone={done} />}
         {screen.name === 'manual' && <Manual config={{ backend: 'selfhosted', user: view.user }} onSaved={done} />}
-        <div className="row end">
-          <button onClick={onClose}>Close</button>
-        </div>
+        {/* A form has its own button row: a second one under it just for closing looked like a mistake. */}
+        {form ? (
+          <button className="link dialog-close" onClick={onClose}>Close</button>
+        ) : (
+          <div className="row end">
+            <button onClick={onClose}>Close</button>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -149,9 +155,9 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
     <form onSubmit={(e) => (e.preventDefault(), void join())}>
       <h2>Join a team</h2>
       <label>Invite code</label>
-      <textarea autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
+      <textarea aria-label="Invite code" autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
       <label>Your name, as teammates will see it</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name, as teammates will see it" value={name} onChange={(e) => setName(e.target.value)} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
         <button className="primary" disabled={busy || !code.trim() || !name.trim()}>{busy ? 'Joining…' : 'Join'}</button>
@@ -245,13 +251,13 @@ function CreateRemote({ user, onDone }: { user: string; onDone: () => void }) {
         <code>ssh {host.trim() || 'user@host'}</code> works in a terminal without a password.
       </p>
       <label>SSH host</label>
-      <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="me@studio.local, or a Host from ~/.ssh/config" autoFocus />
+      <input aria-label="SSH host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="me@studio.local, or a Host from ~/.ssh/config" autoFocus />
       <label>SSH port (optional)</label>
-      <input value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} placeholder="22" inputMode="numeric" />
+      <input aria-label="SSH port (optional)" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} placeholder="22" inputMode="numeric" />
       <label>Team name</label>
-      <input value={team} onChange={(e) => setTeam(e.target.value)} />
+      <input aria-label="Team name" value={team} onChange={(e) => setTeam(e.target.value)} />
       <label>Your name</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} />
       {busy && step && (
         <p className="muted" role="status">
           {step}…
@@ -289,9 +295,9 @@ function CreateLocal({ user, pre, onDone }: { user: string; pre: Prerequisites |
       <Check ok={pre?.docker} label="Docker installed" fix="Install Docker Desktop from docker.com, then open it" />
       <Check ok={pre?.dockerRunning} label="Docker running" fix="Open Docker Desktop and wait until it is running" />
       <label>Team name</label>
-      <input value={team} onChange={(e) => setTeam(e.target.value)} />
+      <input aria-label="Team name" value={team} onChange={(e) => setTeam(e.target.value)} />
       <label>Your name</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} />
       <label className="check-row">
         <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} />
         <span>
@@ -370,7 +376,7 @@ function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' |
       {where === 'gcp' && (
         <>
           <label>Google Cloud project id (with billing on)</label>
-          <input value={project} onChange={(e) => setProject(e.target.value.trim())} placeholder="my-project-123" />
+          <input aria-label="Google Cloud project id (with billing on)" value={project} onChange={(e) => setProject(e.target.value.trim())} placeholder="my-project-123" />
         </>
       )}
       <Copy text={cmd} />
@@ -420,11 +426,11 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
         </>
       )}
       <label>Your name</label>
-      <input value={config.user} onChange={(e) => set({ user: e.target.value })} />
+      <input aria-label="Your name" value={config.user} onChange={(e) => set({ user: e.target.value })} />
       <label>{config.backend === 'cloud' ? 'Project URL' : 'Server URL'}</label>
-      <input value={config.url ?? ''} onChange={(e) => set({ url: e.target.value.trim() })} placeholder={config.backend === 'cloud' ? 'https://xyz.supabase.co' : 'https://…'} />
+      <input aria-label={config.backend === 'cloud' ? 'Project URL' : 'Server URL'} value={config.url ?? ''} onChange={(e) => set({ url: e.target.value.trim() })} placeholder={config.backend === 'cloud' ? 'https://xyz.supabase.co' : 'https://…'} />
       <label>{config.backend === 'cloud' ? 'anon key' : 'Token'}</label>
-      <input type="password" value={config.token ?? ''} onChange={(e) => set({ token: e.target.value.trim() })} />
+      <input aria-label={config.backend === 'cloud' ? 'anon key' : 'Token'} type="password" value={config.token ?? ''} onChange={(e) => set({ token: e.target.value.trim() })} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
         <button className="primary" disabled={busy || !config.user.trim() || !config.url || !config.token}>

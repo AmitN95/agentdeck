@@ -47,6 +47,13 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
     return () => window.removeEventListener('agentdeck:notifications', toggle)
   }, [])
 
+  const [, resized] = useState(0)
+  useEffect(() => {
+    if (!open) return
+    const again = () => resized((n) => n + 1)
+    window.addEventListener('resize', again)
+    return () => window.removeEventListener('resize', again)
+  }, [open])
   // After the render, not during it: React puts focus back where it was at the end of a render.
   useEffect(() => {
     if (leaving && document.activeElement?.closest('.bell-panel')) root.current?.focus()

@@ -129,8 +129,8 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
           {i.text}
         </span>
       ))}
-      <GivenLessons session={session} />
-      <AskReview session={session} />
+      <GivenLessons key={`lessons-${session.id}`} session={session} />
+      <AskReview key={`ask-${session.id}`} session={session} />
       {metrics?.model && <span className="stat-item model opt" title={metrics.model}>{shortModel(metrics.model)}</span>}
       {session.agent !== 'shell' && (
         <span className={`handoff-wrap ${metrics?.model ? '' : 'push'}`}>

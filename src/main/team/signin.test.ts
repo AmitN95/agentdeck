@@ -7,7 +7,7 @@ function world(overrides: Record<string, () => Response> = {}) {
   const seen: { challenge?: string; body?: URLSearchParams; sent?: unknown } = {}
   const answers: Record<string, () => Response> = {
     'GET https://team.test/v1/sso': () => Response.json({ issuer: 'https://id.test', clientId: 'app' }),
-    'GET https://id.test/.well-known/openid-configuration': () => Response.json({ authorization_endpoint: 'https://id.test/auth', token_endpoint: 'https://id.test/token' }),
+    'GET https://id.test/.well-known/openid-configuration': () => Response.json({ issuer: 'https://id.test', authorization_endpoint: 'https://id.test/auth', token_endpoint: 'https://id.test/token' }),
     'POST https://id.test/token': () => Response.json({ id_token: 'the-id-token' }),
     'POST https://team.test/v1/sso': () => Response.json({ token: 'sso_x', name: 'Dana', team: 'Acme' }),
     ...overrides
@@ -45,6 +45,8 @@ describe('signing in with a company account', () => {
     await expect(signIn('https://team.test', () => {}, off.get)).rejects.toThrow('invite code')
     const refused = world({ 'POST https://team.test/v1/sso': () => Response.json({ error: 'sign-in refused: wrong domain' }, { status: 401 }) })
     await expect(signIn('https://team.test', refused.browser((s) => `state=${s}&code=c`), refused.get)).rejects.toThrow('wrong domain')
+    const mixed = world({ 'GET https://id.test/.well-known/openid-configuration': () => Response.json({ issuer: 'https://evil.test', authorization_endpoint: 'https://evil.test/a', token_endpoint: 'https://evil.test/t' }) })
+    await expect(signIn('https://team.test', () => {}, mixed.get)).rejects.toThrow('not the one')
     const slow = world()
     await expect(signIn('https://team.test', () => {}, slow.get, 20)).rejects.toThrow('in time')
   })

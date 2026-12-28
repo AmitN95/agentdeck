@@ -472,6 +472,11 @@ sessions.on('sessions', (list) => {
   tray.update(list)
   refreshMenu()
 })
+/** Addresses that come from GitHub, Linear or a teammate are handed to the system only when they are web pages. */
+function openWeb(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+}
+
 /**
  * Desktop notifications, while AgentDeck is not the app in front (hidden in the menu bar counts). The OS decides the
  * rest: Do Not Disturb / Focus, and whether AgentDeck may notify at all. A click opens what the note is about.
@@ -1367,10 +1372,10 @@ function sessionActions(s: Session): SessionMenuActions {
       void openPr(s)
         .then((r) => {
           if (r.how !== 'compare') sessions.setPr(id, r.url)
-          void shell.openExternal(r.url)
+          openWeb(r.url)
         })
         .catch(fail),
-    ticket: () => void shell.openExternal(s.ticket!.url),
+    ticket: () => openWeb(s.ticket!.url),
     copyBranch: () => clipboard.writeText(s.branch),
     refresh: () => void sessions.refreshBranch(id).catch(fail),
     folder: () => void shell.openPath(s.worktree),
@@ -1435,7 +1440,7 @@ ipcMain.handle('sessions:pr', async (_e, id: string) => {
   if (!s) throw new Error('No such session')
   const r = await openPr(s)
   if (r.how !== 'compare') sessions.setPr(id, r.url)
-  void shell.openExternal(r.url)
+  openWeb(r.url)
   void sessions.refreshBranch(id).catch(() => undefined)
   return r
 })
@@ -1453,11 +1458,11 @@ async function runNext(id: string): Promise<'done' | 'archived' | 'none'> {
     command({ type: 'session-action', id, action: 'archived' })
     return 'archived'
   }
-  else if (next.kind === 'closed' && s.pr) void shell.openExternal(s.pr)
+  else if (next.kind === 'closed' && s.pr) openWeb(s.pr)
   else if (next.kind === 'open-pr') {
     const r = await openPr(s)
     if (r.how !== 'compare') sessions.setPr(id, r.url)
-    void shell.openExternal(r.url)
+    openWeb(r.url)
     await sessions.refreshBranch(id).catch(() => undefined)
   }
   return 'done'

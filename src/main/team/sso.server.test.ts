@@ -84,7 +84,7 @@ describe('single sign-on', () => {
     const server = teamServer({ pool: d1(openD1()), adminTokens: [OWNER], teamName: 'Acme', oidc, oidcFetch: provider })
     const get = (async (url: string, init: RequestInit) => {
       if (new URL(url).origin === 'https://team.test') return server.fetch(new Request(url, init), { address: '192.0.2.1' })
-      if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json({ authorization_endpoint: `${ISSUER}/auth`, token_endpoint: `${ISSUER}/token` })
+      if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/auth`, token_endpoint: `${ISSUER}/token` })
       return Response.json({ id_token: idToken() })
     }) as typeof fetch
     const browser = async (url: string) => {
@@ -94,5 +94,19 @@ describe('single sign-on', () => {
     const got = await signIn('https://team.test', browser, get)
     expect(got).toMatchObject({ name: 'Dana', team: 'Acme' })
     expect((await server.fetch(new Request('https://team.test/v1/whoami', { headers: { authorization: `Bearer ${got.token}` } }), { address: '192.0.2.1' })).status).toBe(200)
+  })
+
+  it('stops an offboarded person’s agent tokens too, once their sign-in has run out', async () => {
+    const db = openD1()
+    const oidc = ssoSettings({ OIDC_ISSUER: ISSUER, OIDC_CLIENT_ID: 'app', OIDC_DOMAINS: 'acme.test' })
+    const server = teamServer({ pool: d1(db), adminTokens: [OWNER], oidc, oidcFetch: provider })
+    const call = (path: string, token?: string, body?: object) =>
+      server.fetch(new Request(`https://team.test${path}`, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {} }), { address: '192.0.2.1' })
+    const { token } = await (await call('/v1/sso', undefined, { idToken: idToken() })).json()
+    const agent = (await (await call('/v1/agent-token', token, { name: 'ci' })).json()).token
+    expect((await call('/v1/claims?repo=r', agent)).status).toBe(200)
+    db.exec("update sso_sessions set expires_at = '2000-01-01T00:00:00.000Z'")
+    expect((await call('/v1/claims?repo=r', agent)).status).toBe(401)
+    expect((await call('/v1/whoami', token)).status).toBe(401)
   })
 })

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useDialog } from './dialog'
 import { createPortal } from 'react-dom'
 import type { SharedQueueView, TeamQueues } from '../../shared/sharedqueue'
 import { sessionState, STATE_LABEL, type Project, type QueueState, type Session, type Settings, type SwarmView } from '../../shared/types'
@@ -35,7 +36,13 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const [shown, setShown] = useState(!compact)
   const { mounted, leaving } = useClosing(shown)
   const bar = useRef<HTMLButtonElement>(null)
-  const panel = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement | null>(null)
+  // The pop-up keeps the keyboard while it is open: Tab and Escape must not reach the terminal behind it.
+  const keys = useDialog<HTMLDivElement>(compact ? () => setShown(false) : undefined)
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    panel.current = el
+    keys(el)
+  }, [keys])
   const [queue, setQueue] = useState<QueueState>({ tasks: [], paused: false, spentTokens: 0 })
   const [settings, setSettings] = useState<Settings | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
@@ -83,12 +90,8 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
       const at = e.target as Element
       if (!panel.current?.contains(at) && !bar.current?.contains(at) && !at.closest?.('.modal-bg')) setShown(false)
     }
-    const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.modal-bg:not(.ghost)')) setShown(false)
-    }
     document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', esc)
-    return () => (document.removeEventListener('pointerdown', away), document.removeEventListener('keydown', esc))
+    return () => document.removeEventListener('pointerdown', away)
   }, [compact, shown])
   const then = (p: Promise<unknown>) => void p.then(load)
   const open = (next: NonNullable<typeof adding>) => (loadSettings(), loadShared(), setAdding(next))
@@ -290,7 +293,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
     // Above the bar, over the main view, so it is not squeezed into the sidebar.
     const at = bar.current?.getBoundingClientRect()
     return createPortal(
-      <div className={`queue queue-pop${leaving ? ' leaving' : ''}`} role="dialog" aria-label="Queued tasks" aria-hidden={leaving || undefined} ref={panel} style={{ left: at?.left ?? 12, bottom: at ? window.innerHeight - at.top + 8 : 64 }}>
+      <div className={`queue queue-pop${leaving ? ' leaving' : ''}`} role="dialog" aria-label="Queued tasks" aria-hidden={leaving || undefined} ref={attach} style={{ left: at?.left ?? 12, bottom: at ? window.innerHeight - at.top + 8 : 64 }}>
         <div className="queue-head">
           <h2>Task queue</h2>
           {controls}

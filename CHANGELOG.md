@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixes from a full review:** agent tokens of someone who signed in with a company account stop when their sign-in runs out; the sign-in checks the provider is the one the server named; links from tickets and pull requests open only web pages; team form fields are announced to screen readers; team forms no longer show two button rows; the task queue pop-up takes the keyboard, so Tab and Escape no longer go to the terminal behind it; the Overview takes less room in a small window.
 - **Single sign-on** (OpenID Connect) for self-hosted team servers, off until set up: teammates sign in with their company account instead of passing invite codes.
 - **Export the team’s activity** (admins, self-hosted team servers): work, pull requests and lesson decisions as a CSV file.
 - **One “Needs you” list for all your teams:** work plans waiting for your answer are listed with your waiting sessions, each with its team.

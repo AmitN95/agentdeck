@@ -1367,3 +1367,13 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .asked { display: flex; align-items: center; gap: 8px; }
 .asked a { flex: 1; min-width: 0; text-decoration: none; color: inherit; }
 .asked button { flex: none; }
+
+.modal .dialog-close { position: absolute; top: 18px; inset-inline-end: 22px; margin: 0; }
+.modal.wide:has(> .dialog-close) { position: relative; }
+/* A small window: the floating Overview leaves the session enough room to stay usable. */
+@media (max-width: 1080px) {
+  .overview-panel { width: 300px; }
+  .app.with-panel .split:not(.on) .toolbar, .app.with-panel .split:not(.on) .next-step, .app.with-panel .split:not(.on) .session-stats { padding-inline-end: 308px; }
+  .app.with-panel .split.on, .app.with-panel .main > .dash { padding-inline-end: 308px; }
+}
+.queue-pop:focus { outline: none; }

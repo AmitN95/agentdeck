@@ -39,14 +39,17 @@ export async function signIn(server: string, open: (url: string) => unknown, get
   const config = await json<{ issuer: string; clientId: string; clientSecret?: string }>(`${base}/v1/sso`, {}, get).catch((e: Error) => {
     throw new Error(/no single sign-on|404/.test(e.message) ? 'This team server has no single sign-on. Ask for an invite code instead.' : e.message)
   })
-  const provider = await json<{ authorization_endpoint: string; token_endpoint: string }>(`${https(config.issuer).replace(/\/$/, '')}/.well-known/openid-configuration`, {}, get)
+  const provider = await json<{ issuer: string; authorization_endpoint: string; token_endpoint: string }>(`${https(config.issuer).replace(/\/$/, '')}/.well-known/openid-configuration`, {}, get)
+  if (provider.issuer !== config.issuer) throw new Error('The identity provider is not the one the team server named.')
   const verifier = b64(randomBytes(32))
   const state = b64(randomBytes(16))
 
   let redirect = ''
   const code = await new Promise<string>((resolve, reject) => {
     const http = createServer((req, res) => {
-      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      // Anything on this computer can reach the port: a request that does not parse is ignored, not thrown.
+      const url = URL.parse(req.url ?? '/', 'http://127.0.0.1')
+      if (!url) return void res.writeHead(400).end()
       // Anything without our state is not the answer to this sign-in: ignored, and the wait goes on.
       if (url.pathname !== '/callback' || url.searchParams.get('state') !== state) return void res.writeHead(404).end()
       const got = url.searchParams.get('code')
