@@ -1,4 +1,5 @@
 import { Queue } from './Queue'
+import { AwayCard } from './Away'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useMemo, useState } from 'react'
 import { AtomicPanel, modelName } from './AtomicPanel'
@@ -14,7 +15,8 @@ export function Dashboard({
   teams,
   onOpen,
   onTools,
-  onReview
+  onReview,
+  away
 }: {
   sessions: Session[]
   teammates: Presence[]
@@ -22,6 +24,7 @@ export function Dashboard({
   onOpen: (id: string) => void
   onTools?: () => void
   onReview?: () => void
+  away?: { since: number | null; done: () => void }
 }) {
   const [insights, setInsights] = useState<Insights | null>(null)
   const [now, setNow] = useState(Date.now())
@@ -63,6 +66,8 @@ export function Dashboard({
           </p>
         </div>
       </header>
+
+      {away?.since && <AwayCard sessions={sessions} since={away.since} onOpen={onOpen} onDone={away.done} />}
 
       {!!insights?.suggested && (
         <div className="review-banner" role="status">

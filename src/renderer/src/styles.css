@@ -1351,3 +1351,7 @@ li.not_checked .run-mark { color: var(--t-amber); }
 @keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
 /* Nothing to show looks the same everywhere. */
 .empty-note, .bell-empty { color: var(--muted); font-size: 13px; text-align: center; line-height: 1.5; margin: 0; padding: 18px 16px; text-wrap: balance; }
+
+.away { margin-bottom: 14px; flex: none; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.away-dot { position: absolute; top: 6px; inset-inline-end: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tabs button:has(.away-dot) { position: relative; }

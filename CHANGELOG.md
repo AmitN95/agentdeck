@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **While you were away:** after an hour or more, Overview lists what waits for you, what finished and what failed. A dot on Overview says there is something.
 - **Dialogs and pop-ups close as smoothly as they open,** and empty lists all look the same.
 - **Dropdown arrows are no longer clipped** by the field's rounded border.
 - **Tools tabs share one layout,** so switching no longer moves the title, tabs or content around.

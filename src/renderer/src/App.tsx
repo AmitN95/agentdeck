@@ -14,6 +14,7 @@ import { nextForYou } from '../../shared/next'
 import { AGENTS, usesClaude, usesLocalModel, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
 import { disposeTerminal, getTerminal, setTerminalTheme } from './terminals'
 import { Dashboard } from './Dashboard'
+import { hasAwayNews, useAway } from './Away'
 import { StoppedNotice } from './StoppedNotice'
 import { Notifications } from './Notifications'
 import { TicketBrowser } from './TicketBrowser'
@@ -162,6 +163,8 @@ export function App() {
     setViewState(v)
   }
   // The Overview beside your sessions; 'overview' as a view is the same thing expanded to the whole window.
+  const [awaySince, awayDone] = useAway()
+  const away = { since: awaySince, done: awayDone }
   const [panel, setPanelState] = useState(() => localStorage.getItem('agentdeck.overviewPanel') === 'true')
   const setPanel = (open: boolean) => {
     localStorage.setItem('agentdeck.overviewPanel', String(open))
@@ -319,6 +322,7 @@ export function App() {
             <Icon name="overview" size={14} />
             Overview
             <ReviewBadge count={suggested} />
+            {hasAwayNews(sessions, awaySince) && <span className="away-dot" aria-label="News from while you were away" />}
           </button>
           <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')}>
             <Icon name="tools" size={14} />
@@ -485,7 +489,7 @@ export function App() {
       <Resizer width={sideWidth} onWidth={setSideWidth} />
       <main className="main">
         {view === 'overview' ? (
-          <Dashboard sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+          <Dashboard away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
@@ -534,7 +538,7 @@ export function App() {
               <Icon name="close" size={14} />
             </button>
           </div>
-          <Dashboard sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+          <Dashboard away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         </aside>
       )}
       {(showTeam || teamSettingsId) && (
