@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Slack digest, opt-in:** set `SLACK_WEBHOOK_URL` on the team server for one message a day. Update the server to get it. [docs/events.md](docs/events.md#slack-digest)
+- **Review without leaving:** comment on lines in **Changes** and send them to the agent, **Discard** a file's uncommitted changes (with **Undo**), and jump to the next session that needs you (`⇧⌘J`).
+- **A simpler first run:** the start screen shows only what stands between you and a first session, with optional tools folded away, and the first **New session** asks for less.
+- **Simpler Tools:** ideas, team tools and token savers are together under **Tools → Advanced**. Tools opens on Lesson review.
+- **New teams are no longer offered on Supabase.** Teams already there keep working and can still be joined.
+
 ## 0.15.0
 
 - **Session rows say their state in words** (Working, Needs you, Done, Stopped) under the title, which now has the whole

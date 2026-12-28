@@ -52,11 +52,27 @@ const ago = (t?: number) => {
 
 export type ToolsTab = 'ideas' | 'profiles' | 'agents' | 'team' | 'savers' | 'skills' | 'context' | 'review'
 
-export function ToolsPanel({ tab = 'ideas', onAddTeam }: { tab?: ToolsTab; onAddTeam?: () => void }) {
+/** The everyday tabs. What fewer people need sits together under Advanced. */
+const TABS = [
+  ['review', 'Lesson review', 'bulb'],
+  ['agents', 'Agents', 'agent'],
+  ['profiles', 'Profiles', 'shield'],
+  ['skills', 'Skills', 'book'],
+  ['context', 'Initial context', 'document'],
+  ['advanced', 'Advanced', 'tools']
+] as const
+const ADVANCED = [
+  ['ideas', 'Ideas', 'sparkles'],
+  ['team', 'Team tools', 'tools'],
+  ['savers', 'Token savers', 'bolt']
+] as const
+
+export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAddTeam?: () => void }) {
   const waiting = useReviewCount()
   const [view, setView] = useState<ToolsView | null>(null)
   const [busy, setBusy] = useState(false)
   const [sub, setSub] = useState<ToolsTab>(tab)
+  const advanced = ADVANCED.some(([id]) => id === sub)
   useEffect(() => setSub(tab), [tab])
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<ToolsView['accepted'][number] | null>(null)
@@ -116,25 +132,27 @@ export function ToolsPanel({ tab = 'ideas', onAddTeam }: { tab?: ToolsTab; onAdd
         )}
       </header>
       <div className="tabs tools-tabs" role="tablist" aria-label="Tools">
-        {(
-          [
-            ['ideas', 'Ideas', 'sparkles'],
-            ['profiles', 'Profiles', 'shield'],
-            ['agents', 'Agents', 'agent'],
-            ['team', 'Team tools', 'tools'],
-            ['savers', 'Token savers', 'bolt'],
-            ['skills', 'Skills', 'book'],
-            ['context', 'Initial context', 'document'],
-            ['review', 'Lesson review', 'bulb']
-          ] as const
-        ).map(([id, label, icon]) => (
-          <button key={id} role="tab" aria-selected={sub === id} className={sub === id ? 'on' : ''} onClick={() => setSub(id)}>
-            <Icon name={icon} size={14} />
-            {label}
-            {id === 'review' && <ReviewBadge count={waiting} />}
-          </button>
-        ))}
+        {TABS.map(([id, label, icon]) => {
+          const on = id === 'advanced' ? advanced : sub === id
+          return (
+            <button key={id} role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => setSub(id === 'advanced' ? 'ideas' : id)}>
+              <Icon name={icon} size={14} />
+              {label}
+              {id === 'review' && <ReviewBadge count={waiting} />}
+            </button>
+          )
+        })}
       </div>
+      {advanced && (
+        <div className="tabs tools-subtabs" role="tablist" aria-label="Advanced tools">
+          {ADVANCED.map(([id, label, icon]) => (
+            <button key={id} role="tab" aria-selected={sub === id} className={sub === id ? 'on' : ''} onClick={() => setSub(id)}>
+              <Icon name={icon} size={14} />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       {sub === 'review' && <ReviewDialog inline onClose={() => undefined} onChanged={() => window.dispatchEvent(new Event(REVIEW_CHANGED))} />}
       {sub === 'ideas' && error && <div className="error">{error}</div>}
 

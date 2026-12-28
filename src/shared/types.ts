@@ -94,6 +94,8 @@ export interface Session {
   news?: LessonNews[]
   /** You asked to send them: typed when the agent finishes its turn. */
   newsQueued?: boolean
+  /** Review comments written for the agent, waiting for it to finish its turn before it is told. */
+  reviewQueued?: import('./review-comments').ReviewComment[]
   /** Closed by you, or by its pull request merging. Cleared when you send the agent something new. */
   resolved?: boolean
   /** A handoff under way, and its step. */
@@ -811,7 +813,7 @@ export interface LoginSupport {
 export type AppCommand =
   | { type: 'session-action'; id: string; action: 'rename' | 'learning' | 'changes' | 'archived' | 'split' }
   | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' }
-  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'open-plan'; key: string }
+  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string }
 
 /** One team found in a backup file, and the lessons it holds. */
 export interface BackupFileTeam {
@@ -986,6 +988,10 @@ export interface Api {
   restart(id: string): Promise<void>
   backlog(id: string): Promise<string>
   diff(id: string): Promise<DiffResult>
+  sendReview(id: string, comments: import('./review-comments').ReviewComment[]): Promise<void>
+  cancelReview(id: string): Promise<void>
+  discard(id: string, path: string): Promise<void>
+  undoDiscard(id: string): Promise<void>
   commit(id: string, message: string, files?: string[]): Promise<string>
   archive(id: string, deleteBranch: boolean): Promise<void>
   /** What can be brought back: work kept when sessions were archived, and worktrees with no session. */

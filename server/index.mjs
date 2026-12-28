@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { teamServer } from './core.mjs'
 import { boardPages, listen } from './http.mjs'
 import { postgres } from './postgres.mjs'
+import { sendDigest, slackSettings } from './slack.mjs'
 
 const { DATABASE_URL, TEAM_TOKEN, PORT = '8787' } = process.env
 if (!DATABASE_URL || !TEAM_TOKEN) {
@@ -17,8 +18,10 @@ if (!adminTokens.length) {
   process.exit(1)
 }
 
+const pool = await postgres({ url: DATABASE_URL, max: Number(process.env.DATABASE_POOL ?? 10), ssl: process.env.DATABASE_SSL })
+const slack = slackSettings(process.env)
 const team = teamServer({
-  pool: await postgres({ url: DATABASE_URL, max: Number(process.env.DATABASE_POOL ?? 10), ssl: process.env.DATABASE_SSL }),
+  pool,
   adminTokens,
   teamName: process.env.TEAM_NAME,
   publicUrl: process.env.PUBLIC_URL,
@@ -29,4 +32,10 @@ const team = teamServer({
   pages: boardPages()
 })
 setInterval(() => void team.cleanUp().catch(() => {}), 3_600_000)
+if (slack) {
+  // Only the reason is logged: the address is a secret.
+  const digest = () => void sendDigest({ pool, ...slack, teamName: process.env.TEAM_NAME }).catch((e) => console.error('slack digest:', e.message.replaceAll(slack.url, '')))
+  digest()
+  setInterval(digest, 600_000)
+}
 listen(team, Number(PORT), () => console.log(`AgentDeck team server on :${PORT}`))

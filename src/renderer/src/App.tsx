@@ -10,6 +10,7 @@ import { warningCount, WorkNotices } from './WorkNotices'
 import { SetupCheck } from './Setup'
 import { SubAgents } from './SubAgents'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { nextForYou } from '../../shared/next'
 import { AGENTS, usesClaude, usesLocalModel, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type AgentId, type Ticket, type Presence, type GithubStatus, type Project, type Session, type Settings, type TeamsView } from '../../shared/types'
 import { disposeTerminal, getTerminal, setTerminalTheme } from './terminals'
 import { Dashboard } from './Dashboard'
@@ -101,13 +102,14 @@ export function App() {
   useAppearance(settings)
   const openRef = useRef<(id: string) => void>(() => {})
   const stepRef = useRef<(by: number) => void>(() => {})
+  const nextRef = useRef<() => void>(() => {})
   // The app menu and the menu bar / tray icon.
   useEffect(
     () =>
       window.api.onCommand((c) => {
         // A dialog is modal: the menu does not stack another on it, or act on what is behind it.
         const modal = !!document.querySelector('.modal-bg')
-        if (modal && ['new-session', 'tickets', 'add-tasks', 'teams', 'settings', 'search', 'notifications', 'step-session'].includes(c.type)) return
+        if (modal && ['new-session', 'tickets', 'add-tasks', 'teams', 'settings', 'search', 'notifications', 'step-session', 'next-for-you'].includes(c.type)) return
         if (modal && c.type === 'session-action' && (c.action === 'rename' || c.action === 'learning' || c.action === 'changes')) return
         if (c.type === 'session-action') {
           if (c.action === 'split') {
@@ -146,6 +148,7 @@ export function App() {
           box?.focus()
           box?.select()
         } else if (c.type === 'step-session') stepRef.current(c.by)
+        else if (c.type === 'next-for-you') nextRef.current()
         else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
       }),
     []
@@ -192,7 +195,7 @@ export function App() {
     void window.api.overviewWindowOpen().then(setPopped)
     return window.api.onOverviewWindow(setPopped)
   }, [])
-  const [toolsTab, setToolsTab] = useState<ToolsTab>('ideas')
+  const [toolsTab, setToolsTab] = useState<ToolsTab>('review')
   const openTools = (tab: ToolsTab) => {
     setToolsTab(tab)
     setView('tools')
@@ -251,6 +254,10 @@ export function App() {
     if (active && active.id !== activeId) setActiveId(active.id)
   }, [active, activeId])
   const waiting = sessions.filter(needsYou).length
+  nextRef.current = () => {
+    const to = nextForYou(sessions, view === 'sessions' ? ((splitId && rightFocused ? splitId : active?.id) ?? null) : null)
+    if (to) openSession(to)
+  }
   stepRef.current = (by) => {
     const at = ordered.findIndex((s) => s.id === (splitId && rightFocused ? splitId : active?.id))
     const to = ordered[(at + by + ordered.length) % ordered.length]
@@ -289,7 +296,11 @@ export function App() {
           <img className="for-dark" src={mark} alt="" />
           <img className="for-light" src={markLight} alt="" />
           AgentDeck
-          {waiting > 0 && <span className="badge" title="Sessions that need you">{waiting} need{waiting === 1 ? 's' : ''} you</span>}
+          {waiting > 0 && (
+            <button type="button" className="badge" title={`Go to the next session that needs you (${isMac ? '⇧⌘J' : 'Ctrl+Shift+J'})`} onClick={() => nextRef.current()}>
+              {waiting} need{waiting === 1 ? 's' : ''} you
+            </button>
+          )}
         </div>
         <button className="primary" onClick={() => setShowNew(true)}>
           <Icon name="plus" size={15} /> New session <kbd>{MOD}N</kbd>
@@ -309,7 +320,7 @@ export function App() {
             Overview
             <ReviewBadge count={suggested} />
           </button>
-          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('ideas')}>
+          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')}>
             <Icon name="tools" size={14} />
             Tools
           </button>
@@ -503,8 +514,8 @@ export function App() {
           <div className="empty">
             <img className="hero for-dark" src={mark} alt="" />
             <img className="hero for-light" src={markLight} alt="" />
-            <h1>Your agents, one team.</h1>
-            <p>Plan work with teammates who run their own agents, and share what they learn. Claude, Codex and Gemini run side by side, each on its own branch.</p>
+            <h1>Give an agent a task.</h1>
+            <p>Each one works on its own branch of your project, so your files stay as they are until you take the changes.</p>
             <button className="primary" onClick={() => setShowNew(true)}>New session <kbd>{MOD}N</kbd></button>
             <SetupCheck />
           </div>
@@ -800,6 +811,8 @@ function NewSession({
   onPlan: (p: Prefill) => void
   onManageProfiles: () => void
 }) {
+  // A first session asks for a project, a name and an agent; the rest appears once you have one.
+  const first = sessions.length === 0
   const [queued, setQueued] = useState('')
   const [parallel, setParallel] = useState(true)
   const [atOnce, setAtOnce] = useState(3)
@@ -1019,7 +1032,7 @@ function NewSession({
             )}
           </>
         ) : (
-          <div className="setting-hint">Connect GitHub or Linear in Settings → Connections to start from a ticket or issue.</div>
+          !first && <div className="setting-hint">Connect GitHub or Linear in Settings → Connections to start from a ticket or issue.</div>
         )}
         {choosing && (
           <TicketBrowser
@@ -1055,7 +1068,7 @@ function NewSession({
             {favorite === agent ? '★ Default' : '☆ Make default'}
           </button>
         </div>
-        {usesClaude(agent) && (
+        {usesClaude(agent) && !(first && !profiles.length) && (
           <ProfilePicker id="ns-profile" profiles={profiles} value={profileId} onChange={setProfileId} onManage={onManageProfiles} />
         )}
         {agent !== 'shell' && myAgents.length > 0 && (
@@ -1168,7 +1181,7 @@ function NewSession({
           <input id="ns-check" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm run check" spellCheck={false} />
           </div>
         </details>
-        {agent !== 'shell' && (
+        {agent !== 'shell' && !first && (
           <details className="more-options">
             <summary>
               Queue work <span className="optional">optional · more tasks for this project, run after you create</span>

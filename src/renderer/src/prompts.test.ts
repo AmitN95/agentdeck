@@ -6,7 +6,7 @@ describe('teamSetupPrompt', () => {
     const p = teamSetupPrompt('/Users/dana/.agentdeck/kit', 'Dana', 'darwin')
     expect(p).toContain('/Users/dana/.agentdeck/kit')
     expect(p).toContain('My name in the team: Dana')
-    for (const script of ['server/setup.sh', 'deploy/railway/deploy.sh', 'deploy/gcp/deploy.sh', 'deploy/aws/deploy.sh', 'supabase/schema.sql'])
+    for (const script of ['server/setup.sh', 'deploy/railway/deploy.sh', 'deploy/gcp/deploy.sh', 'deploy/aws/deploy.sh'])
       expect(p).toContain(script)
     expect(p).toMatch(/wait for my yes/)
     expect(p).toMatch(/Do not paste the code or any token/)

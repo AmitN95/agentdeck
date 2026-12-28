@@ -98,7 +98,8 @@ describe('Team dialog: adding a team', () => {
 describe('Team dialog: creating a team', () => {
   it('offers six homes and copies the setup prompt for an AI assistant', async () => {
     const { calls } = open({}, { name: 'create' })
-    for (const t of ['This computer', 'Your remote computer', 'Google Cloud', 'AWS', 'Railway', 'Supabase']) expect(await screen.findByText(t)).toBeTruthy()
+    for (const t of ['This computer', 'Your remote computer', 'Google Cloud', 'AWS', 'Railway']) expect(await screen.findByText(t)).toBeTruthy()
+    expect(screen.queryByText('Supabase')).toBeNull()
     await click('Copy prompt')
     expect(calls.copy).toHaveBeenCalledWith(expect.stringContaining('/kit'))
     expect(await screen.findByText('Copied ✓')).toBeTruthy()
@@ -169,12 +170,6 @@ describe('Team dialog: creating a team', () => {
     expect(await screen.findByText(/deploy\.sh" my-proj/)).toBeTruthy()
   })
 
-  it('supabase: shows the schema file to run and the connection form', async () => {
-    open({}, { name: 'create', where: 'cloud' })
-    expect(await screen.findByText('/kit/supabase/schema.sql')).toBeTruthy()
-    expect(screen.getByText('Project URL')).toBeTruthy()
-    expect(screen.getByText('anon key')).toBeTruthy()
-  })
 
   it('copies a command and says so', async () => {
     const { calls } = open({}, { name: 'create', where: 'railway' })

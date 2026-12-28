@@ -1,5 +1,6 @@
 import type { DiffResult } from '../shared/types'
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -206,4 +207,32 @@ export async function changeStats(worktree: string, base: string) {
     }
   }
   return { commits: Number(count.trim()) || 0, files: files.size, added, removed, uncommitted: status.trim().length > 0, untracked: extra }
+}
+
+/**
+ * Throws away one file's uncommitted changes. They are saved first as a patch in the temp folder, so `restoreChange`
+ * can put them back. Only a path git itself lists as changed is accepted.
+ */
+export async function discardChange(worktree: string, path: string): Promise<string> {
+  const untracked = (await git(worktree, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').includes(path)
+  const entry = untracked ? undefined : nameStatus(await git(worktree, ['diff', '--name-status', '-z', 'HEAD'])).find((f) => f.path === path)
+  if (!untracked && !entry) throw new Error('That file has no uncommitted change.')
+  const paths = entry && 'from' in entry ? [(entry as { from: string }).from, path] : [path]
+  const patch = join(mkdtempSync(join(tmpdir(), 'agentdeck-discard-')), 'change.patch')
+  // Written by git itself, so bytes that are not UTF-8 survive; whatever your diff settings, the patch must apply.
+  const diff = ['--literal-pathspecs', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicprefix=false', 'diff', '--binary', '--no-renames', '--no-ext-diff', '--no-textconv', `--output=${patch}`]
+  if (untracked) {
+    // Exits 1 because the files differ.
+    await git(worktree, [...diff, '--no-index', '--', '/dev/null', path]).catch(() => undefined)
+    if (!existsSync(patch)) throw new Error('Could not save the file first, so nothing was discarded.')
+    rmSync(join(worktree, path))
+  } else {
+    await git(worktree, [...diff, 'HEAD', '--', ...paths])
+    await git(worktree, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths])
+  }
+  return patch
+}
+
+export async function restoreChange(worktree: string, patch: string): Promise<void> {
+  await git(worktree, ['apply', '--binary', '--whitespace=nowarn', patch])
 }

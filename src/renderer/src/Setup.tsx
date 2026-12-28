@@ -11,31 +11,44 @@ export function SetupCheck() {
   useEffect(load, [])
   if (!checks) return <p className="muted">Checking your tools…</p>
   const agents = checks.filter((c) => AGENT_CHECKS.includes(c.id))
+  const agentReady = agents.some((c) => c.ok)
+  const git = checks.find((c) => c.id === 'git')
+  const ready = agentReady && !!git?.ok
+  // Only what stands between you and a first session is shown; everything else waits behind one click.
+  const blocking = checks.filter((c) => (c.required && !c.ok) || (!agentReady && AGENT_CHECKS.includes(c.id)))
+  const rest = checks.filter((c) => !blocking.includes(c) && !c.ok)
+  const row = (c: EnvironmentCheck) => (
+    <li key={c.id} className={c.ok ? 'ok' : c.required ? 'bad' : 'missing'}>
+      <span aria-hidden="true">{c.ok ? '✓' : c.required ? '✕' : '○'}</span>
+      <span>{c.label}<span className="sr-only">{c.ok ? ': ready' : ': not ready'}</span></span>
+      {c.fix && (
+        <span className="setup-fix">
+          <code title="Select to copy">{c.fix}</code>
+          {c.command && (
+            <button type="button" className="ghost" aria-label={`Copy the command for ${c.label}`} onClick={() => void window.api.copy(c.fix!).then(() => setCopied(c.id))}>
+              {copied === c.id ? 'Copied' : 'Copy'}
+            </button>
+          )}
+        </span>
+      )}
+    </li>
+  )
   return (
     <div className="setup-check">
-      <p className="muted">
-        {agents.length && !agents.some((c) => c.ok)
-          ? 'Install and sign in to one agent to start your first session.'
-          : 'You need git and one agent. The rest is optional.'}
+      <p className={ready ? 'setup-ready' : 'muted'} role="status">
+        {ready
+          ? `✓ Ready: ${checks.filter((c) => c.ok && c.id !== 'gh').map((c) => c.label).join(', ')}`
+          : !agentReady
+            ? 'Install and sign in to one agent to start your first session.'
+            : 'Install git to start your first session.'}
       </p>
-      <ul>
-        {checks.map((c) => (
-          <li key={c.id} className={c.ok ? 'ok' : c.required ? 'bad' : 'missing'}>
-            <span aria-hidden="true">{c.ok ? '✓' : c.required ? '✕' : '○'}</span>
-            <span>{c.label}{!c.ok && AGENT_CHECKS.includes(c.id) && <span className="muted"> · optional</span>}<span className="sr-only">{c.ok ? ': ready' : ': not ready'}</span></span>
-            {c.fix && (
-              <span className="setup-fix">
-                <code title="Select to copy">{c.fix}</code>
-                {c.command && (
-                  <button type="button" className="ghost" aria-label={`Copy the command for ${c.label}`} onClick={() => void window.api.copy(c.fix!).then(() => setCopied(c.id))}>
-                    {copied === c.id ? 'Copied' : 'Copy'}
-                  </button>
-                )}
-              </span>
-            )}
-          </li>
-        ))}
-      </ul>
+      {blocking.length > 0 && <ul>{blocking.map(row)}</ul>}
+      {rest.length > 0 && (
+        <details>
+          <summary>Optional tools ({rest.length})</summary>
+          <ul>{rest.map(row)}</ul>
+        </details>
+      )}
       <button onClick={load}>Check again</button>
     </div>
   )

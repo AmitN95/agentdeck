@@ -20,6 +20,7 @@ import type { LessonsService } from './team/lessons'
 import { Team } from './team'
 import { NewsTracker, newsNote } from './lessonnews'
 import { writeOwnFile } from './safe-write'
+import { REVIEW_FILE, cleanComments, reviewFile, reviewNote } from '../shared/review-comments'
 import { linkDir, shellArgs, unlinkDir, userShell, quoteArg, which } from './platform'
 import { PERSONAL, type Teams } from './team/registry'
 import type { InitialContext } from './initialcontext'
@@ -369,6 +370,7 @@ export class SessionManager extends EventEmitter {
     await g.excludeInRepo(repo, `/${SUBTASKS_FILE}`)
     await g.excludeInRepo(repo, `/${TEAMWORK_FILE}`)
     await g.excludeInRepo(repo, `/${BOARD_FILE}`)
+    await g.excludeInRepo(repo, `/${REVIEW_FILE}`)
     // Only a new worktree: one that already exists keeps its own files.
     await copyIncluded(repo, worktree).catch((e) => console.error('.worktreeinclude:', e))
 
@@ -746,6 +748,7 @@ export class SessionManager extends EventEmitter {
       }
       if (s.remotePending && this.canTell(s)) void this.applyRemote(s).catch((e) => console.error('Remote Control:', e))
       else if (s.newsQueued && this.canTell(s)) void this.tellNews(s)
+      else if (s.reviewQueued && this.canTell(s)) void this.tellReview(s)
     }
   }
 
@@ -1007,6 +1010,51 @@ export class SessionManager extends EventEmitter {
       changed: () => this.changed(),
       teamDir: (teamId) => this.teams.get(teamId).dir
     }
+  }
+
+  /** Your comments on the diff go to a file in the worktree; the agent is told at the end of its turn, never during it. */
+  async sendReview(id: string, raw: unknown): Promise<void> {
+    const s = this.get(id)
+    const added = cleanComments(raw)
+    if (!added.length) throw new Error('Write a comment first.')
+    if (s.agent === 'shell') throw new Error('A plain shell session has no agent to send comments to.')
+    if (!this.live.has(s.id)) throw new Error('Resume the session first, then send your comments.')
+    await g.excludeInRepo(s.repo, `/${REVIEW_FILE}`)
+    // Comments the agent has not been told about yet stay in the file beside the new ones.
+    const comments = [...(s.reviewQueued ?? []), ...added]
+    writeOwnFile(join(s.worktree, REVIEW_FILE), reviewFile(comments))
+    s.reviewQueued = comments
+    this.changed()
+    if (this.canTell(s)) await this.tellReview(s)
+  }
+
+  cancelReview(id: string): void {
+    delete this.get(id).reviewQueued
+    this.changed()
+  }
+
+  private async tellReview(s: Session): Promise<void> {
+    const n = s.reviewQueued?.length
+    delete s.reviewQueued
+    this.changed()
+    if (!n) return
+    this.write(s.id, reviewNote(n))
+    await new Promise((r) => setTimeout(r, 250))
+    this.write(s.id, '\r')
+  }
+
+  private readonly discarded = new Map<string, string>()
+
+  async discard(id: string, path: string): Promise<void> {
+    this.discarded.set(id, await g.discardChange(this.get(id).worktree, path))
+  }
+
+  /** Puts back the last file discarded in this session. */
+  async undoDiscard(id: string): Promise<void> {
+    const patch = this.discarded.get(id)
+    if (!patch) throw new Error('Nothing to undo.')
+    await g.restoreChange(this.get(id).worktree, patch)
+    this.discarded.delete(id)
   }
 
   cancelNews(id: string): void {

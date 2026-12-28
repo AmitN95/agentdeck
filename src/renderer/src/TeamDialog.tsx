@@ -8,7 +8,7 @@ import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
 import type { Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
 
-type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway' | 'cloud'
+type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string } | { name: 'join' } | { name: 'create'; where?: Where } | { name: 'manual' }
 
 /** Your teams: see each one, add more (join with an invite code or create one), invite and remove people. */
@@ -128,15 +128,14 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
   )
 }
 
-const WHERE_ICON: Record<Where, IconName> = { local: 'laptop', remote: 'server', gcp: 'cloud', aws: 'cloud', railway: 'train', cloud: 'database' }
+const WHERE_ICON: Record<Where, IconName> = { local: 'laptop', remote: 'server', gcp: 'cloud', aws: 'cloud', railway: 'train' }
 
 const WHERE: Record<Where, { title: string; blurb: string }> = {
   local: { title: 'This computer', blurb: 'One click with Docker. Teammates on the same network can join if you allow it. Best for trying it out.' },
   remote: { title: 'Your remote computer', blurb: 'A Mac or Linux machine you reach over SSH, with Docker. Everything is stored there; AgentDeck connects through an encrypted tunnel.' },
   gcp: { title: 'Google Cloud', blurb: 'Cloud Run + Cloud SQL in your project. HTTPS, reachable from anywhere. A few dollars a month.' },
   aws: { title: 'AWS', blurb: 'ECS + RDS behind CloudFront in your account. HTTPS, reachable from anywhere. Around $30 a month.' },
-  railway: { title: 'Railway', blurb: 'Server + Postgres in a Railway project, HTTPS. Fastest cloud setup; usage-based, about $5 a month.' },
-  cloud: { title: 'Supabase', blurb: 'Free tier. No servers to run; everyone shares one project key.' }
+  railway: { title: 'Railway', blurb: 'Server + Postgres in a Railway project, HTTPS. Fastest cloud setup; usage-based, about $5 a month.' }
 }
 
 function Create({ user, where, onPick, onDone }: { user: string; where?: Where; onPick: (w: Where) => void; onDone: () => void }) {
@@ -170,7 +169,6 @@ function Create({ user, where, onPick, onDone }: { user: string; where?: Where; 
       {where === 'local' && <CreateLocal user={user} pre={pre} onDone={onDone} />}
       {where === 'remote' && <CreateRemote user={user} onDone={onDone} />}
       {(where === 'gcp' || where === 'aws' || where === 'railway') && <CreateCloud where={where} pre={pre} dir={dir} user={user} onDone={onDone} />}
-      {where === 'cloud' && <CreateSupabase dir={dir} user={user} onDone={onDone} />}
     </>
   )
 }
@@ -346,27 +344,6 @@ function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' |
       <Copy text={cmd} />
       <h3>3. Paste the invite code it prints at the end</h3>
       <Join user={user} onJoined={onDone} />
-    </>
-  )
-}
-
-function CreateSupabase({ dir, user, onDone }: { dir: string; user: string; onDone: () => void }) {
-  return (
-    <>
-      <ol className="steps">
-        <li>
-          Create a free project at <code>supabase.com/dashboard</code>.
-        </li>
-        <li>
-          In its <strong>SQL Editor</strong>, run the contents of this file:
-          <Copy text={`${dir}/supabase/schema.sql`} />
-        </li>
-        <li>
-          In <strong>Project Settings → API</strong>, copy the project URL and the <code>anon</code> key, and enter them
-          below. Then use "Share invite code" to bring people in.
-        </li>
-      </ol>
-      <Manual config={{ backend: 'cloud', user }} onSaved={onDone} fixed />
     </>
   )
 }

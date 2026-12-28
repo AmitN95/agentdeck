@@ -18,12 +18,22 @@ it('leads with choosing a folder when there are no projects to pick from', async
   expect(api.pickRepo).toHaveBeenCalled()
 })
 
-it('says which tools are optional, and asks for an agent when there is none', async () => {
-  const check = (id: string, ok: boolean, required = false) => ({ id, label: id, ok, required })
-  stubApi({ environment: vi.fn(() => Promise.resolve([check('claude', false), check('gemini', false), check('git', true, true), check('gh', false)])) })
+const check = (id: string, ok: boolean, required = false) => ({ id, label: id, ok, required })
+
+it('shows only what blocks a first session, and folds the optional tools away', async () => {
+  stubApi({ environment: vi.fn(() => Promise.resolve([check('git', true, true), check('claude', false), check('gemini', false), check('gh', false)])) })
   render(<SetupCheck />)
   expect(await screen.findByText('Install and sign in to one agent to start your first session.')).toBeTruthy()
-  expect(screen.getAllByText('· optional')).toHaveLength(2)
+  expect(screen.getByText('claude').closest('details')).toBeNull()
+  expect(screen.getByText('gh').closest('details')).toBeTruthy()
+  expect(screen.getByText('Optional tools (1)')).toBeTruthy()
+})
+
+it('says in one line when you are ready', async () => {
+  stubApi({ environment: vi.fn(() => Promise.resolve([check('git', true, true), check('claude', true), check('codex', false), check('gh', true)])) })
+  render(<SetupCheck />)
+  expect(await screen.findByText('✓ Ready: git, claude')).toBeTruthy()
+  expect(screen.getByText('codex').closest('details')).toBeTruthy()
 })
 
 it('shows a queued task that is waiting for you as needing you, not as running', async () => {

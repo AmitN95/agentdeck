@@ -767,6 +767,8 @@ h2 > .icon, h3 > .icon { color: var(--muted); }
 
 .tools-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin: 4px 0 14px; }
 .tools-tabs button { white-space: nowrap; }
+.tools-subtabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin: -6px 0 14px; }
+.tools-subtabs button { white-space: nowrap; }
 .tools > .panel, .tools > section, .tools > .review.inline { width: 100%; max-width: 860px; }
 
 /* Cards keep their text at the top left (a button with an icon is otherwise centered) */
@@ -905,6 +907,10 @@ button.news-item:active:not(:disabled) { transform: none; box-shadow: none; }
 .file-list .patch { flex: none; overflow-x: auto; }
 /* First run: what is missing, and how to fix it. */
 .setup-check { margin-top: 22px; text-align: start; }
+.setup-ready { text-align: center; color: var(--green); }
+.setup-check details { margin-bottom: 10px; }
+.setup-check summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; text-align: center; }
+.setup-check > button { display: flex; margin-inline: auto; }
 .setup-check ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
 .setup-check li { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .setup-check li.ok > span:first-child { color: var(--green); }
@@ -1280,3 +1286,23 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .connect-steps a { color: var(--accent); }
 .connect-steps + p { margin-top: 12px; }
 .error a { color: inherit; }
+
+/* Review: comments on diff lines, the bar that sends them, and discard */
+.patch .line { display: flex; align-items: flex-start; }
+.patch .line > span:last-child { flex: 1; white-space: pre; }
+.patch .add-comment { flex: none; width: 18px; height: 18px; margin-inline-end: 6px; padding: 0; display: inline-grid; place-items: center; font: 700 12px/1 ui-monospace, Menlo, monospace; border-radius: 4px; user-select: none; }
+.patch button.add-comment { opacity: 0; min-height: 0; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 0; box-shadow: none; }
+.patch .line:hover button.add-comment, .patch button.add-comment:focus-visible { opacity: 1; }
+.comment-box, .comment { position: sticky; left: 0; max-width: 640px; margin: 4px 0 8px 24px; font: 13px/1.45 -apple-system, system-ui, sans-serif; color: var(--text); white-space: normal; }
+.comment-box textarea { width: 100%; resize: vertical; }
+.comment-box .row { margin-top: 6px; gap: 6px; }
+.comment { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.comment span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.review-bar code { overflow-wrap: anywhere; }
+.file-row .discard { flex: none; margin-inline-start: auto; opacity: 0.55; }
+.file-row:hover .discard, .file-row .discard:focus-visible { opacity: 1; }
+.commit-bar { flex-wrap: wrap; }
+.commit-bar button { white-space: nowrap; }
+.brand button.badge { flex: none; width: auto; min-width: max-content; padding: 1px 8px; min-height: 0; border: 0; cursor: pointer; font-family: inherit; }
+.brand button.badge:hover { filter: brightness(1.06); }

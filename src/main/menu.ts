@@ -87,6 +87,7 @@ export function installMenu({ command, textSize, sessionItems, sessionCount, che
       submenu: [
         ...(sessionItems() ?? [{ label: 'No Session on Screen', enabled: false }]),
         { type: 'separator' },
+        { label: 'Next That Needs You', accelerator: 'CmdOrCtrl+Shift+J', click: () => command({ type: 'next-for-you' }) },
         { label: 'Next Session', accelerator: 'CmdOrCtrl+Shift+]', enabled: several, click: () => command({ type: 'step-session', by: 1 }) },
         { label: 'Previous Session', accelerator: 'CmdOrCtrl+Shift+[', enabled: several, click: () => command({ type: 'step-session', by: -1 }) }
       ]

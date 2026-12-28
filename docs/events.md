@@ -44,6 +44,22 @@ Events carry no free text: no titles, branch names, prompts, replies or code. Wi
 
 Set `WEBHOOK_URL` (and `WEBHOOK_SECRET`) on the server to receive each event as `{"version": 1, "events": [event]}`. With a secret, `x-agentdeck-signature: sha256=<HMAC-SHA256 of the body>` lets you check it came from your server. Delivery is tried once; catch up with `GET /v1/events`.
 
+## Slack digest
+
+Off by default. One message a day to a Slack channel: the tickets worked on in the last 24 hours, pull requests merged and open, who is being waited for right now, and how many suggested lessons wait for review. It carries ticket ids, counts and, only beside a session waiting for that person, their name. No titles, branches, prompts or code, and no per-person totals. A day with nothing to say sends nothing.
+
+1. In Slack, create an [incoming webhook](https://api.slack.com/messaging/webhooks) for the channel.
+2. Add to `server/.env` (on the computer that runs the server):
+
+   ```
+   SLACK_WEBHOOK_URL=https://hooks.slack.com/services/…
+   SLACK_DIGEST_HOUR=6
+   ```
+
+3. Run `docker compose up -d --build` in `server/`.
+
+`SLACK_DIGEST_HOUR` is the hour in **UTC** (0 to 23, default 6). If the server starts later in the day, the day's digest is sent then. Remove the address to turn it off. Keep the address secret: anyone who has it can post to the channel. On Railway, set the two variables on the service. The Google Cloud and AWS scripts do not set them, and a server that sleeps when idle sends only when something wakes it. Supabase teams have no digest.
+
 ## Lessons
 
 A lesson is text about one repository. It can also say a `title`, a `source` (an https address), the `commit` and `checkedOn` day it was true, more `repos`, and `topics`: with topics it is given only to work whose ticket id or branch name has one of those words. Edit a lesson on the Review screen to set them.
