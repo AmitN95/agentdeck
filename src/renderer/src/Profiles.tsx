@@ -5,6 +5,7 @@ import { PROFILE_LIMITS, type ProfileInput, type ProfileView } from '../../share
 import type { ProfileCopy, ProfilesView, SaverInfo } from '../../shared/types'
 import { ConfirmDialog } from './Confirm'
 import { useDialog } from './dialog'
+import { ToolPanel } from './ToolPanel'
 import { Icon } from './Icon'
 import { ModelPicker } from './ModelPicker'
 import { RivalModelTip } from './RivalModelTip'
@@ -114,7 +115,12 @@ export function Profiles() {
   const teams = view.backupTeams
   return (
     <div className="agents">
-      <div className="agents-actions">
+      <ToolPanel
+        icon="shield"
+        title="Profiles"
+        about="Your own setups on top of Claude Code, kept on this computer. Pick one in New session."
+        actions={
+          <>
         <button className="primary" onClick={() => setEditing(BLANK)}>
           <Icon name="plus" size={14} />
           New profile
@@ -126,10 +132,12 @@ export function Profiles() {
               Restore from {t.name}…
             </button>
           ))}
-      </div>
+          </>
+        }
+      >
       {error && <div className="error">{error}</div>}
       {!view.profiles.length && (
-        <div className="panel tools-empty">
+        <div className="tools-empty">
           <Icon name="tools" size={22} className="accent" />
           <strong>No profiles yet</strong>
           <p className="muted">A profile is your own setup on top of Claude Code for one kind of work, such as “Backend” or “Code review”: what it should do, which tools it has and what it must never do. Make one, then pick it in New session.</p>
@@ -169,6 +177,7 @@ export function Profiles() {
         </article>
       ))}
       <p className="muted tools-foot">Profiles work with Claude Code and Ollama, add to your normal setup, and are yours only.</p>
+      </ToolPanel>
       {editing && <Editor initial={editing} teams={teams} onClose={() => setEditing(null)} onSaved={(v) => (setView(v), setEditing(null))} />}
       {restoring && (
         <Restore {...restoring} onClose={() => setRestoring(null)} onRestore={(ids) => void run(window.api.restoreProfiles(restoring.teamId, ids), (v) => (setView(v), setRestoring(null)))} />

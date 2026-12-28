@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- **Tokens rotate and expire.** Invite codes work once and last an hour. Sign-ins refresh every hour and end if a used refresh token comes back. Agent tokens last 30 days, feed tokens 90. Admins can make a new code for someone who has not joined yet, the creator for anyone. Leaving a team signs you out on the server. **Upgrading:** update apps with the server (older apps cannot join with the new codes), and make new agent tokens for CI older than 30 days.
+- **A new team window:** teams and sections down the side (Now, People, Sharing rules, Connect and data) instead of one long page.
+- **Fixes from a full review:** agent tokens of someone who signed in with a company account stop when their sign-in runs out; the sign-in checks the provider is the one the server named; links from tickets and pull requests open only web pages; team form fields are announced to screen readers; team forms no longer show two button rows; the task queue pop-up takes the keyboard, so Tab and Escape no longer go to the terminal behind it; the Overview takes less room in a small window.
+- **Single sign-on** (OpenID Connect) for self-hosted team servers, off until set up: teammates sign in with their company account instead of passing invite codes.
+- **Export the team’s activity** (admins, self-hosted team servers): work, pull requests and lesson decisions as a CSV file.
+- **One “Needs you” list for all your teams:** work plans waiting for your answer are listed with your waiting sessions, each with its team.
+- **Ask a teammate to review** a session's pull request (self-hosted team servers; update the server). It appears on their Overview with a notification.
+- **See what a session was given:** a session with shared lessons shows their number; press it to read them.
+- **Phone ping** (Settings, Notifications; off by default): a short message to your own ntfy or Slack webhook when a session needs you, finishes or stops.
+- **While you were away:** after an hour or more, Overview lists what waits for you, what finished and what failed. A dot on Overview says there is something.
+- **Dialogs and pop-ups close as smoothly as they open,** and empty lists all look the same.
+- **Dropdown arrows are no longer clipped** by the field's rounded border.
+- **Tools tabs share one layout,** so switching no longer moves the title, tabs or content around.
+- **The task queue and notifications unfold** from their buttons and fold back, instead of popping up.
+- **Slack digest, opt-in:** set `SLACK_WEBHOOK_URL` on the team server for one message a day. Update the server to get it. [docs/events.md](docs/events.md#slack-digest)
+- **Review without leaving:** comment on lines in **Changes** and send them to the agent, **Discard** a file's uncommitted changes (with **Undo**), and jump to the next session that needs you (`⇧⌘J`).
+- **A simpler first run:** the start screen shows only what stands between you and a first session, with optional tools folded away, and the first **New session** asks for less.
+- **Simpler Tools:** ideas, team tools and token savers are together under **Tools → Advanced**. Tools opens on Lesson review.
+- **New teams are no longer offered on Supabase.** Teams already there keep working and can still be joined.
+
 ## 0.15.0
 
 - **Session rows say their state in words** (Working, Needs you, Done, Stopped) under the title, which now has the whole

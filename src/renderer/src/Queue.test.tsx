@@ -9,13 +9,17 @@ it('is one bar in the sidebar that opens the queue, and Escape closes it', async
   stubApi({ settings: vi.fn(() => Promise.resolve({ settings: {} })), queue: vi.fn(() => Promise.resolve({ tasks: [task('a', 'queued'), task('b', 'proposed')], paused: false, spentTokens: 0 })) })
   render(<Queue compact sessions={[]} onOpen={vi.fn()} />)
   const bar = screen.getByRole('button', { name: /Task queue/ })
+  bar.focus()
   await screen.findByText('1 next')
   expect(screen.getByText('1 to approve')).toBeTruthy()
   expect(screen.queryByText('Task a')).toBeNull()
   fireEvent.click(bar)
   expect(await screen.findByText('Task a')).toBeTruthy()
+  // It takes the keyboard while open and hands it back to the bar.
+  await vi.waitFor(() => expect(screen.getByRole('dialog', { name: 'Queued tasks' }).contains(document.activeElement)).toBe(true))
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(screen.queryByText('Task a')).toBeNull()
+  expect(document.activeElement).toBe(bar)
 })
 
 it('pauses or deletes one group and leaves the others, and approves or declines with a click', async () => {

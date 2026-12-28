@@ -1,4 +1,5 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { pingUrl } from './ping'
 import { readSaved, writeWhole } from './safe-write'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -49,6 +50,7 @@ export function sanitize(raw: unknown): Settings {
     notifyTeam: bool(r.notifyTeam, d.notifyTeam),
     notifyLessons: bool(r.notifyLessons, d.notifyLessons),
     notifyTools: bool(r.notifyTools, d.notifyTools),
+    phonePingUrl: typeof r.phonePingUrl === 'string' && pingUrl(r.phonePingUrl) ? r.phonePingUrl.slice(0, 1024) : '',
     shareTokens: bool(r.shareTokens, d.shareTokens),
     atomicShare: bool(r.atomicShare, d.atomicShare),
     backupSchedule: pick(r.backupSchedule, ['off', 'daily', 'weekly'] as const, d.backupSchedule),

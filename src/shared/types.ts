@@ -1,3 +1,4 @@
+import type { ReviewAsk, Teammate } from './asks'
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
@@ -94,6 +95,8 @@ export interface Session {
   news?: LessonNews[]
   /** You asked to send them: typed when the agent finishes its turn. */
   newsQueued?: boolean
+  /** Review comments written for the agent, waiting for it to finish its turn before it is told. */
+  reviewQueued?: import('./review-comments').ReviewComment[]
   /** Closed by you, or by its pull request merging. Cleared when you send the agent something new. */
   resolved?: boolean
   /** A handoff under way, and its step. */
@@ -688,6 +691,8 @@ export interface Settings {
   notifyLessons: boolean
   /** A new team-tool suggestion (off by default). */
   notifyTools: boolean
+  /** An https webhook that gets a short message when a session needs you or ends while you are away; '' is off. */
+  phonePingUrl: string
   /** Send your token counts to your team server's board: you see yours per ticket, others only large totals (off by default). */
   shareTokens: boolean
   /** Teammates see that you work in Atomic Chat, on the projects its conversations belong to (off by default). Never their titles. */
@@ -786,6 +791,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notifyTeam: true,
   notifyLessons: true,
   notifyTools: false,
+  phonePingUrl: '',
   shareTokens: false,
   atomicShare: false,
   backupSchedule: 'off',
@@ -811,7 +817,7 @@ export interface LoginSupport {
 export type AppCommand =
   | { type: 'session-action'; id: string; action: 'rename' | 'learning' | 'changes' | 'archived' | 'split' }
   | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' }
-  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'open-plan'; key: string }
+  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string }
 
 /** One team found in a backup file, and the lessons it holds. */
 export interface BackupFileTeam {
@@ -966,6 +972,16 @@ export interface Api {
   showAtomicPackage(): void
   settings(): Promise<{ settings: Settings; login: LoginSupport }>
   setSettings(patch: Partial<Settings>): Promise<Settings>
+  /** Sends a test message to the phone webhook; '' when it worked, else what went wrong. */
+  testPhonePing(): Promise<string>
+  /** Saves the team's activity as CSV; the file's path, or null when cancelled. Admins only. */
+  exportActivity(teamId: string): Promise<string | null>
+  /** Who in this session's team can be asked to review. */
+  teammates(sessionId: string): Promise<Teammate[]>
+  /** Sends the session's pull request and shared title to one teammate. */
+  askReview(sessionId: string, to: string): Promise<void>
+  reviewAsks(): Promise<ReviewAsk[]>
+  reviewDone(teamId: string, id: string): Promise<void>
   onSettings(cb: (s: Settings) => void): () => void
   onCommand(cb: (c: AppCommand) => void): () => void
   /** The bell's list, newest first. */
@@ -986,6 +1002,10 @@ export interface Api {
   restart(id: string): Promise<void>
   backlog(id: string): Promise<string>
   diff(id: string): Promise<DiffResult>
+  sendReview(id: string, comments: import('./review-comments').ReviewComment[]): Promise<void>
+  cancelReview(id: string): Promise<void>
+  discard(id: string, path: string): Promise<void>
+  undoDiscard(id: string): Promise<void>
   commit(id: string, message: string, files?: string[]): Promise<string>
   archive(id: string, deleteBranch: boolean): Promise<void>
   /** What can be brought back: work kept when sessions were archived, and worktrees with no session. */
@@ -1093,6 +1113,8 @@ export interface Api {
   addTeam(config: TeamConfig): Promise<TeamsView>
   /** Joins a team from an invite code (adk1_...). Joining the same server again updates that team. */
   joinTeam(code: string, user: string): Promise<TeamsView>
+  /** Joins (or signs in again to) a team server that has single sign-on; opens the browser. */
+  signInTeam(server: string): Promise<TeamsView>
   /** Leaves a team on this computer. Its sessions keep running and move to Personal. */
   leaveTeam(teamId: string): Promise<TeamsView>
   /** Your role and the team's name; null for Personal and for Supabase teams. */
@@ -1104,6 +1126,8 @@ export interface Api {
   removeRepoRule(teamId: string, pattern: string): Promise<string[]>
   /** Creates a member and returns their invite code (shown once). */
   inviteMember(teamId: string, name: string): Promise<string>
+  /** A new one-time code for someone already in the team. */
+  reinviteMember(teamId: string, memberId: string): Promise<string>
   revokeMember(teamId: string, memberId: string): Promise<void>
   /** Creator only: make a member an admin, or an admin a member again. */
   setMemberRole(teamId: string, memberId: string, role: 'admin' | 'member'): Promise<void>
@@ -1161,6 +1185,9 @@ export interface TeamConfig {
   url?: string
   /** selfhosted, gcp, aws: your personal or admin token. cloud: the Supabase API key. */
   token?: string
+  /** Team servers with rotating sign-ins: what gets the next token, and when this one runs out (ms). */
+  refreshToken?: string
+  expiresAt?: number
   /** The team's display name, from the server or the invite. */
   team?: string
   /**
@@ -1227,6 +1254,10 @@ export interface Member {
   role?: 'admin' | 'member'
   createdAt: string
   revoked: boolean
+  /** An invite code they have not used yet, and when it runs out. */
+  inviteExpires?: string
+  /** They have never signed in, so an admin (not only the creator) may make them a new code. */
+  neverJoined?: boolean
 }
 
 /** Tools the setup screens check for, with whether each is installed. */

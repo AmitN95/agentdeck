@@ -4,6 +4,7 @@ import { AGENT_LIMITS, AGENT_TOOLS, READ_ONLY_TOOLS, type AgentDef, type AgentHu
 import { MODEL_NAME, type Project } from '../../shared/types'
 import { ConfirmDialog } from './Confirm'
 import { useDialog } from './dialog'
+import { ToolPanel } from './ToolPanel'
 import { Icon } from './Icon'
 import { ModelPicker } from './ModelPicker'
 import { RivalModelTip } from './RivalModelTip'
@@ -33,7 +34,12 @@ export function Agents() {
   const teams = view.backupTeams
   return (
     <div className="agents">
-      <div className="agents-actions">
+      <ToolPanel
+        icon="agent"
+        title="Your agents"
+        about="Your own reviewers and helpers, kept on this computer. Each run reports every item on its checklist."
+        actions={
+          <>
         <button className="primary" onClick={() => setDrafting(true)}>
           <Icon name="sparkles" size={14} />
           Draft with AI
@@ -49,10 +55,12 @@ export function Agents() {
               Restore from {t.name}…
             </button>
           ))}
-      </div>
+          </>
+        }
+      >
       {error && <div className="error">{error}</div>}
       {!view.agents.length && (
-        <div className="panel tools-empty">
+        <div className="tools-empty">
           <Icon name="agent" size={22} className="accent" />
           <strong>No agents yet</strong>
           <p className="muted">
@@ -88,6 +96,7 @@ export function Agents() {
       <p className="muted tools-foot">
         Call an agent from a session: the Agent button in its header, or right-click the session. You can also pick one in New session.
       </p>
+      </ToolPanel>
       {drafting && <Draft onClose={() => setDrafting(false)} onDraft={(d) => (setDrafting(false), setEditing(d))} />}
       {editing && <Editor initial={editing} teams={teams} onClose={() => setEditing(null)} onSaved={(v) => (setView(v), setEditing(null))} />}
       {restoring && (

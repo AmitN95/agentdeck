@@ -1,4 +1,6 @@
 import type { AgentDef } from '../../shared/agents'
+import type { ExportEvent } from '../../shared/activity-csv'
+import type { ReviewAsk, Teammate } from '../../shared/asks'
 import type { ProfileDef } from '../../shared/profiles'
 import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails } from '../../shared/types'
 import type { Person, QueueReply, SharedQueue, SharedQueueDraft } from '../../shared/sharedqueue'
@@ -16,7 +18,8 @@ export class SelfHostedBackend implements TeamBackend {
   /** url: the server's address, or a function that opens a way to it first (an SSH tunnel) and returns it. */
   constructor(
     private url: string | (() => Promise<string>),
-    private token: string,
+    /** A token, or what keeps a rotating sign-in current (credentials.ts). */
+    private auth: string | { token(base: string, rejected?: string): Promise<string> },
     readonly kind: 'selfhosted' | 'gcp' | 'aws' | 'railway' = 'selfhosted',
     private onClose?: () => void
   ) {}
@@ -30,11 +33,29 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   private async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-    return http<T>((await this.base()) + path, {
-      method,
-      headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body)
-    })
+    const base = await this.base()
+    const send = (token: string) =>
+      http<T>(base + path, {
+        method,
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      })
+    if (typeof this.auth === 'string') return send(this.auth)
+    const token = await this.auth.token(base)
+    try {
+      return await send(token)
+    } catch (e) {
+      // The server refused it before its time (ended, or another computer rotated it): get a new one once.
+      if (!/answered 401/.test((e as Error).message)) throw e
+      const next = await this.auth.token(base, token)
+      if (next === token) throw e
+      return send(next)
+    }
+  }
+
+  /** Ends this sign-in on the server. A long-lived token from an older setup has nothing to end. */
+  async signOut(): Promise<void> {
+    if (typeof this.auth !== 'string') await this.call('/v1/session', 'DELETE')
   }
 
   async check(): Promise<void> {
@@ -51,6 +72,38 @@ export class SelfHostedBackend implements TeamBackend {
 
   createMember(name: string): Promise<{ id: string; name: string; token: string }> {
     return this.call('/v1/members', 'POST', { name })
+  }
+
+  reinvite(id: string): Promise<{ id: string; name: string; token: string }> {
+    return this.call('/v1/members/invite', 'POST', { id })
+  }
+
+  /** The team's whole history of work, page by page. */
+  async workEvents(): Promise<ExportEvent[]> {
+    const all: ExportEvent[] = []
+    for (let after = 0; ; ) {
+      const page = await this.call<{ events: ExportEvent[]; next: number; latest: number }>(`/v1/events?after=${after}&limit=1000`)
+      all.push(...page.events)
+      // A page can come back empty when its events are for repositories the team no longer accepts.
+      if (page.next <= after || page.next >= page.latest) return all
+      after = page.next
+    }
+  }
+
+  teammates(): Promise<Teammate[]> {
+    return this.call('/v1/teammates')
+  }
+
+  async askReview(ask: { to: string; repo: string; pr: string; title: string }): Promise<void> {
+    await this.call('/v1/review-asks', 'POST', ask)
+  }
+
+  reviewAsks(): Promise<Omit<ReviewAsk, 'teamId' | 'teamName'>[]> {
+    return this.call('/v1/review-asks')
+  }
+
+  async reviewDone(id: string): Promise<void> {
+    await this.call('/v1/review-asks/done', 'POST', { id })
   }
 
   listMembers(): Promise<Member[]> {

@@ -1,7 +1,7 @@
 // MCP endpoint (Streamable HTTP, JSON responses): agents anywhere (a cloud session, a CI job, another machine) work
 // with the team like a person in AgentDeck: read and save lessons, register their sessions on a project so they show
 // in teammates' sidebars, keep them up to date, end them, see who is on what, and (admins) manage members.
-// Same tokens as the app: a member's invite token or the admin token.
+// Same tokens as the app: an agent token, an access token or the admin token.
 //
 //   claude mcp add --transport http agentdeck https://<server>/mcp --header "Authorization: Bearer <token>"
 
@@ -145,7 +145,7 @@ const TOOLS = [
   {
     name: 'invite_member',
     title: 'Invite a member (admin)',
-    description: 'Create a member and return their invite code (adk1_…) for AgentDeck, and their token for MCP. Admins only.',
+    description: 'Create a member and return their one-time invite code (adk1_…) for AgentDeck. Admins only.',
     inputSchema: obj({ name: { type: 'string', maxLength: 200 } }, ['name'])
   },
   {
@@ -175,7 +175,7 @@ const day = (d) => new Date(d).toISOString().slice(0, 10)
  * Builds the /mcp handler. Returns (body, who, headers, { base, ran }) => [status, body | undefined]. `base` is the address this server
  * was asked at, when the host knows it, and `ran` is filled with the names of the tools that did what was asked, never what was given to them.
  */
-export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false, ticketsOnly = false }) {
+export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, acceptRepo = async () => true, repoRefusal = (k) => `${k} is not accepted`, hostMembers = false, ticketsOnly = false }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   /** A repository this team accepts, or a tool error saying it does not. */
@@ -361,16 +361,16 @@ export function mcp({ pool, log, lessons, teamName, version, kind = 'selfhosted'
     async invite_member(a, who, _client, headers, base) {
       if (!isAdmin(who)) throw new ToolError('Only the team admin can invite members.')
       const name = line(a.name, 'name', 200)
-      const token = `adm_${randomBytes(24).toString('base64url')}`
       const id = randomUUID()
-      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(token)])
+      await pool.query('insert into members (id, name, token_hash) values ($1, $2, $3)', [id, name, sha256(randomBytes(32).toString('hex'))])
+      const { token, expiresAt } = await signIns.invite(id, true)
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
       const url = publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`
       const code = 'adk1_' + Buffer.from(JSON.stringify({ u: url, t: token, k: kind, n: teamName })).toString('base64url')
       return ok(
-        `Invited ${name} (member_id ${id}). Send privately; it works as their password.\nAgentDeck: Team → Add a team → Join a team → ${code}\nMCP token: ${token}`,
-        { member_id: id, invite_code: code, token }
+        `Invited ${name} (member_id ${id}). Send privately: the code works once, until ${expiresAt}.\nAgentDeck: Team → Add a team → Join a team → ${code}`,
+        { member_id: id, invite_code: code, expires_at: expiresAt }
       )
     },
 

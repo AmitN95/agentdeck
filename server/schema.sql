@@ -285,3 +285,46 @@ alter table work_events add column if not exists reason text;
 -- The model a session uses, when its agent says.
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
+
+-- A person's request that a teammate review a pull request, until one of them closes it.
+create table if not exists review_asks (
+  id         uuid primary key,
+  from_id    text not null,
+  from_name  text not null,
+  to_id      text not null,
+  repo       text not null,
+  url        text not null,
+  title      text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists review_asks_to on review_asks (to_id, created_at);
+
+-- Single sign-on: which member a person at the identity provider is, and their sign-ins, which run out.
+create table if not exists sso_members (
+  issuer    text not null,
+  subject   text not null,
+  member_id uuid not null references members (id) on delete cascade,
+  email     text not null,
+  primary key (issuer, subject)
+);
+-- Sign-ins (see sessions.mjs): a short access token and a refresh token that is replaced on every use. Only hashes.
+create table if not exists sessions (
+  id                uuid primary key,
+  member_id         uuid references members (id) on delete cascade,
+  admin_hash        text,
+  access_hash       text not null unique,
+  access_expires_at timestamptz not null,
+  refresh_hash      text not null,
+  previous_hash     text,
+  rotated_at        timestamptz,
+  expires_at        timestamptz not null,
+  ends_at           timestamptz not null,
+  id_token_hash     text unique
+);
+-- One-time invite codes.
+create table if not exists invites (
+  token_hash text primary key,
+  member_id  uuid not null references members (id) on delete cascade,
+  expires_at timestamptz not null,
+  first_join boolean not null default false
+);

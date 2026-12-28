@@ -112,3 +112,35 @@ it at an empty test server, never at your team's. It expects AgentDeck's own mem
 - If your tokens can end or be revoked, give `keyStands` too, so what was made with one ends with it.
 - The board page sends its own strict `content-security-policy`. If your service adds headers to every answer, keep these.
 - Backups are yours: `server/backup.sh` is for the Docker server.
+
+## Sign-ins, invites and tokens
+
+Invite codes work once and run out; the app's sign-in rotates by itself (see [SECURITY.md](../SECURITY.md)). The defaults can be changed on the server:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INVITE_MINUTES` | 60 | How long an unused invite code works (up to 1440, a day). |
+| `SESSION_IDLE_DAYS` | 30 | A sign-in not used for this long ends. |
+| `SESSION_MAX_DAYS` | 180 | A sign-in ends after this long in any case; the person needs a new code. |
+| `AGENT_TOKEN_DAYS` | 30 | How long a remote agent's or CI job's token works. Make a new one before then. |
+| `FEED_TOKEN_DAYS` | 90 | The same for a read-only feed token. |
+
+**Updating an existing server.** Members' apps swap their old token for a rotating sign-in the first time they connect. Update the apps first: an app from before this cannot join with the new codes. Agent and feed tokens older than their limit stop working at once, so make new ones for CI. On D1 hosts, apply `server/migrations/d1/0003_sso.sql` and `0004_sessions.sql`.
+
+## Single sign-on
+
+Let teammates join with their company account (Google Workspace, Microsoft Entra ID, Okta, or any OpenID Connect provider) instead of passing invite codes around. It is off until you set it up.
+
+1. At your provider, register an app of the **desktop** (native) kind. It must allow the redirect address `http://127.0.0.1` on any port, with PKCE.
+2. Set these on the server and restart it:
+
+| Variable | Meaning |
+|---|---|
+| `OIDC_ISSUER` | The provider's issuer address, such as `https://accounts.google.com` or `https://login.microsoftonline.com/<tenant id>/v2.0`. |
+| `OIDC_CLIENT_ID` | The app's client id. |
+| `OIDC_CLIENT_SECRET` | Only if the provider requires one for desktop apps (Google does). The server hands it to anyone who asks, which is how desktop apps work: never use a web app's secret here. |
+| `OIDC_DOMAINS` | Required. Email domains that may join, separated by commas. |
+| `OIDC_SESSION_DAYS` | How long a sign-in lasts (default 30). |
+| `OIDC_TRUST_EMAIL` | `true` if your provider does not say `email_verified` (Entra ID does not). Only with a single-tenant issuer. |
+
+**What it does.** The first sign-in makes a member; later ones find the same person by the provider's own id, not by email. Removing a member in AgentDeck cuts them off at once. Disabling them at the provider stops new sign-ins, and their current one runs out within `OIDC_SESSION_DAYS`. Invite codes keep working alongside it. Only connect to a server address your admin gave you.

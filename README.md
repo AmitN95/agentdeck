@@ -62,7 +62,7 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 ## What you can do
 
 ### Run agents side by side
-Each session is a real terminal on its own branch. Review everything it changed in the **Changes** tab, commit what you want, open the pull request, and watch its checks and review from the same place. Split view shows two sessions at once, **⌘K** searches them all, and **Hand off** starts a fresh conversation before a long one gets expensive.
+Each session is a real terminal on its own branch. Review everything it changed in the **Changes** tab, comment on lines and send the comments back, discard what you don't want, commit the rest, open the pull request, and watch its checks and review from the same place. Split view shows two sessions at once, **⌘K** searches them all, and **Hand off** starts a fresh conversation before a long one gets expensive.
 
 ### Make your own reviewers
 In **Tools → Agents**, describe the reviewer you keep wishing for, or let AI draft it: what it checks, how it works, which model and tools. Call it from any session. Every item on its checklist comes back **passed, failed or not checked**, with evidence; a skipped item or a missing report is never shown as complete. It is what the agent reported, not a guarantee. [More](docs/features.md)
@@ -99,6 +99,10 @@ A team server also serves a board at `<server>/board`: who is on which ticket, w
 ticket's history. Open it from **Team → Open team board**. It shows no titles, branch names, prompts or code.
 [Details](docs/board.md)
 
+### Hear about it in Slack
+
+If you want it, the team server posts one message a day: the tickets that moved, pull requests, who is being waited for and lessons to review. It is off until you give it a Slack webhook address. [How](docs/events.md#slack-digest)
+
 ### Let the team learn once
 
 1. **An agent learns something.** A session finds that the tests hang unless the database container is up, and suggests it as a lesson.
@@ -120,7 +124,6 @@ Everyone has their own code, so **Remove** locks out one person without touching
 | 🚂 Railway | `deploy/railway/deploy.sh "Team name"` | ~$5/mo |
 | ☁️ Google Cloud | `deploy/gcp/deploy.sh <project-id>` (Cloud Run + Cloud SQL) | a few $/mo |
 | 🟧 AWS | `deploy/aws/deploy.sh` (ECS + RDS + CloudFront) | ~$30/mo |
-| ⚡ Supabase | 3 guided steps in the app | free tier |
 
 Releases also publish the server as a container image, `ghcr.io/amitnakash95/agentdeck-server` (tagged with the release version), if you would rather pull than build.
 
@@ -193,6 +196,7 @@ On Windows and Linux use Ctrl for ⌘ (and Ctrl+Shift for ⇧⌘).
 |---|---|---|---|
 | Call one of your agents | `⇧⌘E` | New session | `⌘N` |
 | Terminal ↔ Changes | `⇧⌘D` | New session from a ticket | `⇧⌘N` |
+| | | Next session that needs you | `⇧⌘J` |
 | Restart, or Resume when stopped | `⇧⌘↩` | Add tasks to the queue | `⇧⌘A` |
 | Stop the agent | `⌘.` | Switch to session 1–9 | `⌘1`–`⌘9` |
 | Hand off to a fresh conversation | `⇧⌘H` | Next / previous session | `⇧⌘]` / `⇧⌘[` |
@@ -258,7 +262,7 @@ sees each other's live sessions and shares lessons; each agent works in its own 
 4. Ask if I want to work with a team:
    - Joining: I paste my adk1_… invite code into Team → Add a team → Join a team. Never print the code anywhere else.
    - Creating: ask where it should live and explain the trade-off: this computer (Docker, free), Railway (~$5/mo),
-     Google Cloud (a few $/mo), AWS (~$30/mo), Supabase (free tier), or a computer of mine reached over SSH
+     Google Cloud (a few $/mo), AWS (~$30/mo), or a computer of mine reached over SSH
      (free; AgentDeck → Team → Create a team → Your remote computer does it). Otherwise run the matching script from
      the README (server/setup.sh, deploy/railway, deploy/gcp, deploy/aws). Before anything that creates paid cloud resources,
      show me what it will create and wait for my yes. The script ends by printing my admin invite code.

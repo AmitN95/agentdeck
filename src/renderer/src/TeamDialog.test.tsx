@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Member, TeamInfo, TeamSummary, TeamsView } from '../../shared/types'
 import { stubApi } from './test/dom'
 import { TeamDialog } from './TeamDialog'
@@ -10,6 +10,9 @@ const team: TeamSummary = { id: 't1', name: 'Acme Corp', backend: 'selfhosted', 
 const view: TeamsView = { user: 'Amit', teams: [{ id: 'personal', name: 'Personal', backend: 'local', user: 'Amit', ok: true, pending: 0 } as TeamSummary, team] } as TeamsView
 const member = (name: string, role: 'admin' | 'member' = 'member', revoked = false): Member => ({ id: `id-${name}`, name, role, createdAt: '2026-12-01T10:00:00.000Z', revoked })
 const info = (role: 'admin' | 'member', owner = false): TeamInfo => ({ ok: true, role, owner, name: 'Amit', team: 'Acme Corp' }) as TeamInfo
+
+/** The section each group of tests looks at. */
+let at: 'now' | 'people' | 'rules' | 'setup' = 'now'
 
 function open(opts: { info: TeamInfo; members?: Member[]; api?: Record<string, unknown> }) {
   let members = opts.members ?? []
@@ -31,13 +34,14 @@ function open(opts: { info: TeamInfo; members?: Member[]; api?: Record<string, u
     ...opts.api
   })
   const onClose = vi.fn()
-  render(<TeamDialog onClose={onClose} initial={{ name: 'team', id: 't1' }} />)
+  render(<TeamDialog onClose={onClose} initial={{ name: 'team', id: 't1', section: at }} />)
   return { calls, onClose }
 }
 const row = (name: string) => screen.getByText(name, { selector: 'span' }).closest('.member') as HTMLElement
 const buttonsIn = (el: HTMLElement) => within(el).queryAllByRole('button').map((b) => b.textContent)
 
 describe('team screen: old versions and old servers', () => {
+  beforeEach(() => void (at = 'setup'))
   const old = [{ kind: 'skill' as const, id: 'v1', name: 'release-notes', preview: 'the old text', author: 'Dana', createdAt: '2026-12-01T00:00:00.000Z' }]
 
   it('shows the admin what was replaced and restores it', async () => {
@@ -89,6 +93,7 @@ describe('team screen: old versions and old servers', () => {
 })
 
 describe('team screen: who sees what', () => {
+  beforeEach(() => void (at = 'people'))
   it('the creator sees Make admin and Remove on every member, and Remove admin on admins', async () => {
     open({ info: info('admin', true), members: [member('Dana'), member('Rita', 'admin')] })
     await screen.findByText('Dana')
@@ -141,6 +146,7 @@ describe('team screen: who sees what', () => {
 })
 
 describe('changing an admin or removing a member asks first', () => {
+  beforeEach(() => void (at = 'people'))
   it('Make admin: nothing happens until the creator confirms, then the badge appears', async () => {
     const { calls } = open({ info: info('admin', true), members: [member('Dana')] })
     await screen.findByText('Dana')
@@ -203,9 +209,10 @@ describe('changing an admin or removing a member asks first', () => {
 })
 
 describe('leaving a team', () => {
+  beforeEach(() => void (at = 'setup'))
   it('needs the team name typed, and only then leaves', async () => {
     const { calls } = open({ info: info('member') })
-    await screen.findByText(/Ask your team admin/)
+    await screen.findByRole('button', { name: 'Leave team' })
     await userEvent.click(screen.getByRole('button', { name: /Leave team/ }))
     const dialog = screen.getByRole('alertdialog', { name: 'Leave Acme Corp?' })
     const leave = within(dialog).getByRole('button', { name: 'Leave team' }) as HTMLButtonElement
@@ -217,12 +224,12 @@ describe('leaving a team', () => {
     expect(leave.disabled).toBe(false)
     await userEvent.click(leave)
     expect(calls.leaveTeam).toHaveBeenCalledWith('t1')
-    await waitFor(() => expect(screen.getByText('Your teams')).toBeTruthy()) // back on the team list
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull()) // the question closes with the team
   })
 
   it('does nothing when cancelled', async () => {
     const { calls } = open({ info: info('member') })
-    await screen.findByText(/Ask your team admin/)
+    await screen.findByRole('button', { name: 'Leave team' })
     await userEvent.click(screen.getByRole('button', { name: /Leave team/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(calls.leaveTeam).not.toHaveBeenCalled()
@@ -230,6 +237,7 @@ describe('leaving a team', () => {
 })
 
 describe('inviting', () => {
+  beforeEach(() => void (at = 'people'))
   it('creates an invite for a name, shows the code, and warns when the server is plain HTTP', async () => {
     const code = 'adk1_' + Buffer.from(JSON.stringify({ u: 'http://192.168.1.5:8787', t: 'x', k: 'selfhosted' })).toString('base64url')
     const { calls } = open({ info: info('admin', true), api: { inviteMember: vi.fn(() => Promise.resolve(code)) } })
@@ -261,20 +269,22 @@ describe('inviting', () => {
 })
 
 describe('team list', () => {
-  it('shows Personal and each team, offline ones with the reason and what waits to upload', async () => {
+  beforeEach(() => void (at = 'now'))
+  it('names an offline team’s reason and what waits to upload', async () => {
     stubApi({
       teams: vi.fn(() => Promise.resolve({ ...view, teams: [view.teams[0], { ...team, ok: false, error: 'Cannot reach team.example.com', pending: 3 }] })),
       teamInfo: vi.fn(() => Promise.resolve(null))
     })
     render(<TeamDialog onClose={() => {}} />)
-    expect(await screen.findByText('Your teams')).toBeTruthy()
+    expect(await screen.findByRole('navigation', { name: 'Teams and sections' })).toBeTruthy()
     expect(screen.getByText(/offline: Cannot reach team.example.com/)).toBeTruthy()
-    expect(screen.getByText(/3 waiting to upload/)).toBeTruthy()
-    expect((screen.getByText('Personal').closest('button') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText(/3 lesson\(s\) waiting to upload/)).toBeTruthy()
+    expect(screen.queryByText('Personal')).toBeNull()
   })
 })
 
 describe('team screen: the board', () => {
+  beforeEach(() => void (at = 'now'))
   it('opens it, and shares token counts only when asked', async () => {
     const openBoard = vi.fn(() => Promise.reject(new Error('no web address')))
     const setSettings = vi.fn(() => Promise.resolve({}))

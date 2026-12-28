@@ -153,6 +153,7 @@ export function ConnectAgent({ teamId }: { teamId: string }) {
     void window.api.agentToken(teamId).then(
       (t) => {
         // An address no browser can reach starts on what does work.
+        if (!t && !ep.token) return setError('This team server could not make a token for an agent. Update it and try again.')
         setPlace(t && !unreachable(ep.url) ? 'web' : 'terminal')
         setShown({ token: t ?? ep.token, own: !t })
       },
@@ -177,7 +178,7 @@ export function ConnectAgent({ teamId }: { teamId: string }) {
       </h3>
       <p className="muted">
         Claude on the web, a CI job or another machine can use your team’s lessons and show what it works on. It gets a token of its own:
-        it shows under your name, can only suggest lessons, and has none of your rights.
+        it shows under your name, can only suggest lessons, and has none of your rights. The token runs out after 30 days unless your server says otherwise; make a new one then.
       </p>
       {shown ? (
         <div ref={open}>

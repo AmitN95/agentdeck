@@ -6,10 +6,11 @@ import { ConnectAgent } from './ConnectAgent'
 import { Copy } from './Copy'
 import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
-import type { Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
+import type { ReviewAsk } from '../../shared/asks'
+import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
 
-type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway' | 'cloud'
-type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string } | { name: 'join' } | { name: 'create'; where?: Where } | { name: 'manual' }
+type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
+type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string; section?: Section } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
 
 /** Your teams: see each one, add more (join with an invite code or create one), invite and remove people. */
 export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?: Screen }) {
@@ -17,58 +18,50 @@ export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?
   const [screen, setScreen] = useState<Screen>(initial ?? { name: 'home' })
   const reload = () => void window.api.teams().then(setView)
   useEffect(reload, [])
-  // Escape goes back a screen first, then closes.
-  const dialog = useDialog(() => (screen.name === 'home' ? onClose() : setScreen(screen.name === 'team' || screen.name === 'add' ? { name: 'home' } : { name: 'add' })))
+  // Escape goes back a step first; on the window itself (or with no team yet) it closes.
+  const dialog = useDialog(() => {
+    const outermost = screen.name === 'home' || screen.name === 'team' || (screen.name === 'add' && !view?.teams.some((t) => t.id !== 'personal'))
+    if (outermost) onClose()
+    else setScreen(screen.name === 'add' ? { name: 'home' } : { name: 'add' })
+  })
   if (!view) return null
   const done = () => {
     reload()
     setScreen({ name: 'home' })
   }
-  const team = screen.name === 'team' ? view.teams.find((t) => t.id === screen.id) : undefined
+  const shared = view.teams.filter((t) => t.id !== 'personal')
+  // Your teams are one window; adding one, and its forms, are steps on top of it.
+  const inWindow = shared.length > 0 && (screen.name === 'home' || screen.name === 'team')
+  const team = shared.find((t) => screen.name === 'team' && t.id === screen.id) ?? shared[0]
   const back: Screen | null =
-    screen.name === 'home' ? null : screen.name === 'team' || screen.name === 'add' ? { name: 'home' } : { name: 'add' }
+    screen.name === 'team' || screen.name === 'home' || (screen.name === 'add' && !shared.length) ? null : screen.name === 'add' ? { name: 'home' } : { name: 'add' }
 
+  const form = screen.name === 'join' || screen.name === 'sso' || screen.name === 'manual' || (screen.name === 'create' && !!screen.where)
   return (
     <div className="modal-bg" onClick={onClose}>
-      <div ref={dialog} className="modal wide" role="dialog" aria-modal="true" aria-label="Teams" onClick={(e) => e.stopPropagation()}>
-        {back && <button className="link back" onClick={() => setScreen(back)}>← Back</button>}
-        {screen.name === 'home' && <TeamList view={view} onPick={setScreen} />}
-        {screen.name === 'add' && <Start onPick={setScreen} />}
-        {screen.name === 'team' && team && <Connected team={team} onLeave={done} />}
-        {screen.name === 'join' && <Join user={view.user} onJoined={done} />}
-        {screen.name === 'create' && <Create user={view.user} where={screen.where} onPick={(w) => setScreen({ name: 'create', where: w })} onDone={done} />}
-        {screen.name === 'manual' && <Manual config={{ backend: 'selfhosted', user: view.user }} onSaved={done} />}
-        <div className="row end">
-          <button onClick={onClose}>Close</button>
-        </div>
+      <div ref={dialog} className={`modal wide${inWindow ? ' team-window' : ''}`} role="dialog" aria-modal="true" aria-label="Teams" onClick={(e) => e.stopPropagation()}>
+        {inWindow ? (
+          <TeamWindow key={team.id} start={screen.name === 'team' ? screen.section : undefined} teams={shared} team={team} onPick={setScreen} onLeave={done} onClose={onClose} />
+        ) : (
+          <>
+            {back && <button className="link back" onClick={() => setScreen(back)}>← Back</button>}
+            {(screen.name === 'add' || screen.name === 'home' || screen.name === 'team') && <Start onPick={setScreen} />}
+            {screen.name === 'join' && <Join user={view.user} onJoined={done} />}
+            {screen.name === 'sso' && <CompanySignIn onJoined={done} />}
+            {screen.name === 'create' && <Create user={view.user} where={screen.where} onPick={(w) => setScreen({ name: 'create', where: w })} onDone={done} />}
+            {screen.name === 'manual' && <Manual config={{ backend: 'selfhosted', user: view.user }} onSaved={done} />}
+            {/* A form has its own button row: a second one under it just for closing looked like a mistake. */}
+            {form ? (
+              <button className="link dialog-close" onClick={onClose}>Close</button>
+            ) : (
+              <div className="row end">
+                <button onClick={onClose}>Close</button>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
-  )
-}
-
-function TeamList({ view, onPick }: { view: TeamsView; onPick: (s: Screen) => void }) {
-  return (
-    <>
-      <h2>Your teams</h2>
-      <p className="muted">Each session belongs to one team. Its lessons and live status are shared only with that team.</p>
-      <div className="team-list">
-        {view.teams.map((t) => (
-          <button key={t.id} className="team-row" onClick={() => onPick({ name: 'team', id: t.id })} disabled={t.id === 'personal'}>
-            <span className={`dot ${t.ok ? 'running static' : 'waiting'}`} />
-            <span className="team-row-name">
-              <strong>{t.name}</strong>
-              <span className="muted">
-                {t.id === 'personal' ? 'Only on this computer' : `${KIND_LABEL[t.backend]} · you are ${t.user}`}
-                {!t.ok && ` · offline: ${t.error}`}
-                {!!t.pending && ` · ${t.pending} waiting to upload${t.pendingReason ? ` (${t.pendingReason})` : ''}`}
-              </span>
-            </span>
-            {t.id !== 'personal' && <span className="chev">›</span>}
-          </button>
-        ))}
-      </div>
-      <button className="primary add-team" onClick={() => onPick({ name: 'add' })}>+ Add a team</button>
-    </>
   )
 }
 
@@ -77,7 +70,7 @@ function Start({ onPick }: { onPick: (s: Screen) => void }) {
     <>
       <h2>Add a team</h2>
       <p className="muted">
-        Share what agents learn and see who is working on what. You can be in as many teams as you like. Your code
+        Sessions are Personal, on this computer only, until you share them with a team. Share what agents learn and see who is working on what. You can be in as many teams as you like. Your code
         never leaves your computer and git.
       </p>
       <div className="cards">
@@ -92,8 +85,39 @@ function Start({ onPick }: { onPick: (s: Screen) => void }) {
           <span className="muted">Set up a server for your team, then invite people</span>
         </button>
       </div>
+      <button className="link" onClick={() => onPick({ name: 'sso' })}>Sign in with your company account</button>
       <button className="link" onClick={() => onPick({ name: 'manual' })}>Connect with a URL and token instead</button>
     </>
+  )
+}
+
+export function CompanySignIn({ onJoined }: { onJoined: () => void }) {
+  const [server, setServer] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const go = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await window.api.signInTeam(server)
+      onJoined()
+    } catch (e) {
+      setError(cleanError(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <form onSubmit={(e) => (e.preventDefault(), void go())}>
+      <h2>Sign in to your team</h2>
+      <label htmlFor="sso-server">Team server address</label>
+      <input id="sso-server" autoFocus value={server} onChange={(e) => setServer(e.target.value)} placeholder="https://team.example.com" />
+      <p className="muted">Your browser opens to sign you in with your company account. Ask your admin for the address.</p>
+      {busy && <p className="muted" role="status">Waiting for you to finish in the browser…</p>}
+      {error && <div className="error">{error}</div>}
+      <div className="row end">
+        <button className="primary" disabled={busy || !server.trim()}>Sign in</button>
+      </div>
+    </form>
   )
 }
 
@@ -117,9 +141,9 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
     <form onSubmit={(e) => (e.preventDefault(), void join())}>
       <h2>Join a team</h2>
       <label>Invite code</label>
-      <textarea autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
+      <textarea aria-label="Invite code" autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
       <label>Your name, as teammates will see it</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name, as teammates will see it" value={name} onChange={(e) => setName(e.target.value)} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
         <button className="primary" disabled={busy || !code.trim() || !name.trim()}>{busy ? 'Joining…' : 'Join'}</button>
@@ -128,15 +152,14 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
   )
 }
 
-const WHERE_ICON: Record<Where, IconName> = { local: 'laptop', remote: 'server', gcp: 'cloud', aws: 'cloud', railway: 'train', cloud: 'database' }
+const WHERE_ICON: Record<Where, IconName> = { local: 'laptop', remote: 'server', gcp: 'cloud', aws: 'cloud', railway: 'train' }
 
 const WHERE: Record<Where, { title: string; blurb: string }> = {
   local: { title: 'This computer', blurb: 'One click with Docker. Teammates on the same network can join if you allow it. Best for trying it out.' },
   remote: { title: 'Your remote computer', blurb: 'A Mac or Linux machine you reach over SSH, with Docker. Everything is stored there; AgentDeck connects through an encrypted tunnel.' },
   gcp: { title: 'Google Cloud', blurb: 'Cloud Run + Cloud SQL in your project. HTTPS, reachable from anywhere. A few dollars a month.' },
   aws: { title: 'AWS', blurb: 'ECS + RDS behind CloudFront in your account. HTTPS, reachable from anywhere. Around $30 a month.' },
-  railway: { title: 'Railway', blurb: 'Server + Postgres in a Railway project, HTTPS. Fastest cloud setup; usage-based, about $5 a month.' },
-  cloud: { title: 'Supabase', blurb: 'Free tier. No servers to run; everyone shares one project key.' }
+  railway: { title: 'Railway', blurb: 'Server + Postgres in a Railway project, HTTPS. Fastest cloud setup; usage-based, about $5 a month.' }
 }
 
 function Create({ user, where, onPick, onDone }: { user: string; where?: Where; onPick: (w: Where) => void; onDone: () => void }) {
@@ -170,7 +193,6 @@ function Create({ user, where, onPick, onDone }: { user: string; where?: Where; 
       {where === 'local' && <CreateLocal user={user} pre={pre} onDone={onDone} />}
       {where === 'remote' && <CreateRemote user={user} onDone={onDone} />}
       {(where === 'gcp' || where === 'aws' || where === 'railway') && <CreateCloud where={where} pre={pre} dir={dir} user={user} onDone={onDone} />}
-      {where === 'cloud' && <CreateSupabase dir={dir} user={user} onDone={onDone} />}
     </>
   )
 }
@@ -215,13 +237,13 @@ function CreateRemote({ user, onDone }: { user: string; onDone: () => void }) {
         <code>ssh {host.trim() || 'user@host'}</code> works in a terminal without a password.
       </p>
       <label>SSH host</label>
-      <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="me@studio.local, or a Host from ~/.ssh/config" autoFocus />
+      <input aria-label="SSH host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="me@studio.local, or a Host from ~/.ssh/config" autoFocus />
       <label>SSH port (optional)</label>
-      <input value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} placeholder="22" inputMode="numeric" />
+      <input aria-label="SSH port (optional)" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} placeholder="22" inputMode="numeric" />
       <label>Team name</label>
-      <input value={team} onChange={(e) => setTeam(e.target.value)} />
+      <input aria-label="Team name" value={team} onChange={(e) => setTeam(e.target.value)} />
       <label>Your name</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} />
       {busy && step && (
         <p className="muted" role="status">
           {step}…
@@ -259,9 +281,9 @@ function CreateLocal({ user, pre, onDone }: { user: string; pre: Prerequisites |
       <Check ok={pre?.docker} label="Docker installed" fix="Install Docker Desktop from docker.com, then open it" />
       <Check ok={pre?.dockerRunning} label="Docker running" fix="Open Docker Desktop and wait until it is running" />
       <label>Team name</label>
-      <input value={team} onChange={(e) => setTeam(e.target.value)} />
+      <input aria-label="Team name" value={team} onChange={(e) => setTeam(e.target.value)} />
       <label>Your name</label>
-      <input value={name} onChange={(e) => setName(e.target.value)} />
+      <input aria-label="Your name" value={name} onChange={(e) => setName(e.target.value)} />
       <label className="check-row">
         <input type="checkbox" checked={lan} onChange={(e) => setLan(e.target.checked)} />
         <span>
@@ -340,33 +362,12 @@ function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' |
       {where === 'gcp' && (
         <>
           <label>Google Cloud project id (with billing on)</label>
-          <input value={project} onChange={(e) => setProject(e.target.value.trim())} placeholder="my-project-123" />
+          <input aria-label="Google Cloud project id (with billing on)" value={project} onChange={(e) => setProject(e.target.value.trim())} placeholder="my-project-123" />
         </>
       )}
       <Copy text={cmd} />
       <h3>3. Paste the invite code it prints at the end</h3>
       <Join user={user} onJoined={onDone} />
-    </>
-  )
-}
-
-function CreateSupabase({ dir, user, onDone }: { dir: string; user: string; onDone: () => void }) {
-  return (
-    <>
-      <ol className="steps">
-        <li>
-          Create a free project at <code>supabase.com/dashboard</code>.
-        </li>
-        <li>
-          In its <strong>SQL Editor</strong>, run the contents of this file:
-          <Copy text={`${dir}/supabase/schema.sql`} />
-        </li>
-        <li>
-          In <strong>Project Settings → API</strong>, copy the project URL and the <code>anon</code> key, and enter them
-          below. Then use "Share invite code" to bring people in.
-        </li>
-      </ol>
-      <Manual config={{ backend: 'cloud', user }} onSaved={onDone} fixed />
     </>
   )
 }
@@ -411,11 +412,11 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
         </>
       )}
       <label>Your name</label>
-      <input value={config.user} onChange={(e) => set({ user: e.target.value })} />
+      <input aria-label="Your name" value={config.user} onChange={(e) => set({ user: e.target.value })} />
       <label>{config.backend === 'cloud' ? 'Project URL' : 'Server URL'}</label>
-      <input value={config.url ?? ''} onChange={(e) => set({ url: e.target.value.trim() })} placeholder={config.backend === 'cloud' ? 'https://xyz.supabase.co' : 'https://…'} />
+      <input aria-label={config.backend === 'cloud' ? 'Project URL' : 'Server URL'} value={config.url ?? ''} onChange={(e) => set({ url: e.target.value.trim() })} placeholder={config.backend === 'cloud' ? 'https://xyz.supabase.co' : 'https://…'} />
       <label>{config.backend === 'cloud' ? 'anon key' : 'Token'}</label>
-      <input type="password" value={config.token ?? ''} onChange={(e) => set({ token: e.target.value.trim() })} />
+      <input aria-label={config.backend === 'cloud' ? 'anon key' : 'Token'} type="password" value={config.token ?? ''} onChange={(e) => set({ token: e.target.value.trim() })} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
         <button className="primary" disabled={busy || !config.user.trim() || !config.url || !config.token}>
@@ -454,11 +455,20 @@ function Board({ teamId }: { teamId: string }) {
 
 const HOST_MEMBERS = 'People are added and removed in the service that hosts this team, not here.'
 
-function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }) {
+type Section = 'now' | 'people' | 'rules' | 'setup'
+const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
+  { id: 'now', label: 'Now', icon: 'clock' },
+  { id: 'people', label: 'People', icon: 'users' },
+  { id: 'rules', label: 'Sharing rules', icon: 'check' },
+  { id: 'setup', label: 'Connect and data', icon: 'link' }
+]
+
+function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: Section; teams: TeamSummary[]; team: TeamSummary; onPick: (s: Screen) => void; onLeave: () => void; onClose: () => void }) {
+  const [section, setSection] = useState<Section>(start ?? 'now')
   const [info, setInfo] = useState<TeamInfo | null>(null)
   const [members, setMembers] = useState<Member[]>([])
   const [invitee, setInvitee] = useState('')
-  const [code, setCode] = useState('')
+  const [invited, setInvited] = useState<{ name: string; code: string } | null>(null)
   const [error, setError] = useState('')
   /** What is waiting for a yes: leaving the team, a role change or removing someone. */
   const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | null>(null)
@@ -469,10 +479,10 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
     })
   }
   useEffect(load, [team.id])
-  const invite = async () => {
+  const give = async (name: string, make: () => Promise<string>) => {
     setError('')
     try {
-      setCode(await window.api.inviteMember(team.id, invitee.trim()))
+      setInvited({ name, code: await make() })
       setInvitee('')
       load()
     } catch (e) {
@@ -481,112 +491,164 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
   }
   const leave = async () => {
     await window.api.leaveTeam(team.id)
+    setAsking(null)
     onLeave()
   }
   const isSupabase = team.backend === 'cloud'
+  const admin = info?.role === 'admin'
+  const canInvite = admin && !info.hostMembers
+  const hasRules = !!info && !isSupabase && team.backend !== 'local'
+  const rotating = !!info?.features?.includes('sessions')
+  const sections = SECTIONS.filter((x) => x.id !== 'rules' || hasRules)
+  const code = invited && (
+    <div className="invite">
+      <p>
+        {invited.name ? `Code for ${invited.name}. ` : ''}Send it privately{isSupabase || !rotating ? ' (it works as their password)' : ': it works once, and for one hour unless your server says otherwise'}. In AgentDeck they
+        choose Team → Add a team → Join a team.
+      </p>
+      <Copy text={invited.code} />
+      {plainHttp(invited.code) && (
+        <p className="warn">
+          This team server uses plain HTTP, so the code and everything your team shares cross the network unencrypted. Share it
+          only on a network you trust; for anything else, use a cloud option (HTTPS).
+        </p>
+      )}
+    </div>
+  )
 
   return (
     <>
-      <h2>{info?.team ?? team.name}</h2>
-      <p className="muted">
-        {KIND_LABEL[team.backend]} · you are <strong>{team.user}</strong>
-        {info?.role === 'admin' && (info.owner ? ' (creator and admin)' : ' (admin)')} ·{' '}
-        {team.ok ? 'connected' : <span className="warn">offline: {team.error}</span>}
-        {!!team.pending && ` · ${team.pending} lesson(s) waiting to upload${team.pendingReason ? ` (${team.pendingReason})` : ''}`}
-      </p>
-
-      {info?.role === 'admin' && !info.hostMembers && (
-        <>
-          <h3>
-            <Icon name="invite" size={15} />
-            Invite someone
-          </h3>
-          <form className="row" onSubmit={(e) => (e.preventDefault(), void invite())}>
-            <input value={invitee} onChange={(e) => setInvitee(e.target.value)} placeholder="Their name" />
-            <button className="primary" disabled={!invitee.trim()}>Create invite</button>
-          </form>
-          {code && (
-            <div className="invite">
-              <p>Send this code to them privately (it works as their password). In AgentDeck they choose Team → Add a team → Join a team.</p>
-              <Copy text={code} />
-              {plainHttp(code) && (
-                <p className="warn">
-                  This team server uses plain HTTP, so the code and everything your team shares cross the network unencrypted. Share it
-                  only on a network you trust; for anything else, use a cloud option (HTTPS).
-                </p>
-              )}
-            </div>
+      <nav className="team-nav" aria-label="Teams and sections">
+        {teams.map((t) => (
+          <button key={t.id} className="team-pick" aria-current={t.id === team.id || undefined} onClick={() => onPick({ name: 'team', id: t.id })}>
+            <span className={`dot ${t.ok ? 'running static' : 'waiting'}`} />
+            <span>{t.name}</span>
+          </button>
+        ))}
+        <hr />
+        {sections.map((x) => (
+          <button key={x.id} aria-pressed={section === x.id} onClick={() => setSection(x.id)}>
+            <Icon name={x.icon} size={15} />
+            {x.label}
+          </button>
+        ))}
+        <button className="team-add" onClick={() => onPick({ name: 'add' })}>
+          <Icon name="plus" size={15} />
+          Add a team
+        </button>
+      </nav>
+      <div className="team-main">
+        <header className="team-head">
+          <div>
+            <h2>{info?.team ?? team.name}</h2>
+            <p className="muted">
+              {KIND_LABEL[team.backend]} · you are <strong>{team.user}</strong>
+              {admin && (info.owner ? ' (creator and admin)' : ' (admin)')} · {team.ok ? 'connected' : <span className="warn">offline: {team.error}</span>}
+              {!!team.pending && ` · ${team.pending} lesson(s) waiting to upload${team.pendingReason ? ` (${team.pendingReason})` : ''}`}
+            </p>
+          </div>
+          {(canInvite || isSupabase) && (
+            <button className="primary" onClick={() => setSection('people')}>
+              <Icon name="invite" size={14} />
+              Invite
+            </button>
           )}
-          {error && <div className="error">{error}</div>}
-        </>
-      )}
+          <button onClick={onClose}>Close</button>
+        </header>
 
-      {info?.role === 'admin' && (
-        <>
-          <h3>
-            <Icon name="users" size={15} />
-            Members
-          </h3>
-          {info.hostMembers && <p className="muted">{HOST_MEMBERS}</p>}
-          {!info.hostMembers && members.every((m) => m.revoked) && <p className="muted">Nobody yet. Invite your first teammate above.</p>}
-          {members.filter((m) => !m.revoked).map((m) => (
-            <div key={m.id} className="member">
-              <span>
-                {m.name}
-                {m.role === 'admin' && <span className="badge">Admin</span>}
-              </span>
-              <span className="muted">since {m.createdAt.slice(0, 10)}</span>
-              {info.owner && !info.hostMembers && (
-                <button
-                  title={m.role === 'admin' ? `${m.name} goes back to being a member` : `${m.name} can then invite and remove members and approve what the team shares`}
-                  onClick={() => setAsking({ kind: 'role', m })}
-                >
-                  {m.role === 'admin' ? 'Remove admin' : 'Make admin'}
-                </button>
-              )}
-              {(info.owner || m.role !== 'admin') && !info.hostMembers && (
-                <button
-                  className="danger"
-                  onClick={() => setAsking({ kind: 'remove', m })}
-                >
-                  Remove
-                </button>
-              )}
+        {info && !isSupabase && team.backend !== 'local' && !info.features?.includes('claims') && (
+          <p className="warn" role="status">This team's server is older than the app: ticket claims, work history and old versions need it updated. Re-run its setup or deploy script.</p>
+        )}
+
+        {section === 'now' && (
+          <>
+            <TeamNow teamId={team.id} />
+            {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
+            {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
+          </>
+        )}
+
+        {section === 'people' && (
+          <>
+            {canInvite && (
+              <>
+                <h3>Invite someone</h3>
+                <form className="row" onSubmit={(e) => (e.preventDefault(), void give(invitee.trim(), () => window.api.inviteMember(team.id, invitee.trim())))}>
+                  <input autoFocus aria-label="Their name" value={invitee} onChange={(e) => setInvitee(e.target.value)} placeholder="Their name" />
+                  <button className="primary" disabled={!invitee.trim()}>Create invite</button>
+                </form>
+                {!rotating && <p className="warn">This team's server makes invite codes that never expire. Update it to get one-time codes.</p>}
+              </>
+            )}
+            {isSupabase && (
+              <>
+                <h3>Invite someone</h3>
+                <p className="muted">Supabase teams share one key, so everyone gets the same code. To remove someone, rotate the key in Supabase.</p>
+                {!invited && <button onClick={() => void window.api.shareCode(team.id).then((c) => setInvited({ name: '', code: c }))}>Show invite code</button>}
+              </>
+            )}
+            {code}
+            {error && <div className="error">{error}</div>}
+            {admin && (
+              <>
+                <h3>Members</h3>
+                {info.hostMembers && <p className="muted">{HOST_MEMBERS}</p>}
+                {!info.hostMembers && members.every((m) => m.revoked) && <p className="muted">Nobody yet. Invite your first teammate above.</p>}
+                {members.filter((m) => !m.revoked).map((m) => (
+                  <div key={m.id} className="member">
+                    <span>
+                      {m.name}
+                      {m.role === 'admin' && <span className="badge">Admin</span>}
+                    </span>
+                    <span className="muted">
+                      {m.inviteExpires ? (Date.parse(m.inviteExpires) > Date.now() ? 'Invite not used yet' : 'Invite expired') : `since ${m.createdAt.slice(0, 10)}`}
+                    </span>
+                    {!info.hostMembers && (info.owner || m.role !== 'admin') && (
+                      <details className="member-menu" onKeyDown={(e) => e.key === 'Escape' && e.currentTarget.open && (e.preventDefault(), (e.currentTarget.open = false))}>
+                        <summary aria-label={`Actions for ${m.name}`}>⋯</summary>
+                        <div onClick={(e) => e.currentTarget.closest('details')!.removeAttribute('open')}>
+                          {rotating && (info.owner || m.neverJoined) && (
+                            <button title="A new one-time code: for a new computer, or a sign-in that ran out" onClick={() => void give(m.name, () => window.api.reinviteMember(team.id, m.id))}>
+                              New code
+                            </button>
+                          )}
+                          {info.owner && (
+                            <button
+                              title={m.role === 'admin' ? `${m.name} goes back to being a member` : `${m.name} can then invite and remove members and approve what the team shares`}
+                              onClick={() => setAsking({ kind: 'role', m })}
+                            >
+                              {m.role === 'admin' ? 'Remove admin' : 'Make admin'}
+                            </button>
+                          )}
+                          <button className="danger" onClick={() => setAsking({ kind: 'remove', m })}>Remove</button>
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+            {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
+          </>
+        )}
+
+        {section === 'rules' && hasRules && (
+          <>
+            <RepoLock teamId={team.id} admin={!!admin} />
+            <ReviewPolicy teamId={team.id} owner={!!info.owner} current={info.reviewBy ?? 'admin'} second={info.secondPerson} />
+          </>
+        )}
+
+        {section === 'setup' && (
+          <>
+            <ConnectAgent teamId={team.id} />
+            {admin && info.features?.includes('versions') && <OldVersions teamId={team.id} />}
+            {admin && !isSupabase && team.backend !== 'local' && <ExportActivity teamId={team.id} />}
+            <div className="row danger-zone">
+              <button className="danger" onClick={() => setAsking({ kind: 'leave' })}><Icon name="leave" size={14} />Leave team</button>
             </div>
-          ))}
-        </>
-      )}
-
-      {isSupabase && (
-        <>
-          <h3>
-            <Icon name="invite" size={15} />
-            Invite someone
-          </h3>
-          <p className="muted">Supabase teams share one key, so everyone gets the same code. To remove someone, rotate the key in Supabase.</p>
-          {code ? <Copy text={code} /> : <button onClick={() => void window.api.shareCode(team.id).then(setCode)}>Show invite code</button>}
-        </>
-      )}
-
-      {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
-
-      {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
-      {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
-
-      {info && !isSupabase && team.backend !== 'local' && <RepoLock teamId={team.id} admin={info.role === 'admin'} />}
-
-      {info && !isSupabase && team.backend !== 'local' && <ReviewPolicy teamId={team.id} owner={!!info.owner} current={info.reviewBy ?? 'admin'} second={info.secondPerson} />}
-
-      {info && !isSupabase && team.backend !== 'local' && !info.features?.includes('claims') && (
-        <p className="warn" role="status">This team's server is older than the app: ticket claims, work history and old versions need it updated. Re-run its setup or deploy script.</p>
-      )}
-
-      {info?.role === 'admin' && info.features?.includes('versions') && <OldVersions teamId={team.id} />}
-
-      <ConnectAgent teamId={team.id} />
-
-      <div className="row danger-zone">
-        <button className="danger" onClick={() => setAsking({ kind: 'leave' })}><Icon name="leave" size={14} />Leave team</button>
+          </>
+        )}
       </div>
 
       {asking?.kind === 'leave' && (
@@ -646,12 +708,80 @@ function Connected({ team, onLeave }: { team: TeamSummary; onLeave: () => void }
   )
 }
 
+/** Who is working in this team right now, and what its people asked of you. */
+function TeamNow({ teamId }: { teamId: string }) {
+  const [live, setLive] = useState<Presence[] | null>(null)
+  const [asks, setAsks] = useState<ReviewAsk[]>([])
+  useEffect(() => {
+    let alive = true
+    const load = () => {
+      void window.api.teamPresence().then((p) => alive && setLive(p.filter((x) => x.teamId === teamId))).catch(() => alive && setLive([]))
+      void window.api.reviewAsks().then((a) => alive && setAsks(a.filter((x) => x.teamId === teamId))).catch(() => {})
+    }
+    load()
+    const t = setInterval(load, 15_000)
+    return () => {
+      alive = false
+      clearInterval(t)
+    }
+  }, [teamId])
+  return (
+    <>
+      {asks.length > 0 && (
+        <>
+          <h3>Reviews asked of you</h3>
+          {asks.map((a) => (
+            <div key={a.id} className="member">
+              <a href={a.pr} target="_blank" rel="noreferrer">{a.title}</a>
+              <span className="muted">{a.from}</span>
+              <button onClick={() => (setAsks((l) => l.filter((x) => x !== a)), void window.api.reviewDone(a.teamId, a.id))}>Done</button>
+            </div>
+          ))}
+        </>
+      )}
+      <h3>Working right now</h3>
+      {live && !live.length && <p className="muted">No teammate has a session running. Theirs show here while they work.</p>}
+      {live?.map((p) => (
+        <div key={p.id} className="member">
+          <span>
+            {p.user}
+            <span className="muted team-doing">{p.repo.split('/').pop()} · {p.title}</span>
+          </span>
+          <span className="muted">{p.status === 'waiting' ? 'Waiting' : p.status === 'running' ? 'Working' : 'Stopped'}</span>
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** Commands that connect any MCP-capable agent (cloud sessions, CI, other machines) to this team's memory. */
 /**
  * The repositories a team accepts. Once the admin lists one, the team server refuses sessions, lessons and tools from
  * any other, so a private repository cannot reach this team by a wrong click.
  */
 /** What newer approvals replaced, to read or bring back. */
+export function ExportActivity({ teamId }: { teamId: string }) {
+  const [said, setSaid] = useState('')
+  return (
+    <>
+      <h3>Activity record</h3>
+      <p className="muted">Who started and finished what, pull requests and lesson decisions, as a CSV file for an audit. It lists events and ranks nobody.</p>
+      <button
+        className="fit"
+        onClick={() =>
+          void window.api.exportActivity(teamId).then(
+            (file) => setSaid(file ? `Saved to ${file}` : ''),
+            (e: Error) => setSaid(e.message)
+          )
+        }
+      >
+        Export activity…
+      </button>
+      {said && <p className="muted" role="status">{said}</p>}
+    </>
+  )
+}
+
 function OldVersions({ teamId }: { teamId: string }) {
   const [versions, setVersions] = useState<OldVersion[]>([])
   const [error, setError] = useState('')

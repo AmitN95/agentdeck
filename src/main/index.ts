@@ -1,8 +1,10 @@
 import { writeWebSetup } from './webagent'
+import { safeServer, signIn } from './team/signin'
+import type { ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
-import { AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
+import { sharedTitle, AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
 import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
@@ -46,6 +48,7 @@ import { agentItems, sessionItems, sessionMenuKey, type SessionMenuActions, type
 import { installMenu } from './menu'
 import { BackupScheduler, readBackupFile, setAgentSource, setProfileSource, setSkillSource, setToolSource, apply as applyImport, collect, count, incomplete, preview, review, snapshot, stamp, writePrivate } from './backup'
 import { writeBackup, type BackupSkill } from '../shared/lessons'
+import { pingText, sendPing } from './ping'
 import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note } from './notify'
 import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
@@ -469,6 +472,11 @@ sessions.on('sessions', (list) => {
   tray.update(list)
   refreshMenu()
 })
+/** Addresses that come from GitHub, Linear or a teammate are handed to the system only when they are web pages. */
+function openWeb(url: string): void {
+  if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+}
+
 /**
  * Desktop notifications, while AgentDeck is not the app in front (hidden in the menu bar counts). The OS decides the
  * rest: Do Not Disturb / Focus, and whether AgentDeck may notify at all. A click opens what the note is about.
@@ -486,7 +494,17 @@ sessions.on('branch', (s: Session, prev: BranchState | undefined, now: BranchSta
   const note = prNote(s, prev, now)
   if (note) notify(note)
 })
+/** Your phone, when you are not looking and have asked for it; once a minute per session at most. */
+const pinged = new Map<string, number>()
+function phonePing(s: Session): void {
+  const text = pingText(s)
+  if (!settings.phonePingUrl || !text || quitting || (win?.isVisible() && win.isFocused()) || Date.now() - (pinged.get(s.id) ?? 0) < 60_000) return
+  pinged.set(s.id, Date.now())
+  void sendPing(settings.phonePingUrl, text).then((why) => why && console.warn(`Phone ping: ${why}`))
+}
+ipcMain.handle('ping:test', () => sendPing(settings.phonePingUrl, 'AgentDeck: this is a test. You will hear from it like this when a session needs you.'))
 sessions.on('attention', (s: Session, why: 'waiting' | 'exited') => {
+  phonePing(s)
   notify(sessionNote(s, why))
   if (why === 'exited') scanTools()
 })
@@ -780,7 +798,14 @@ async function approvedShared(): Promise<Snapshot['shared']> {
   return out
 }
 
+/** Review requests already announced in this run. */
+const askedSeen = new Set<string>()
 async function watchTeam(): Promise<void> {
+  for (const a of await reviewAsks().catch(() => [])) {
+    if (askedSeen.has(a.id)) continue
+    askedSeen.add(a.id)
+    notify({ kind: 'team', title: `${a.from} asks you to review`, body: `${a.repo.split('/').pop()} · ${a.teamName}. It is on the Overview.`, command: { type: 'overview' } })
+  }
   try {
     const [teammates, lessons, shared] = await Promise.all([teams.presence(), sessions.teamLessons(), approvedShared()])
     await sessions.updateNews(lessons)
@@ -803,6 +828,14 @@ const backups = new BackupScheduler(
 )
 setInterval(() => void backups.tick(settings), 60 * 60 * 1000)
 const parent = () => (win && !win.isDestroyed() ? win : undefined)
+ipcMain.handle('team:export-activity', async (_e, id: string) => {
+  const csv = await teams.get(id).activityExport()
+  const opts = { title: 'Export team activity', defaultPath: `agentdeck-activity-${stamp()}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] }
+  const res = await (parent() ? dialog.showSaveDialog(parent()!, opts) : dialog.showSaveDialog(opts))
+  if (res.canceled || !res.filePath) return null
+  writePrivate(res.filePath, csv)
+  return res.filePath
+})
 ipcMain.handle('lessons:export', async () => {
   const opts = { title: 'Export lessons', defaultPath: `agentdeck-lessons-${stamp()}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] }
   const res = await (parent() ? dialog.showSaveDialog(parent()!, opts) : dialog.showSaveDialog(opts))
@@ -1092,9 +1125,15 @@ ipcMain.handle('tools:remove', (_e, id: string) => finder.remove(String(id)))
 ipcMain.handle('team:list', () => teams.view())
 ipcMain.handle('team:add', async (_e, config) => (await teams.add(config), teamsChanged()))
 ipcMain.handle('team:join', async (_e, code: string, user: string) => (await teams.join(code, user), teamsChanged()))
+ipcMain.handle('team:sso', async (_e, server: string) => {
+  const got = await signIn(server, (url) => shell.openExternal(url))
+  await teams.add({ backend: 'selfhosted', url: safeServer(server), token: got.token, refreshToken: got.refreshToken, expiresAt: got.expiresIn ? Date.now() + got.expiresIn * 1000 : undefined, team: got.team, user: got.name })
+  return teamsChanged()
+})
 ipcMain.handle('team:leave', async (_e, id: string) => {
   // The team's lessons disappear from this computer: keep a private copy first (Settings → Lessons → Import restores it).
   if (teams.has(id) && id !== 'personal') await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch(() => undefined)
+  if (teams.has(id) && id !== 'personal') await teams.get(id).signOut()
   teams.leave(id)
   if (id !== 'personal') initialContext.forget(id)
   return teamsChanged()
@@ -1135,11 +1174,37 @@ ipcMain.handle('context:preview', async (_e, teamId: string, repo: string) => {
 setInterval(() => void Promise.all(teams.all().map((t) => initialContext.sync(t))).catch(() => undefined), 10 * 60_000)
 
 ipcMain.handle('team:info', (_e, id: string) => teams.get(id).info().catch(() => null))
+/** Requests for review, on every team that can carry them. A team that does not answer is left out. */
+async function reviewAsks(): Promise<ReviewAsk[]> {
+  const lists = await Promise.all(
+    teams.all().map(async (t) => {
+      const server = await t.reviewing().catch(() => null)
+      const list = (await server?.reviewAsks().catch(() => [])) ?? []
+      return list.map((a) => ({ ...a, teamId: t.id, teamName: t.name }))
+    })
+  )
+  return lists.flat()
+}
+async function reviewServer(sessionId: string) {
+  const s = sessions.list().find((x) => x.id === sessionId)
+  const server = s && (await teams.get(s.teamId).reviewing())
+  if (!s || !server) throw new Error('This team’s server cannot carry review requests yet: update it by re-running its setup or deploy script.')
+  return { s, server }
+}
+ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
+ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
+  const { s, server } = await reviewServer(id)
+  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+})
+ipcMain.handle('asks:list', () => reviewAsks())
+ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))
 ipcMain.handle('team:members', (_e, id: string) => teams.get(id).members())
 ipcMain.handle('team:repos', (_e, id: string) => teams.get(id).refreshRules(0))
 ipcMain.handle('team:repos:add', (_e, id: string, pattern: string) => teams.get(id).addRepoRule(String(pattern).slice(0, 300)))
 ipcMain.handle('team:repos:remove', (_e, id: string, pattern: string) => teams.get(id).removeRepoRule(String(pattern).slice(0, 300)))
 ipcMain.handle('team:invite', (_e, id: string, name: string) => teams.get(id).invite(name))
+ipcMain.handle('team:reinvite', (_e, id: string, memberId: string) => teams.get(id).reinvite(String(memberId)))
 ipcMain.handle('team:revoke', (_e, id: string, memberId: string) => teams.get(id).revoke(memberId))
 ipcMain.handle('team:role', (_e, id: string, memberId: string, role: string) =>
   teams.get(id).setRole(String(memberId), role === 'admin' ? 'admin' : 'member')
@@ -1185,6 +1250,10 @@ ipcMain.handle('sessions:sendNews', (_e, id: string) => sessions.sendNews(id))
 ipcMain.handle('sessions:remoteControl', (_e, id: string, on: boolean) => sessions.setRemoteControl(id, on === true))
 ipcMain.handle('sessions:dismissNews', (_e, id: string) => sessions.dismissNews(id))
 ipcMain.handle('sessions:cancelNews', (_e, id: string) => sessions.cancelNews(id))
+ipcMain.handle('sessions:sendReview', (_e, id: string, comments: unknown) => sessions.sendReview(id, comments))
+ipcMain.handle('sessions:cancelReview', (_e, id: string) => sessions.cancelReview(id))
+ipcMain.handle('sessions:discard', (_e, id: string, path: string) => sessions.discard(id, String(path)))
+ipcMain.handle('sessions:undoDiscard', (_e, id: string) => sessions.undoDiscard(id))
 ipcMain.handle('sessions:create', async (_e, input: NewSessionInput) => {
   const s = await createSession(input)
   projects.remember(s.repo)
@@ -1305,10 +1374,10 @@ function sessionActions(s: Session): SessionMenuActions {
       void openPr(s)
         .then((r) => {
           if (r.how !== 'compare') sessions.setPr(id, r.url)
-          void shell.openExternal(r.url)
+          openWeb(r.url)
         })
         .catch(fail),
-    ticket: () => void shell.openExternal(s.ticket!.url),
+    ticket: () => openWeb(s.ticket!.url),
     copyBranch: () => clipboard.writeText(s.branch),
     refresh: () => void sessions.refreshBranch(id).catch(fail),
     folder: () => void shell.openPath(s.worktree),
@@ -1373,7 +1442,7 @@ ipcMain.handle('sessions:pr', async (_e, id: string) => {
   if (!s) throw new Error('No such session')
   const r = await openPr(s)
   if (r.how !== 'compare') sessions.setPr(id, r.url)
-  void shell.openExternal(r.url)
+  openWeb(r.url)
   void sessions.refreshBranch(id).catch(() => undefined)
   return r
 })
@@ -1391,11 +1460,11 @@ async function runNext(id: string): Promise<'done' | 'archived' | 'none'> {
     command({ type: 'session-action', id, action: 'archived' })
     return 'archived'
   }
-  else if (next.kind === 'closed' && s.pr) void shell.openExternal(s.pr)
+  else if (next.kind === 'closed' && s.pr) openWeb(s.pr)
   else if (next.kind === 'open-pr') {
     const r = await openPr(s)
     if (r.how !== 'compare') sessions.setPr(id, r.url)
-    void shell.openExternal(r.url)
+    openWeb(r.url)
     await sessions.refreshBranch(id).catch(() => undefined)
   }
   return 'done'

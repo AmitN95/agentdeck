@@ -146,6 +146,10 @@ input, select, textarea {
   transition: border-color var(--move) var(--ease), box-shadow var(--move) var(--ease), background-color var(--move) var(--ease);
 }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: var(--focus), inset 0 1px 2px rgba(0, 0, 0, 0.18); outline: none; }
+/* Our own arrow: the built-in one sits against the border and gets clipped by the rounded corner. */
+select:not([multiple]):not([size]) { appearance: none; padding-inline-end: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23b4b8c4' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 11px center; text-overflow: ellipsis; }
+select:not([multiple]):not([size]):dir(rtl) { background-position: left 11px center; }
+:root[data-theme='light'] select:not([multiple]):not([size]) { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%234a5468' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E"); }
 kbd { font: 11px system-ui; opacity: 0.6; margin-inline-start: 6px; letter-spacing: 0.02em; }
 .muted { color: var(--muted); }
 .mono { font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 11.5px; }
@@ -767,6 +771,8 @@ h2 > .icon, h3 > .icon { color: var(--muted); }
 
 .tools-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin: 4px 0 14px; }
 .tools-tabs button { white-space: nowrap; }
+.tools-subtabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin: -6px 0 14px; }
+.tools-subtabs button { white-space: nowrap; }
 .tools > .panel, .tools > section, .tools > .review.inline { width: 100%; max-width: 860px; }
 
 /* Cards keep their text at the top left (a button with an icon is otherwise centered) */
@@ -905,6 +911,10 @@ button.news-item:active:not(:disabled) { transform: none; box-shadow: none; }
 .file-list .patch { flex: none; overflow-x: auto; }
 /* First run: what is missing, and how to fix it. */
 .setup-check { margin-top: 22px; text-align: start; }
+.setup-ready { text-align: center; color: var(--green); }
+.setup-check details { margin-bottom: 10px; }
+.setup-check summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; text-align: center; }
+.setup-check > button { display: flex; margin-inline: auto; }
 .setup-check ul { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
 .setup-check li { display: flex; flex-wrap: wrap; gap: 4px 8px; }
 .setup-check li.ok > span:first-child { color: var(--green); }
@@ -992,7 +1002,15 @@ html[data-platform='darwin'] .popout { padding-top: 10px; }
 .queue-bar > :not(.queue-bar-name) { flex: none; white-space: nowrap; }
 legend .optional { margin-inline-start: 6px; }
 .queue-bar .badge { margin: 0; white-space: nowrap; }
-.queue-bar .chev { display: inline-block; color: var(--muted); transform: rotate(-90deg); }
+.queue-bar .chev { display: inline-block; color: var(--muted); transform: rotate(-90deg); transition: transform 220ms var(--ease); }
+/* The panel unfolds upward from its bar, and folds back into it. The negative inset keeps the shadow in view. */
+.queue-pop { animation: unfold 260ms var(--ease); }
+.queue-pop.leaving { animation: unfold 160ms ease-in reverse forwards; pointer-events: none; }
+.bell-panel { animation: unfold 260ms var(--ease); }
+.bell-back.leaving { pointer-events: none; }
+.bell-back.leaving .bell-panel { animation: unfold 160ms ease-in reverse forwards; }
+@keyframes unfold { from { clip-path: inset(100% -60px -60px -60px); opacity: 0; transform: translateY(10px); } 40% { opacity: 1; } to { clip-path: inset(-60px); transform: none; } }
+[data-motion='reduce'] .queue-bar .chev { transition: none; }
 .queue-bar[aria-expanded='true'] .chev { transform: rotate(90deg); }
 /* Solid, and no filter or transform: a dialog opened from inside still covers the whole window. */
 .queue-pop { position: fixed; z-index: 8; margin: 0; width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 140px); overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--r-xl); box-shadow: var(--panel-shadow); -webkit-app-region: no-drag; }
@@ -1280,3 +1298,103 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .connect-steps a { color: var(--accent); }
 .connect-steps + p { margin-top: 12px; }
 .error a { color: inherit; }
+
+/* Review: comments on diff lines, the bar that sends them, and discard */
+.patch .line { display: flex; align-items: flex-start; }
+.patch .line > span:last-child { flex: 1; white-space: pre; }
+.patch .add-comment { flex: none; width: 18px; height: 18px; margin-inline-end: 6px; padding: 0; display: inline-grid; place-items: center; font: 700 12px/1 ui-monospace, Menlo, monospace; border-radius: 4px; user-select: none; }
+.patch button.add-comment { opacity: 0; min-height: 0; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); border: 0; box-shadow: none; }
+.patch .line:hover button.add-comment, .patch button.add-comment:focus-visible { opacity: 1; }
+.comment-box, .comment { position: sticky; left: 0; max-width: 640px; margin: 4px 0 8px 24px; font: 13px/1.45 -apple-system, system-ui, sans-serif; color: var(--text); white-space: normal; }
+.comment-box textarea { width: 100%; resize: vertical; }
+.comment-box .row { margin-top: 6px; gap: 6px; }
+.comment { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.comment span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px 14px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.review-bar code { overflow-wrap: anywhere; }
+.file-row .discard { flex: none; margin-inline-start: auto; opacity: 0.55; }
+.file-row:hover .discard, .file-row .discard:focus-visible { opacity: 1; }
+.commit-bar { flex-wrap: wrap; }
+.commit-bar button { white-space: nowrap; }
+.brand button.badge { flex: none; width: auto; min-width: max-content; padding: 1px 8px; min-height: 0; border: 0; cursor: pointer; font-family: inherit; }
+.brand button.badge:hover { filter: brightness(1.06); }
+
+/* Tools: every tab is the same panel under a title and tabs that stay put */
+.tools { scrollbar-gutter: stable; }
+.tools .dash-head h1 { margin: 0 0 14px; }
+.tools .tools-tabs { margin: 0 0 14px; }
+.tools .tools-subtabs { margin: -4px 0 14px; }
+.tool-page { max-width: 860px; display: flex; flex-direction: column; gap: 14px; animation: fade 180ms ease-out; }
+.tool-page .agents, .tool-page .savers { gap: 14px; }
+.tool-page .panel { flex: none; }
+.tool-page .panel > header { padding: 16px 18px 12px; }
+.tool-page .panel h2 { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.tool-page .panel-body { padding: 0 18px 16px; gap: 10px; }
+.panel-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.panel > header.has-action .panel-actions button { white-space: nowrap; }
+.tool-page .tools-list { margin: 0; }
+.tool-page .tools-empty { padding: 4px 0; }
+.tool-page .tools-foot { margin: 0; }
+.tool-page .modal.review.inline { width: 100%; max-width: none; height: auto; min-height: 0; max-height: none; padding: 16px 18px; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--sheen), rgba(var(--ink), 0.035); box-shadow: inset 0 1px 0 var(--glass-edge), 0 10px 30px -20px rgba(0, 0, 0, 0.5); }
+.tool-page .review.inline > h2 { font-size: 14px; display: flex; align-items: center; gap: 8px; min-height: 30px; margin: 0; }
+.tool-page .review.inline > h2 + p { font-size: 12px; margin: 2px 0 12px; }
+.tool-page .tools-empty { border-top: 1px solid var(--line); padding-top: 14px; }
+.tool-page .tools-empty > .icon { display: none; }
+.tool-page .panel .panel { box-shadow: none; }
+@media (max-width: 1000px) { .tools .tools-tabs button > .icon { display: none; } }
+
+/* One motion for everything that opens and closes: in over 260ms, out over 160ms (see leave.ts). */
+.handoff-pop, .warnings-pop { animation: drop 260ms var(--ease); }
+.modal-bg.ghost { animation: fade 160ms ease-in reverse forwards !important; pointer-events: none; }
+.modal-bg.ghost > .modal { animation: materialize 160ms ease-in reverse forwards !important; }
+.handoff-pop.ghost, .warnings-pop.ghost { animation: drop 160ms ease-in reverse forwards; pointer-events: none; }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+/* Nothing to show looks the same everywhere. */
+.empty-note, .bell-empty { color: var(--muted); font-size: 13px; text-align: center; line-height: 1.5; margin: 0; padding: 18px 16px; text-wrap: balance; }
+
+.away { margin-bottom: 14px; flex: none; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.away-dot { position: absolute; top: 6px; inset-inline-end: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.tabs button:has(.away-dot) { position: relative; }
+
+.lessons-wrap { position: relative; display: inline-flex; }
+.session-stats .lessons-chip { padding: 1px 8px; font-size: 11px; border-radius: 6px; cursor: pointer; }
+.lessons-pop { inset-inline: 0 auto; width: 340px; max-height: 50vh; overflow-y: auto; white-space: normal; text-align: start; }
+.lessons-pop p { margin: 4px 0 8px; }
+.lessons-pop ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lessons-pop li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; font-size: 12.5px; }
+.lessons-pop li .muted { font-size: 11px; }
+
+.asked { display: flex; align-items: center; gap: 8px; }
+.asked a { flex: 1; min-width: 0; text-decoration: none; color: inherit; }
+.asked button { flex: none; }
+
+.modal .dialog-close { position: absolute; top: 18px; inset-inline-end: 22px; margin: 0; }
+.modal.wide:has(> .dialog-close) { position: relative; }
+/* A small window: the floating Overview leaves the session enough room to stay usable. */
+@media (max-width: 1080px) {
+  .overview-panel { width: 300px; }
+  .app.with-panel .split:not(.on) .toolbar, .app.with-panel .split:not(.on) .next-step, .app.with-panel .split:not(.on) .session-stats { padding-inline-end: 308px; }
+  .app.with-panel .split.on, .app.with-panel .main > .dash { padding-inline-end: 308px; }
+}
+.queue-pop:focus { outline: none; }
+
+/* The team window: teams and sections on the left, one section on the right. */
+.modal.wide.team-window { width: min(820px, calc(100vw - 48px)); height: min(600px, calc(100vh - 48px)); padding: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); overflow: hidden; }
+.team-nav { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; border-inline-end: 1px solid var(--line); overflow-y: auto; }
+.team-nav button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; text-align: start; border-color: transparent; background: none; box-shadow: none; flex: none; }
+.team-nav button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-nav button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.team-nav button[aria-current] { border-color: var(--line-strong); font-weight: 600; }
+.team-nav hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.team-nav .team-add { margin-top: auto; }
+.team-main { overflow-y: auto; padding: 18px 22px 22px; min-width: 0; }
+.team-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
+.team-head > div { flex: 1; min-width: 0; }
+.team-head h2 { margin: 0 0 2px; }
+.team-head p { margin: 0; }
+.team-head button { display: flex; align-items: center; gap: 6px; flex: none; }
+.team-doing { display: block; }
+.member-menu { position: relative; justify-self: end; }
+.member-menu summary { list-style: none; cursor: pointer; padding: 2px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.member-menu summary::-webkit-details-marker { display: none; }
+.member-menu > div { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 3; display: flex; flex-direction: column; gap: 4px; min-width: 150px; padding: 6px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--panel-shadow); }
