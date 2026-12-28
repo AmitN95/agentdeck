@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **See what a session was given:** a session with shared lessons shows their number; press it to read them.
 - **Phone ping** (Settings, Notifications; off by default): a short message to your own ntfy or Slack webhook when a session needs you, finishes or stops.
 - **While you were away:** after an hour or more, Overview lists what waits for you, what finished and what failed. A dot on Overview says there is something.
 - **Dialogs and pop-ups close as smoothly as they open,** and empty lists all look the same.

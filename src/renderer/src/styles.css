@@ -1355,3 +1355,11 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .away { margin-bottom: 14px; flex: none; border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .away-dot { position: absolute; top: 6px; inset-inline-end: 10px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .tabs button:has(.away-dot) { position: relative; }
+
+.lessons-wrap { position: relative; display: inline-flex; }
+.session-stats .lessons-chip { padding: 1px 8px; font-size: 11px; border-radius: 6px; cursor: pointer; }
+.lessons-pop { inset-inline: 0 auto; width: 340px; max-height: 50vh; overflow-y: auto; white-space: normal; text-align: start; }
+.lessons-pop p { margin: 4px 0 8px; }
+.lessons-pop ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.lessons-pop li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; font-size: 12.5px; }
+.lessons-pop li .muted { font-size: 11px; }
