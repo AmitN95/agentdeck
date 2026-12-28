@@ -489,7 +489,7 @@ export function App() {
       <Resizer width={sideWidth} onWidth={setSideWidth} />
       <main className="main">
         {view === 'overview' ? (
-          <Dashboard away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+          <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
@@ -538,7 +538,7 @@ export function App() {
               <Icon name="close" size={14} />
             </button>
           </div>
-          <Dashboard away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+          <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         </aside>
       )}
       {(showTeam || teamSettingsId) && (

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One “Needs you” list for all your teams:** work plans waiting for your answer are listed with your waiting sessions, each with its team.
 - **Ask a teammate to review** a session's pull request (self-hosted team servers; update the server). It appears on their Overview with a notification.
 - **See what a session was given:** a session with shared lessons shows their number; press it to read them.
 - **Phone ping** (Settings, Notifications; off by default): a short message to your own ntfy or Slack webhook when a session needs you, finishes or stops.

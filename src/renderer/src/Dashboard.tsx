@@ -1,4 +1,5 @@
 import { Queue } from './Queue'
+import { isAsked, type TeamQueues } from '../../shared/sharedqueue'
 import { AskedOfYou } from './AskedOfYou'
 import { AwayCard } from './Away'
 import { Icon, type IconName } from './Icon'
@@ -17,7 +18,8 @@ export function Dashboard({
   onOpen,
   onTools,
   onReview,
-  away
+  away,
+  onPlan
 }: {
   sessions: Session[]
   teammates: Presence[]
@@ -26,18 +28,21 @@ export function Dashboard({
   onTools?: () => void
   onReview?: () => void
   away?: { since: number | null; done: () => void }
+  onPlan?: (key: string) => void
 }) {
   const [insights, setInsights] = useState<Insights | null>(null)
   const [now, setNow] = useState(Date.now())
   const [ideas, setIdeas] = useState(0)
   const [feed, setFeed] = useState<ActivityEvent[]>([])
   const [chats, setChats] = useState<AtomicChat[]>([])
+  const [plans, setPlans] = useState<TeamQueues[]>([])
   useEffect(() => {
     const load = () => (
       void window.api.insights().then(setInsights),
       void window.api.tools().then((v) => setIdeas(v.suggestions.length)),
       void window.api.activity().then(setFeed),
-      void window.api.atomicChats().then(setChats)
+      void window.api.atomicChats().then(setChats),
+      void window.api.sharedQueues?.().then(setPlans).catch(() => {})
     )
     load()
     const t = setInterval(() => (load(), setNow(Date.now())), 10_000)
@@ -45,6 +50,9 @@ export function Dashboard({
   }, [])
 
   const teamName = (id?: string) => teams?.teams.find((t) => t.id === (id ?? 'personal'))?.name ?? 'Personal'
+  const several = (teams?.teams.length ?? 0) > 1
+  // Work plans any of your teams is waiting for your answer on, next to your own sessions.
+  const invites = plans.flatMap((t) => t.queues.filter((q) => isAsked(q, t.me)).map((q) => ({ key: `${t.teamId}/${q.id}`, name: q.name, team: t.teamName })))
   const waiting = sessions.filter(needsYou).sort((a, b) => (a.statusSince ?? 0) - (b.statusSince ?? 0))
   const running = sessions.filter((s) => s.status === 'running')
   const remote = teammates.filter((t) => t.machine.startsWith('remote'))
@@ -111,8 +119,19 @@ export function Dashboard({
 
       <div className="dash-grid">
         <div className="dash-col">
-          <Panel icon="clock" title="Needs you" note="Sessions waiting for input, longest first">
-            {waiting.length === 0 && <Empty>Nothing is waiting. Your agents are busy or done.</Empty>}
+          <Panel icon="clock" title="Needs you" note={several ? 'From every team you are in, longest first' : 'Sessions waiting for input, longest first'}>
+            {waiting.length + invites.length === 0 && <Empty>Nothing is waiting. Your agents are busy or done.</Empty>}
+            {onPlan &&
+              invites.map((i) => (
+                <button key={i.key} className="row-item" onClick={() => onPlan(i.key)}>
+                  <span className="dot needs-you" />
+                  <span className="row-main">
+                    <strong>{i.name}</strong>
+                    <span className="muted">Work plan waiting for your answer · {i.team}</span>
+                  </span>
+                  <span className="chev">›</span>
+                </button>
+              ))}
             {waiting.map((s) => (
               <button key={s.id} className="row-item" onClick={() => onOpen(s.id)}>
                 <span className="dot needs-you" />
@@ -120,6 +139,7 @@ export function Dashboard({
                   <strong>{s.title}</strong>
                   <span className="muted">
                     {project(s.repoKey)} · {AGENTS[s.agent].label}
+                    {several && ` · ${teamName(s.teamId)}`}
                   </span>
                 </span>
                 <span className="since">{ago(s.statusSince, now)}</span>
