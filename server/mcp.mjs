@@ -7,7 +7,7 @@
 
 import { lessonMeta } from './lessons.mjs'
 import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
-import { oneLine } from './input.mjs'
+import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, verdict } from './review.mjs'
 
@@ -378,7 +378,7 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
       const { token, expiresAt } = await signIns.invite(id, firstJoin)
       // Without PUBLIC_URL, the Host header (set by the platform's proxy) names the server; X-Forwarded-Host is not
       // trusted, since any client can send it.
-      const url = (publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`).replace(/\/+$/, '')
+      const url = noSlash(publicUrl || base || `${headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${headers.host}`)
       const code = 'adk1_' + Buffer.from(JSON.stringify({ u: url, t: token, k: kind, n: teamName })).toString('base64url')
       return ok(
         `Code for ${name} (member_id ${id}). Send privately: it works once, until ${expiresAt}.\nCode: ${code}\nWithout the app: ${url}/connect\nWith AgentDeck: Team → Add a team → Join a team.`,

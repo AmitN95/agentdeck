@@ -46,3 +46,10 @@ export function downloadsAndRuns(content) {
   const lastLine = (part) => part.slice(part.lastIndexOf('\n') + 1)
   return parts.some((part, i) => i > 0 && intoShell.test(part) && /curl|wget/.test(lastLine(parts[i - 1])))
 }
+
+/** An address without its trailing slashes. A loop, not a regular expression: the address can come from a request. */
+export function noSlash(url) {
+  let end = url.length
+  while (end && url[end - 1] === '/') end--
+  return url.slice(0, end)
+}
