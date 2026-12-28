@@ -12,6 +12,7 @@ import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
+import { askRoutes } from './asks.mjs'
 import { badValue, downloadsAndRuns, oneLine, pathsClash, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
@@ -419,6 +420,7 @@ export function teamServer({
   const routes = {
     ...teamBoard.routes,
     ...lessons.routes,
+    ...askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName }),
     // A token to give a remote agent, instead of your own.
     'POST /v1/agent-token': async (req, _url, who) => ({ token: await mint(req, who, AGENT_PREFIX, 'agent') }),
 
@@ -599,7 +601,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {

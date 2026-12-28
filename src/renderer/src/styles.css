@@ -1363,3 +1363,7 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .lessons-pop ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .lessons-pop li { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; font-size: 12.5px; }
 .lessons-pop li .muted { font-size: 11px; }
+
+.asked { display: flex; align-items: center; gap: 8px; }
+.asked a { flex: 1; min-width: 0; text-decoration: none; color: inherit; }
+.asked button { flex: none; }

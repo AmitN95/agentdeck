@@ -1,4 +1,5 @@
 import { useDialog } from './dialog'
+import { AskReview } from './AskReview'
 import { GivenLessons } from './GivenLessons'
 import { useEffect, useState } from 'react'
 import type { Session, SessionChanges, SessionMetrics } from '../../shared/types'
@@ -129,6 +130,7 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
         </span>
       ))}
       <GivenLessons session={session} />
+      <AskReview session={session} />
       {metrics?.model && <span className="stat-item model opt" title={metrics.model}>{shortModel(metrics.model)}</span>}
       {session.agent !== 'shell' && (
         <span className={`handoff-wrap ${metrics?.model ? '' : 'push'}`}>

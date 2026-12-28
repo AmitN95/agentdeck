@@ -135,6 +135,11 @@ export class Team {
     return (await this.server()?.whoami()) ?? null
   }
 
+  /** The team's server, when it can carry requests for review. */
+  async reviewing(): Promise<SelfHostedBackend | null> {
+    return (await this.info())?.features?.includes('review-asks') ? this.server() : null
+  }
+
   async members(): Promise<Member[]> {
     return (await this.server()?.listMembers()) ?? []
   }

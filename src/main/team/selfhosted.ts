@@ -1,4 +1,5 @@
 import type { AgentDef } from '../../shared/agents'
+import type { ReviewAsk, Teammate } from '../../shared/asks'
 import type { ProfileDef } from '../../shared/profiles'
 import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails } from '../../shared/types'
 import type { Person, QueueReply, SharedQueue, SharedQueueDraft } from '../../shared/sharedqueue'
@@ -51,6 +52,22 @@ export class SelfHostedBackend implements TeamBackend {
 
   createMember(name: string): Promise<{ id: string; name: string; token: string }> {
     return this.call('/v1/members', 'POST', { name })
+  }
+
+  teammates(): Promise<Teammate[]> {
+    return this.call('/v1/teammates')
+  }
+
+  async askReview(ask: { to: string; repo: string; pr: string; title: string }): Promise<void> {
+    await this.call('/v1/review-asks', 'POST', ask)
+  }
+
+  reviewAsks(): Promise<Omit<ReviewAsk, 'teamId' | 'teamName'>[]> {
+    return this.call('/v1/review-asks')
+  }
+
+  async reviewDone(id: string): Promise<void> {
+    await this.call('/v1/review-asks/done', 'POST', { id })
   }
 
   listMembers(): Promise<Member[]> {

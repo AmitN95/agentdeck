@@ -285,3 +285,16 @@ alter table work_events add column if not exists reason text;
 -- The model a session uses, when its agent says.
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
+
+-- A person's request that a teammate review a pull request, until one of them closes it.
+create table if not exists review_asks (
+  id         uuid primary key,
+  from_id    text not null,
+  from_name  text not null,
+  to_id      text not null,
+  repo       text not null,
+  url        text not null,
+  title      text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists review_asks_to on review_asks (to_id, created_at);

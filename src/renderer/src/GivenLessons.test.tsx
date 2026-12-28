@@ -24,3 +24,11 @@ it('shows nothing without lessons', async () => {
   await vi.waitFor(() => expect(learnings).toHaveBeenCalled())
   expect(container.textContent).toBe('')
 })
+
+it('closes its list with Escape', async () => {
+  window.api = { learnings: vi.fn(async () => [lesson('1', '2026-01-01', 'One thing')]) } as unknown as typeof window.api
+  render(<GivenLessons session={session} />)
+  fireEvent.click(await screen.findByText('1 lesson'))
+  fireEvent.keyDown(window, { key: 'Escape' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})

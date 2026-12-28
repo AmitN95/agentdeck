@@ -1,8 +1,9 @@
 import { writeWebSetup } from './webagent'
+import type { ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
-import { AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
+import { sharedTitle, AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
 import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
@@ -791,7 +792,14 @@ async function approvedShared(): Promise<Snapshot['shared']> {
   return out
 }
 
+/** Review requests already announced in this run. */
+const askedSeen = new Set<string>()
 async function watchTeam(): Promise<void> {
+  for (const a of await reviewAsks().catch(() => [])) {
+    if (askedSeen.has(a.id)) continue
+    askedSeen.add(a.id)
+    notify({ kind: 'team', title: `${a.from} asks you to review`, body: `${a.repo.split('/').pop()} · ${a.teamName}. It is on the Overview.`, command: { type: 'overview' } })
+  }
   try {
     const [teammates, lessons, shared] = await Promise.all([teams.presence(), sessions.teamLessons(), approvedShared()])
     await sessions.updateNews(lessons)
@@ -1146,6 +1154,31 @@ ipcMain.handle('context:preview', async (_e, teamId: string, repo: string) => {
 setInterval(() => void Promise.all(teams.all().map((t) => initialContext.sync(t))).catch(() => undefined), 10 * 60_000)
 
 ipcMain.handle('team:info', (_e, id: string) => teams.get(id).info().catch(() => null))
+/** Requests for review, on every team that can carry them. A team that does not answer is left out. */
+async function reviewAsks(): Promise<ReviewAsk[]> {
+  const lists = await Promise.all(
+    teams.all().map(async (t) => {
+      const server = await t.reviewing().catch(() => null)
+      const list = (await server?.reviewAsks().catch(() => [])) ?? []
+      return list.map((a) => ({ ...a, teamId: t.id, teamName: t.name }))
+    })
+  )
+  return lists.flat()
+}
+async function reviewServer(sessionId: string) {
+  const s = sessions.list().find((x) => x.id === sessionId)
+  const server = s && (await teams.get(s.teamId).reviewing())
+  if (!s || !server) throw new Error('This team’s server cannot carry review requests yet: update it by re-running its setup or deploy script.')
+  return { s, server }
+}
+ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
+ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
+  const { s, server } = await reviewServer(id)
+  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+})
+ipcMain.handle('asks:list', () => reviewAsks())
+ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))
 ipcMain.handle('team:members', (_e, id: string) => teams.get(id).members())
 ipcMain.handle('team:repos', (_e, id: string) => teams.get(id).refreshRules(0))
 ipcMain.handle('team:repos:add', (_e, id: string, pattern: string) => teams.get(id).addRepoRule(String(pattern).slice(0, 300)))

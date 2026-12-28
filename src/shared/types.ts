@@ -1,3 +1,4 @@
+import type { ReviewAsk, Teammate } from './asks'
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
@@ -973,6 +974,12 @@ export interface Api {
   setSettings(patch: Partial<Settings>): Promise<Settings>
   /** Sends a test message to the phone webhook; '' when it worked, else what went wrong. */
   testPhonePing(): Promise<string>
+  /** Who in this session's team can be asked to review. */
+  teammates(sessionId: string): Promise<Teammate[]>
+  /** Sends the session's pull request and shared title to one teammate. */
+  askReview(sessionId: string, to: string): Promise<void>
+  reviewAsks(): Promise<ReviewAsk[]>
+  reviewDone(teamId: string, id: string): Promise<void>
   onSettings(cb: (s: Settings) => void): () => void
   onCommand(cb: (c: AppCommand) => void): () => void
   /** The bell's list, newest first. */

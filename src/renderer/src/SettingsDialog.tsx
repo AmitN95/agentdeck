@@ -369,7 +369,7 @@ function DiagnosticsRow() {
   )
 }
 
-function PhonePing({ url, set }: { url: string; set: (patch: Partial<Settings>) => void }) {
+export function PhonePing({ url, set }: { url: string; set: (patch: Partial<Settings>) => void }) {
   const [draft, setDraft] = useState(url)
   const [said, setSaid] = useState('')
   const bad = draft.trim() !== '' && !draft.trim().startsWith('https://')

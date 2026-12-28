@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Ask a teammate to review** a session's pull request (self-hosted team servers; update the server). It appears on their Overview with a notification.
 - **See what a session was given:** a session with shared lessons shows their number; press it to read them.
 - **Phone ping** (Settings, Notifications; off by default): a short message to your own ntfy or Slack webhook when a session needs you, finishes or stops.
 - **While you were away:** after an hour or more, Overview lists what waits for you, what finished and what failed. A dot on Overview says there is something.

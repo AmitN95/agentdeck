@@ -1,4 +1,5 @@
 import { Queue } from './Queue'
+import { AskedOfYou } from './AskedOfYou'
 import { AwayCard } from './Away'
 import { Icon, type IconName } from './Icon'
 import { useEffect, useMemo, useState } from 'react'
@@ -68,6 +69,8 @@ export function Dashboard({
       </header>
 
       {away?.since && <AwayCard sessions={sessions} since={away.since} onOpen={onOpen} onDone={away.done} />}
+
+      <AskedOfYou />
 
       {!!insights?.suggested && (
         <div className="review-banner" role="status">
