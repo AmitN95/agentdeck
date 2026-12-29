@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
+- **Security:** fixes weaknesses in 0.17.2 and earlier. Update the app, and re-run your team server's setup or deploy script.
 - **Team help, who is around:** sessions AgentDeck starts now report what their agent can do (names only, still offered
   only once you approve), anybody with a live session counts as online, and lists of helpers show online teammates first.
 - **`condense`** removes its temporary output file when it has shown all of it, and names the ones it keeps unpredictably. `TOOLS.md` now says who accepted what.
