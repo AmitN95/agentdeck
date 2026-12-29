@@ -21,6 +21,7 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **Team tools:** more ways of downloading and running code are refused, such as a shell reading a download directly. The approval screen says the check is a help, not a guarantee.
 - **Fixed:** the messages of an MCP batch run one at a time.
 - **Fixed, where a service decides who is in the team:** the web console no longer offers **Connect**, and a decision an admin writes is under the name the service gives.
+- **Fixed:** Open on an update notification, and Check for Updates in the menu, go straight to Settings → Updates.
 
 ## 0.17.2
 

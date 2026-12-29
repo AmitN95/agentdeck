@@ -140,7 +140,7 @@ export function App() {
         else if (c.type === 'agents') openTools('agents')
         else if (c.type === 'review') openTools('review')
         else if (c.type === 'sessions') setView('sessions')
-        else if (c.type === 'settings') (setSettingsTab(c.tab === 'data' ? 'data' : undefined), setShowSettings(true))
+        else if (c.type === 'settings') (setSettingsTab(c.tab), setShowSettings(true))
         else if (c.type === 'teams') setShowTeam(true)
         else if (c.type === 'add-tasks') (setView('sessions'), setPlan({ repo: '', agent: 'claude', model: '', text: '', solo: true }))
         else if (c.type === 'notifications') window.dispatchEvent(new Event('agentdeck:notifications'))
@@ -272,7 +272,7 @@ export function App() {
   const [linear, setLinear] = useState(false)
   const [browsing, setBrowsing] = useState(false)
   // Which Settings tab to open on, when something sends you there for a reason.
-  const [settingsTab, setSettingsTab] = useState<'connections' | 'data'>()
+  const [settingsTab, setSettingsTab] = useState<'connections' | 'general' | 'data' | 'updates'>()
   const connect = () => (setBrowsing(false), setShowNew(false), setStartOn(null), setSettingsTab('connections'), setShowSettings(true))
   const [startOn, setStartOn] = useState<Ticket | null>(null)
   // Again after Settings closes: that is where Linear is connected.
@@ -477,7 +477,7 @@ export function App() {
             else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
             else if (c.type === 'tools') setView('tools')
             else if (c.type === 'review') openTools('review')
-            else if (c.type === 'settings') (setSettingsTab(c.tab === 'data' ? 'data' : undefined), setShowSettings(true))
+            else if (c.type === 'settings') (setSettingsTab(c.tab), setShowSettings(true))
             else setView('sessions')
           }}
         />

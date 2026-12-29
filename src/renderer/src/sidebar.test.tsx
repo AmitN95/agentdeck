@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AppCommand } from '../../shared/types'
 import { stubApi } from './test/dom'
 
 vi.mock('./terminals', () => ({ disposeTerminal: vi.fn(), getTerminal: vi.fn(), setTerminalTheme: vi.fn() }))
@@ -47,6 +48,16 @@ describe('the sidebar', () => {
     expect(queue()).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Sessions' }))
     expect(queue()).toBeTruthy()
+  })
+
+  it('opens Settings on Updates when an update notice asks for it', async () => {
+    let send: (c: AppCommand) => void = () => {}
+    window.api.onCommand = (cb) => ((send = cb), () => {})
+    window.api.updateStatus = vi.fn(async () => ({ state: 'idle' as const, mode: 'auto' as const, current: '1.0.0' }))
+    window.api.onUpdate = () => () => {}
+    render(<App />)
+    act(() => send({ type: 'settings', tab: 'updates' }))
+    expect(await screen.findByRole('tab', { name: 'Updates', selected: true })).toBeTruthy()
   })
 
   it('stays on the view you are on while you open the queue', async () => {
