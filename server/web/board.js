@@ -601,7 +601,11 @@ let sureForAll = false
 function serverChanged() {
   sureForAll = false
   const change = serverChange()
-  const days = [change.defaults?.historyDays, change.maximums?.historyDays].filter(Boolean)
+  // Only a shorter time than before deletes anything: raising it, or emptying the box, keeps more.
+  const days = ['defaults', 'maximums'].flatMap((kind) => {
+    const next = change[kind]?.historyDays
+    return next && next < (settings.server[kind].historyDays ?? Infinity) ? [next] : []
+  })
   $('server-warning').textContent = days.length ? `Teams can lose activity older than ${Math.min(...days)} days within an hour. This cannot be undone.` : ''
   $('server-warning').hidden = !days.length
   $('save-server').textContent = 'Save for every team'

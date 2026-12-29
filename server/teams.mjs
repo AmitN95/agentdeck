@@ -25,7 +25,7 @@ export const serverRoutes = (server, body, HttpError) => {
       const { slug, name } = await body(req)
       if (typeof slug !== 'string' || !NAME.test(slug)) throw new HttpError(400, 'an address is 2 to 31 lower case letters, digits and dashes, starting with a letter')
       if (typeof name !== 'string' || !name.trim() || name.trim().length > 200) throw new HttpError(400, 'a team needs a name of up to 200 characters')
-      if (!(await server.create(slug, name.trim()))) throw new HttpError(409, 'there is already a team at that address')
+      if (!(await server.create(slug, name.trim()))) throw new HttpError(409, 'that address is taken, or the database still holds data for it')
       return server.describe()
     },
     'POST /v1/server/teams/close': async (req, _url, who) => {
@@ -48,6 +48,15 @@ export const serverRoutes = (server, body, HttpError) => {
         }
       }
       if (!changes.length) throw new HttpError(400, 'nothing to change')
+      const now = await server.describe()
+      const after = { defaults: { ...now.defaults }, maximums: { ...now.maximums } }
+      for (const [key, value] of changes) {
+        const [kind, name] = key.split('.')
+        after[kind][name] = value
+      }
+      for (const [name, standard] of Object.entries(after.defaults)) {
+        if (standard && after.maximums[name] && standard > after.maximums[name]) throw new HttpError(400, `the standard ${name} cannot be above the maximum`)
+      }
       await server.set(changes)
       return server.describe()
     }
@@ -75,10 +84,10 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
   const shared = { ...options, attempts, serverSettings: settings }
 
   /** One team server per team, made the first time it is asked for. */
-  function instance(slug, name) {
+  function instance(slug, name, fresh = false) {
     let made = teams.get(slug)
     if (!made) {
-      made = Promise.resolve(open(slug)).then((storage) => teamServer({ ...shared, pool: storage, teamName: name }))
+      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, pool: storage, teamName: name }))
       made.catch(() => teams.delete(slug))
       teams.set(slug, made)
     }
@@ -93,9 +102,11 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
       const added = await pool.query('insert into server_teams (slug, name) values ($1, $2) on conflict (slug) do nothing', [slug, name])
       if (!added.rowCount) return false
       try {
-        await instance(slug, name)
+        await instance(slug, name, true)
       } catch (e) {
         await pool.query('delete from server_teams where slug = $1', [slug])
+        // Postgres: the schema is there without the team, say after restoring an older backup.
+        if (e.code === '42P06') return false
         throw e
       }
       return true

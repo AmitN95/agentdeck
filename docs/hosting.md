@@ -220,6 +220,11 @@ The environment variables (`MAX_LESSONS_PER_DAY`, `HISTORY_DAYS` and the others)
 
 Closing a team stops its address from answering and keeps its data. Nothing here deletes a team.
 
+**Database.** Each team in use takes up to 2 more connections per server instance, so check the limit of a small
+database before adding many. The server refuses to start a team if `DATABASE_URL` sets its own `options`, or a pooler
+drops them, because the team's schema would be lost. An address whose schema is still in the database, say after
+restoring an older backup, cannot be used for a new team.
+
 **Only the first team** has single sign-on, the Slack digest and the webhook, because each is one environment setting.
 Failed sign-ins are counted for the whole server, not per team.
 

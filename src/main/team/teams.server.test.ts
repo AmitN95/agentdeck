@@ -191,6 +191,24 @@ describe('several teams on one server', () => {
     expect(logged).toHaveBeenCalledWith('clean-up of broken:', 'gone')
   })
 
+  it('takes no address whose data is still in the database, and no standard above its maximum', async () => {
+    const asked: boolean[] = []
+    const s = server({
+      open: async (_slug: string, { fresh }: { fresh: boolean }) => {
+        asked.push(fresh)
+        throw Object.assign(new Error('schema "team_old" already exists'), { code: '42P06' })
+      }
+    })
+    expect((await s.add('old')).status).toBe(409)
+    expect(asked).toEqual([true])
+    expect((await s.call('/v1/server')).body.teams).toEqual([])
+    const set = (body: unknown) => s.call('/v1/server/settings', OWNER, body)
+    expect((await set({ maximums: { lessonsPerDay: 100 } })).status).toBe(200)
+    expect((await set({ defaults: { lessonsPerDay: 101 } })).status).toBe(400)
+    expect((await set({ defaults: { lessonsPerDay: 100 } })).status).toBe(200)
+    expect((await set({ maximums: { lessonsPerDay: 99 } })).status).toBe(400)
+  })
+
   it('does not keep a team whose storage could not be made', async () => {
     let fail = true
     const s = server({ open: async () => (fail ? Promise.reject(new Error('no room')) : d1(openD1())), onError: () => {} })

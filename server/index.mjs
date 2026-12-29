@@ -28,7 +28,7 @@ const oidc = ssoSettings(process.env)
 const team = teamsServer({
   pool,
   // Each further team keeps its own schema, with a few connections of its own.
-  open: (name) => postgres({ url: DATABASE_URL, max: 3, ssl: process.env.DATABASE_SSL, schema: `team_${name.replaceAll('-', '_')}` }),
+  open: (name, { fresh }) => postgres({ url: DATABASE_URL, max: 2, ssl: process.env.DATABASE_SSL, fresh, schema: `team_${name.replaceAll('-', '_')}` }),
   adminTokens,
   oidc,
   life: lifetimes(process.env),

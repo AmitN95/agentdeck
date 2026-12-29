@@ -173,7 +173,7 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   listTools(): Promise<SharedTool[]> {
-    return this.every<SharedTool>('/v1/tools', (t) => `${t.repoKey} ${t.name}`)
+    return this.every<SharedTool>('/v1/tools', (t) => `${t.repoKey} ${t.name} ${t.createdAt}`)
   }
 
   shareTool(tool: ToolDraft & { repoKey: string; repoName: string }): Promise<{ id: string; status: SharedTool['status'] }> {
@@ -190,7 +190,7 @@ export class SelfHostedBackend implements TeamBackend {
 
   /** Initial context: approved sets for everyone, plus your own proposals (the admin sees every proposal). */
   listContext(): Promise<ContextEntry[]> {
-    return this.every<ContextEntry>('/v1/context', (c) => c.scope)
+    return this.every<ContextEntry>('/v1/context', (c) => `${c.scope} ${c.updatedAt}`)
   }
 
   /** The admin's set applies at once; a member's waits for the admin. */

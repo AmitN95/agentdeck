@@ -471,6 +471,7 @@ if (process.env.SKIP_DOCKER) {
           check((await at(`/t/${name}/v1/whoami`, theirs.token)).status === 200 && (await at('/v1/whoami', theirs.token)).status === 401, 'teams: a sign-in works only in its own team')
           check(((await (await at(`/t/${name}/v1/learnings?repo=github.com/acme/shop`)).json()) as unknown[]).length === 0, 'teams: a new team sees nothing of the first')
           check(!JSON.stringify(await (await at('/v1/members')).json()).includes('grace'), 'teams: the first team does not list its people')
+          check((await at('/v1/server/teams', owner, { slug: name, name: 'Again' })).status === 409, 'teams: an address is used once')
           check((await at('/v1/server/teams/close', owner, { slug: name, closed: true })).status === 200 && (await at(`/t/${name}/v1/whoami`)).status === 404, 'teams: a closed team stops answering')
         }
       }
