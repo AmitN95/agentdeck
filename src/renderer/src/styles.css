@@ -1291,7 +1291,7 @@ li.not_checked .run-mark { color: var(--t-amber); }
 
 /* A narrow sidebar: icons only. The names stay for screen readers, and each button says its name on hover. */
 .view-switch { container-type: inline-size; }
-@container (max-width: 270px) {
+@container (max-width: 232px) {
   .view-switch .view-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .view-switch button > .icon { display: inline-block; }
   .view-switch button { padding-block: 8px; }

@@ -111,6 +111,8 @@ describe('the app’s Help screen', () => {
     // No dead buttons: the way forward is the one thing offered.
     expect(screen.queryByRole('button', { name: 'Approve and start' })).toBeNull()
     expect(screen.getByText('Allow approvals above to read and answer this.')).toBeTruthy()
+    // Not merely marked hidden: a stylesheet rule for the row showed them anyway.
+    expect(document.querySelector('.help-body button')).toBeNull()
     press(screen, 'Allow approvals')
     expect(await screen.findByText('AB12-CD34-AB12-CD34')).toBeTruthy()
     expect(api.helpAllow).toHaveBeenCalledWith('t')

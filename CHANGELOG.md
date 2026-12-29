@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Narrow sidebar:** the view buttons show their icons only, so their names no longer run into each other.
 - An assistant can no longer make a new invite code for someone who already joined (the code would sign it in as them);
   the creator does that on the web page or in AgentDeck. Using a new code on the web page ends that person's other
   browser sign-ins.
