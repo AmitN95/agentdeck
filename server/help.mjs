@@ -28,9 +28,12 @@ const DRAFTS = 10
 const PROMPT_MINUTES = 10
 const MAX_PROMPT_TEXT = 3500
 const TAG = /^[a-z0-9][a-z0-9.+-]{0,39}$/
+/** A repository's name is shown to teammates and their agents outside the quoted text, so it is only ever a name. */
+const REPO = /^[a-z0-9.-]+(:\d{1,5})?(\/[a-z0-9._~%+-]+)+$/i
+const MAX_REPO = 200
 
 /** Text people and agents wrote: several lines, without control characters or the invisible marks that reorder text. */
-const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Variation_Selector}\u2028\u2029]/gu
+const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Variation_Selector}\u2028\u2029\u2800]/gu
 
 /** The plain shapes of keys and tokens. A help for the person who reads the text, not a guarantee. */
 const SECRETS = [
@@ -43,7 +46,14 @@ const SECRETS = [
   /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./,
   /\badk1_[A-Za-z0-9_-]{20}/,
   /\b(?:agent|feed|access|refresh)_(?=[a-z0-9_-]{0,31}[A-Z])[A-Za-z0-9_-]{32}/,
-  /\bfigd_[A-Za-z0-9_-]{20}/
+  /\bfigd_[A-Za-z0-9_-]{20}/,
+  // This server's own: access, invite and board tokens, and refresh tokens.
+  /\b(?:at|inv|adb|adl)_(?=[a-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}/,
+  /\brt_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}/,
+  /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]+:[^\s/@]+@/i,
+  /\b[sr]k_live_[A-Za-z0-9]{16}/,
+  /\bAIza[A-Za-z0-9_-]{35}/,
+  /aws_secret_access_key\s*[=:]\s*["']?[A-Za-z0-9/+]{30}/i
 ]
 export const hasSecret = (s) => SECRETS.some((re) => re.test(s))
 
@@ -145,18 +155,19 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   }
 
   /** Moves an offer on only from the state it was seen in, so two answers at once cannot both count. */
-  async function move(request, member, from, set, params = []) {
+  async function move(request, member, from, set, params = [], also = '') {
     const at = params.length + 3
     const { rowCount } = await pool.query(
-      `update help_offers set ${set}, updated_at = now() where request_id = $${at - 2} and member = $${at - 1} and state = $${at}`,
+      `update help_offers set ${set}, updated_at = now() where request_id = $${at - 2} and member = $${at - 1} and state = $${at}${also}`,
       [...params, request, member, from]
     )
     if (!rowCount) refuse(409, 'it changed meanwhile: look again')
   }
 
   async function ask(who, { repo, need, tags }) {
-    const key = normalizeRepo(typeof repo === 'string' ? repo.slice(0, 500) : '')
-    if (!key.includes('/')) refuse(400, '"repo" should be a git remote URL or host/owner/name')
+    const given = typeof repo === 'string' ? repo.slice(0, 500) : ''
+    const key = normalizeRepo(given)
+    if (key.length > MAX_REPO || !REPO.test(key) || hasSecret(given)) refuse(400, '"repo" should be a git remote URL or host/owner/name')
     await acceptRepo(key, who)
     const text = prose(need, 'need', MAX_NEED)
     const wanted = cleanTags(tags ?? [], 5)
@@ -173,6 +184,12 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
       `insert into help_requests (id, from_id, from_name, repo, need, tags, state, expires_at) values ($1, $2, $3, $4, $5, $6, 'waiting', now() + interval '${HELP_HOURS} hours')`,
       [id, me(who), name, key, text, stored(wanted)]
     )
+    // Asked again after writing, so requests made at the same moment cannot pass the limits together.
+    const after = await pool.query(`select count(*)::int as n, count(*) filter (where state <> 'closed' and ${live})::int as open from help_requests where from_id = $1 and created_at > now() - interval '24 hours'`, [me(who)])
+    if (after.rows[0].n > ASKS_PER_DAY || after.rows[0].open > OPEN_PER_PERSON) {
+      await pool.query('delete from help_requests where id = $1', [id])
+      refuse(429, 'too many requests at once: try again later')
+    }
     await log(id, me(who), 'asked')
     return { id, repo: key, tags: wanted, helpers: await helpers(who, { repo: key, tags: wanted }) }
   }
@@ -201,6 +218,11 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     if (chosen.rows[0].n >= HELPERS_PER_REQUEST) refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
     if (theirs) await move(r.id, theirs.member, 'offered', "state = 'chosen'")
     else await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'chosen')`, [r.id, String(person.id), person.name])
+    const now = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
+    if (now.rows[0].n > HELPERS_PER_REQUEST) {
+      await pool.query(`update help_offers set state = 'offered' where request_id = $1 and member = $2 and state = 'chosen'`, [r.id, String(person.id)])
+      refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
+    }
     await log(r.id, me(who), 'chosen')
     return { name: person.name }
   }
@@ -216,7 +238,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const { request, offer: mine } = await asHelper(who, id)
     if (mine?.state !== 'approved' && mine?.state !== 'drafted') refuse(403, mine?.state === 'sent' ? 'the report was already sent' : 'your person has not approved this work')
     if (mine.drafts >= DRAFTS) refuse(429, 'too many drafts for one request: your person has to look at it')
-    await move(request.id, me(who), mine.state, `state = 'drafted', report = $1, drafts = drafts + 1`, [prose(text, 'report', MAX_REPORT)])
+    await move(request.id, me(who), mine.state, `state = 'drafted', report = $1, drafts = drafts + 1`, [prose(text, 'report', MAX_REPORT)], ` and drafts < ${DRAFTS}`)
     await log(request.id, me(who), 'drafted')
     return { ok: true }
   }
@@ -231,7 +253,13 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
       ])
     } else {
       const { rowCount } = await pool.query(`update help_offers set state = 'declined', report = null, updated_at = now() where request_id = $1 and member = $2 and state not in ('sent', 'declined')`, [String(id ?? ''), me(who)])
-      if (!rowCount) gone()
+      if (!rowCount) {
+        // "Not for me", said before there was any offer.
+        const { request, offer: mine } = await asHelper(who, id)
+        if (mine) gone()
+        const name = (await people()).get(me(who)).name
+        await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'declined') on conflict do nothing`, [request.id, me(who), name])
+      }
     }
     await log(String(id), me(who), 'cancelled')
     return { ok: true }
@@ -246,7 +274,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const [team, mine, requests, offers] = await Promise.all([
       people(),
       settingsOf(id),
-      pool.query(`select * from help_requests where ${live} order by (from_id = $1) desc, created_at desc limit 200`, [id]),
+      // Yours and those you have a part in come first, so others' requests cannot push them past the limit.
+      pool.query(`select * from help_requests where ${live} and (from_id = $1 or state = 'open' or id in (select request_id from help_offers where member = $1)) order by (from_id = $1) desc, (id in (select request_id from help_offers where member = $1 and state <> 'offered')) desc, created_at desc limit 200`, [id]),
       pool.query(`select o.* from help_offers o join help_requests r on r.id = o.request_id where r.expires_at > now() order by (r.from_id = $1 or o.member = $1) desc limit 2000`, [id])
     ])
     const asked = []
@@ -308,6 +337,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
        on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads, prompts = excluded.prompts`,
       [id, stored(capabilities), askers && stored(askers), input?.reads === true, input?.prompts !== false]
     )
+    // Prompts switched off also ends the ones already asked.
+    if (input?.prompts === false) await pool.query('delete from help_prompts where member = $1', [id])
     return { ok: true }
   }
 

@@ -713,7 +713,7 @@ async function saveHelpSettings() {
 
 function helpCard(title, r, ...body) {
   const head = el('div', 'card-head', el('strong', '', title), el('time', 'muted', `until ${when(r.expiresAt)}`))
-  return el('article', 'panel help', head, el('p', 'muted', `${repoName(r.repo)} · ${r.tags.join(', ')}`), ...body.filter(Boolean))
+  return el('article', 'panel help', head, el('p', 'muted', `${r.repo} · ${r.tags.join(', ')}`), ...body.filter(Boolean))
 }
 const exact = (text) => el('pre', 'exact', text)
 
@@ -740,11 +740,17 @@ function askedCard(r) {
 }
 
 function drawHelp() {
+  const changed = !!helpDrawn
   helpDrawn = JSON.stringify(help)
   // What waits for you comes first.
   const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted'
   const cards = [...help.asked.map((r) => [waits(r), askedCard(r)]), ...help.toHelp.map((r) => [waits(r), toHelpCard(r)])].sort((a, b) => b[0] - a[0])
   $('help-mine').replaceChildren(...(cards.length ? cards.map((c) => c[1]) : [el('p', 'muted', 'No requests right now.')]))
+  // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
+  if (!changed) return
+  const buttons = [...$('help-mine').querySelectorAll('button.primary')]
+  for (const b of buttons) b.disabled = true
+  setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 1500)
 }
 
 // Passkeys: only where the server has its own members, and the browser can.

@@ -36,7 +36,9 @@ sign-in lasts no longer than `OIDC_SESSION_DAYS`.
   server does: the board, **Lessons** (approve what assistants suggest; it reaches nobody until then), **People** (invite,
   new codes, remove), **Tokens**, **Settings** (admins: accepted repositories, limits and token savers; the creator also
   who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons.
-- **A new code** for someone who already joined: only with your admin connection ("make a new code for Dana").
+- **A new code** for someone who already joined: the creator makes it under **People**; an assistant cannot, because the
+  code would sign it in as that person. Using a new code on the web page ends that person's other browser sign-ins and,
+  if they had passkeys, removes them and disconnects their assistants.
 
 ## Put a server online with Claude's help
 
@@ -69,8 +71,9 @@ Sign in to the team's web page with Touch ID, a phone or a security key instead 
    code to add Claude again.
 
 Passkeys need HTTPS or `localhost` (not an IP address such as `127.0.0.1`); a plain-HTTP server on a local network keeps using codes. A passkey belongs to the
-server's address, so add it again if the address changes. Remove one in the same place. Removing a member, or joining
-again with a new code, deletes theirs. Teams that sign in with single sign-on do not use them.
+server's address, so add it again if the address changes. Removing one, in the same place, also ends your other browser
+and assistant sign-ins. Removing a member, or using a new code for them, deletes theirs. Teams that sign in with single
+sign-on do not use them.
 
 ## Ask the team for help
 

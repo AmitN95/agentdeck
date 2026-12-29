@@ -46,13 +46,15 @@ Security fixes go into the latest release on `main`.
 
 - **Passkeys** (team server): the server keeps only public keys and checks the site, a challenge it made that is used
   once, that the person was verified, the signature and the counter. Only a browser signed in to the web page can add or
-  remove one; agent, app and assistant sign-ins cannot. A passkey opens the web page and the assistant connect page,
+  remove one; agent, app and assistant sign-ins cannot do it directly. Admins are trusted: whoever can make an invite
+  code (the creator's app sign-in or server token) can sign in as that member, as before passkeys, and then add one.
+  Removing a passkey or using a new code ends the other browser sign-ins it could have opened. A passkey opens the web page and the assistant connect page,
   nothing else. Whoever holds an unused invite code can sign in as that person and add one, so send codes privately, and
   check **Passkeys** for keys you do not know.
 - **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
   the work and a report: in a browser signed in to the team's web page, or in a prompt their assistant's app shows them
   (MCP elicitation, browser sign-ins only, once per question). No tool call approves by itself, and agent tokens and the
-  app's sign-in cannot approve. The prompt is only as good as the app: something that reads the assistant's stored sign-in,
+  app's sign-in cannot approve. The server cannot tell an app's prompt from any other program answering it: something that reads the assistant's stored sign-in,
   or a Claude Code `Elicitation` hook (check project hooks before trusting a repository), can answer it. Untick prompts on
   the web page to approve there only. Switching helping on happens only on the page. An approval covers the text that was shown, and a changed report needs
   it again. Agents get others' text inside a quote marked with a random word and labelled as information; hidden and

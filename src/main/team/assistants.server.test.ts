@@ -117,8 +117,8 @@ describe('an assistant signing in from the browser', () => {
     const made = (await t.tool(boss.access_token, 'invite_member', { name: 'Dana' })).structuredContent
     expect(made.connect_page).toBe('https://team.test/connect')
     await t.connect(made.invite_code)
-    // They joined: the creator may still make a new code, another admin may not.
-    expect((await t.tool(boss.access_token, 'invite_member', { member_id: made.member_id })).structuredContent.invite_code).toMatch(/^adk1_/)
+    // They joined: no assistant makes a code that would sign in as them, not even the creator's.
+    expect((await t.tool(boss.access_token, 'invite_member', { member_id: made.member_id })).isError).toBe(true)
     expect((await t.tool(boss.access_token, 'invite_member', { member_id: 'nobody' })).isError).toBe(true)
     const omer = await t.invite('Omer')
     await t.call('POST', '/v1/members/role', { id: omer.id, role: 'admin' }, OWNER)

@@ -146,6 +146,35 @@ describe('passkeys', () => {
     expect((await t.send('POST', '/v1/web/passkeys/options', {}, dana.web)).status).toBe(409)
   })
 
+  it('takes what a removed or planted key opened with it', async () => {
+    const t = await team()
+    const dana = await t.member('Dana')
+    const planted = (await t.register(dana.web)).key
+    const theirs = (await t.signIn(planted.get(await t.challenge()))).body.token as string
+    await t.send('POST', '/v1/web/passkeys/remove', { id: planted.create('x').id }, dana.web)
+    expect((await t.send('GET', '/v1/whoami', undefined, theirs)).status).toBe(401)
+    // The one who removed it stays signed in, and so does their app.
+    expect((await t.send('GET', '/v1/whoami', undefined, dana.web)).status).toBe(200)
+    expect((await t.send('GET', '/v1/whoami', undefined, dana.app)).status).toBe(200)
+
+    const again = (await t.register(dana.web)).key
+    const open = (await t.signIn(again.get(await t.challenge()))).body.token as string
+    // A new code, used in a browser, starts again: keys and browser sign-ins go.
+    await t.send('POST', '/v1/web/session', { code: await t.code(dana.id) })
+    expect((await t.send('GET', '/v1/whoami', undefined, open)).status).toBe(401)
+    expect((await t.signIn(again.get(await t.challenge()))).status).toBe(401)
+    expect((await t.send('GET', '/v1/whoami', undefined, dana.app)).status).toBe(200)
+  })
+
+  it('keeps the waiting sign-in challenges to a number, however fast they are asked for', async () => {
+    const t = await team()
+    await Promise.all(Array.from({ length: 2100 }, () => t.challenge()))
+    await t.challenge()
+    expect(Number((await t.pool.query('select count(*)::int as n from passkey_challenges')).rows[0].n)).toBeLessThanOrEqual(2101)
+    for (let i = 0; i < 20; i++) await t.challenge()
+    expect(Number((await t.pool.query('select count(*)::int as n from passkey_challenges')).rows[0].n)).toBeLessThanOrEqual(2000)
+  })
+
   it('are not offered at an IP address, where a browser refuses them', () => {
     const here = (hostname: string) => {
       const window: { passkeys?: { here: () => boolean } } & Record<string, unknown> = { isSecureContext: true, PublicKeyCredential: {} }

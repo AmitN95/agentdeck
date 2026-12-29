@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- An assistant can no longer make a new invite code for someone who already joined (the code would sign it in as them);
+  the creator does that on the web page or in AgentDeck. Using a new code on the web page ends that person's other
+  browser sign-ins.
 - **Passkeys for the team's web page:** sign in, and connect an assistant, with Touch ID, a phone or a security key.
   Add one after signing in with a code once. Needs HTTPS or `localhost`. D1 hosts also apply
   `server/migrations/d1/0009_passkeys.sql`.

@@ -953,6 +953,7 @@ export function teamServer({
       if (rows[0]?.role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can remove an admin")
       await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [uid(id)])
       await pool.query('delete from invites where member_id = $1', [uid(id)])
+      await pool.query('delete from passkeys where member = $1', [uid(id)])
       return { ok: true }
     },
 

@@ -585,7 +585,9 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         // A code for yourself would let an agent sign in to the web page as you, where approvals are given.
         if (id === who.id) throw new ToolError('An agent cannot make a code for its own person. Ask another admin, or use the app.')
         firstJoin = !!(await pool.query('select first_join from invites where member_id = $1', [id])).rows[0]?.first_join
-        if (!who.owner && (found.role === 'admin' || !firstJoin)) throw new ToolError("Only the team's creator can make a new code for an admin or for someone who has already joined.")
+        // Such a code signs in as them, on the web page too, where a person's approvals are given.
+        if (!firstJoin) throw new ToolError('An assistant cannot make a new code for someone who has already joined. Do it in AgentDeck or on the team’s web page.')
+        if (!who.owner && found.role === 'admin') throw new ToolError("Only the team's creator can make a new code for an admin or for someone who has already joined.")
         name = found.name
       } else {
         name = line(a.name, 'name', 200)
@@ -610,6 +612,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       const found = await pool.query('select role from members where id = $1 and revoked_at is null', [target])
       if (found.rows[0]?.role === 'admin' && !who.owner) throw new ToolError("Only the team's creator can remove an admin.")
       const { rowCount } = await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [target])
+      await pool.query('delete from passkeys where member = $1', [target])
       return ok(rowCount ? 'Removed. Their code, token and agents stop working now.' : 'No active member with that id.')
     }
   }

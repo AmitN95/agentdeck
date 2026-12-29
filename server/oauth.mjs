@@ -64,10 +64,10 @@ function asked(q, extra) {
 }
 
 export function oauth({ keys, pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, browser, browserDays, now = Date.now }) {
-  const consent = async (params, base, error) => {
+  const consent = async (params, base, error, withKey = true) => {
     const host = new URL(params.redirect_uri).host
     const hidden = Object.entries(params).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')
-    const passkey = keys
+    const passkey = keys && withKey
       ? `<input type="hidden" id="passkey-answer" name="passkey"><button type="button" id="passkey-connect" data-challenge="${esc(await keys.challenge(null))}" data-rp="${esc(new URL(base).hostname)}" hidden>Connect with a passkey</button><script src="../passkey.js" defer></script>`
       : ''
     return html(
@@ -136,7 +136,7 @@ ${footer}`,
     }
     if (browser) return hosted(req, params, base)
     if (req.method === 'GET') return consent(params, base)
-    if (await attempts.limited(address)) return consent(params, base, 'Too many wrong codes. Wait a minute and try again.')
+    if (await attempts.limited(address)) return consent(params, base, 'Too many wrong codes. Wait a minute and try again.', false)
     let who
     try {
       if (keys && q.passkey) {

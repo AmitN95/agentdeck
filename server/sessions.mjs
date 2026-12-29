@@ -120,7 +120,16 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     if (!found || new Date(found.expires_at).getTime() <= now()) throw no
     const member = await pool.query('select name, role from members where id = $1 and revoked_at is null', [found.member_id])
     if (!member.rows.length) throw no
+    // A new code is also how somebody starts again after a key or a browser that was not theirs: browser sign-ins end,
+    // and if there were passkeys they go, with what assistants they may have connected. The app stays signed in.
+    const keys = await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
+    await endScoped(found.member_id, keys.rowCount ? '' : ` and scope = 'web'`)
     return { memberId: found.member_id, ...member.rows[0] }
+  }
+
+  /** Ends a member's browser and assistant sign-ins (those with a scope), never the app's. */
+  async function endScoped(memberId, only) {
+    await pool.query(`update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where member_id = $1 and id in (select session_id from session_scopes where session_id is not null${only})`, [memberId, at(now())])
   }
 
   /** Turns an invite into a sign-in. It works once; that person's earlier sign-ins, agent tokens and board views end. */

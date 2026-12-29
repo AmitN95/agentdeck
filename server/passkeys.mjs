@@ -1,6 +1,6 @@
 // Signing in to the web page with a passkey (WebAuthn), for a team that decides its own members. The server keeps only
 // public keys. A passkey opens the web page (and the page that connects an assistant) and nothing else; only a browser
-// already signed in to the web page can add one, so an agent's or an app's token cannot.
+// signed in to the web page can add one. An admin who can make invite codes can still sign in as a member, as before.
 //
 // The first one still needs an invite code. Registration asks for no attestation: whoever is signed in chooses the key.
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
@@ -29,7 +29,8 @@ export function passkeys({ pool, HttpError, adminHashes }) {
     await pool.query('delete from passkey_challenges where expires_at < now()')
     const { rows } = await pool.query('select count(*)::int as n from passkey_challenges where member is null')
     // Only the sign-in ones are anybody's to make, so only they are pushed out.
-    if (!member && rows[0].n >= MAX_WAITING) await pool.query(`delete from passkey_challenges where member is null and expires_at < now() + interval '${CHALLENGE_MINUTES - 1} minutes'`)
+    if (!member && rows[0].n >= MAX_WAITING) await pool.query('delete from passkey_challenges where hash in (select hash from passkey_challenges where member is null order by expires_at limit $1)', [rows[0].n - MAX_WAITING + 1])
+    if (member) await pool.query('delete from passkey_challenges where member = $1', [member])
     await pool.query(`insert into passkey_challenges (hash, member, expires_at) values ($1, $2, now() + interval '${CHALLENGE_MINUTES} minutes')`, [hex(value), member])
     return value
   }
@@ -121,7 +122,13 @@ export function passkeys({ pool, HttpError, adminHashes }) {
   }
 
   async function remove(who, id) {
-    await pool.query('delete from passkeys where id = $1 and member = $2', [String(id), me(who)])
+    const { rowCount } = await pool.query('delete from passkeys where id = $1 and member = $2', [String(id), me(who)])
+    // Whatever that key opened ends too: every other browser and assistant sign-in of this person.
+    if (rowCount)
+      await pool.query(
+        `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id' : 'admin_hash'} = $1 and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
+        [who.id ?? who.adminHash, new Date().toISOString(), who.session]
+      )
     return { ok: true }
   }
 
