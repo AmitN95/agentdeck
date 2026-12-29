@@ -52,4 +52,4 @@ a network you trust, as for the app itself.
 
 ## For other tools
 
-`GET /v1/board` returns what the page shows. [`GET /v1/events`](events.md) is the history.
+`GET /v1/board` returns what the page shows. [`GET /v1/events`](events.md) is the history. A server can be set to [delete older history](hosting.md#activity-history); what the board shows (the last 30 days) is never affected.

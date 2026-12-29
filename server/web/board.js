@@ -458,6 +458,8 @@ function draw() {
   const filtered = !!(repo || mine || $('search').value.trim())
   const focused = document.activeElement?.dataset?.ticket
   const focusedRepo = document.activeElement?.dataset?.repo
+  // Where the host decides who is in the team there are no invite codes, and so nothing to connect with here.
+  document.querySelector('[data-view="connect"]').hidden = !!data.hostMembers
   drawRepos()
   drawTotals()
   $('mine').setAttribute('aria-pressed', String(mine))

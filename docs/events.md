@@ -4,7 +4,7 @@ Self-hosted team servers (Docker, Google Cloud, AWS, Railway) offer the HTTP API
 
 ## Ticket claims
 
-A session started from a ticket claims it: one person per ticket, the first one wins. Teammates see **… is on it** in Tickets and can still start; it is a warning, not a lock. A claim stays while the session is live and after it stops. It is released when the session is archived or hidden from the team, and lapses after 24 hours with no live session. Releasing a ticket you are still working on lasts only until your next check-in. In Tickets, an admin (on Supabase, any member) can release a teammate's claim with **Release claim**.
+A session started from a ticket claims it: one person per ticket, the first one wins. Teammates see **… is on it** in Tickets and can still start; it is a warning, not a lock. A claim stays while the session is live and after it stops. It is released when the session is archived or hidden from the team, and lapses after 24 hours with no live session. Releasing a ticket you are still working on lasts only until your next check-in. Where a service decides which repositories each person sees, a GitHub issue of a repository they do not see is not claimed for them. In Tickets, an admin (on Supabase, any member) can release a teammate's claim with **Release claim**.
 
 - `GET /v1/claims`: live claims (`ticket`, `repo`, `user`, `session`, `mine`, `claimedAt`, `renewedAt`).
 - `POST /v1/claims/release` with `{"ticket": "ENG-12"}` or `{"session": "<id>"}`: your own claims; an admin can release anyone's.
@@ -25,6 +25,8 @@ It runs out after 90 days (`FEED_TOKEN_DAYS`). Like agent tokens, it also stops 
 ## Events
 
 `GET /v1/events?after=<seq>&limit=<1-1000>` returns `{"version": 1, "events": [...], "next": <seq>, "latest": <seq>}`, oldest first. Keep `next` and pass it as `after`. `latest` is the newest number on the server: if it is below the one you kept, the database was restored or replaced, so start again from `after=0`. Add `ticket=ENG-12` for one ticket's history.
+
+A server set to [keep activity history for a set time](hosting.md#activity-history) deletes older events, so numbers can be missing: go on from `next` as before. The newest event is always kept.
 
 | Field | |
 |---|---|

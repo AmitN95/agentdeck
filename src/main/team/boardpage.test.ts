@@ -401,3 +401,27 @@ describe('the console, signed in with a code', () => {
     expect(button('#lessons', 'Approve')).toBeUndefined()
   })
 })
+
+describe('the Connect tab', () => {
+  const tab = () => document.querySelector<HTMLButtonElement>('[data-view="connect"]')!
+
+  it('is there, except where the host decides who is in the team', async () => {
+    await open()
+    expect(tab().hidden).toBe(false)
+    document.body.innerHTML = web('board.html').split('<body>')[1].split('<script')[0]
+    sessionStorage.clear()
+    server.board = { ...structuredClone(BOARD), hostMembers: true }
+    await open()
+    expect(tab().hidden).toBe(true)
+  })
+
+  it('is not linked from the sign-in page of a server whose host decides', async () => {
+    // @ts-expect-error: the server is plain JavaScript
+    const { teamServer } = await import('../../../server/core.mjs')
+    const pages = { '/board': { type: 'text/html', text: web('board.html') } }
+    const served = async (hostMembers: boolean): Promise<string> => (await (teamServer({ pool: {}, pages, hostMembers }).fetch(new Request('https://team.test/board')) as Promise<Response>)).text()
+    expect(await served(false)).toContain('href="connect"')
+    expect(await served(true)).not.toContain('href="connect"')
+    expect(await served(true)).toContain('Paste your invite code')
+  })
+})

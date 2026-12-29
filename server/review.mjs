@@ -21,6 +21,20 @@ export function sameLesson(candidate, existing) {
   return i === a.length && !left.some((w) => CHANGES_MEANING.test(w))
 }
 
+/** The details of a lesson in one order: a database may hand an object back with its keys in another. */
+const details = (meta) => JSON.stringify(Object.entries(meta ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+
+/** What the history says of a lesson written over (`before`: as it was, if it was there), or null when nothing changed. */
+export function replacedAs(before, now) {
+  if (!before) return now.status === 'rejected' ? 'rejected' : now.status ? 'suggested' : 'saved'
+  if (now.status !== before.status) {
+    if (now.status === 'rejected') return before.status ? 'rejected' : 'removed'
+    return now.status ? 'suggested' : 'approved'
+  }
+  const same = ['repo', 'text', 'author'].every((k) => now[k] === before[k]) && details(now.meta) === details(before.meta)
+  return same ? null : 'edited'
+}
+
 /**
  * One entry of the history, as a statement. id: given for entries from a client (re-sending one is harmless), made here otherwise.
  * lesson: written only while that lesson is still as it was read, for an entry that goes with a change to it.
@@ -39,13 +53,38 @@ export async function record(db, e) {
 
 /**
  * Whether a suggestion is taken: 'ok', or why not. 'rejected': a person rejected or removed the same lesson.
- * 'duplicate': it is saved or waiting already. There is no limit on how many an agent suggests.
+ * 'duplicate': it is saved or waiting already.
  */
 export async function verdict(db, { id, repo, text }) {
   const { rows } = await db.query('select text, status from learnings where repo = $1 and id <> $2 order by created_at desc limit 5000', [repo, id])
   const same = rows.filter((r) => sameLesson(text, r.text))
   if (same.some((r) => r.status === 'rejected')) return 'rejected'
   return same.length ? 'duplicate' : 'ok'
+}
+
+/** How many lessons one person may save or suggest in a day (UTC), and how many of theirs may wait for review. */
+export const DAILY_LESSONS = 100
+export const MAX_WAITING = 200
+
+/**
+ * Takes one of this person's lessons for today, before it is checked and stored. Answers { refused } with why not, or
+ * { giveBack } to call when nothing was stored after all. The day's count is taken in one statement, so requests sent at
+ * once cannot pass it.
+ */
+export async function takeLesson(db, member, suggested) {
+  if (suggested) {
+    const waiting = await db.query("select count(*)::int as n from learnings where author_id = $1 and status = 'suggested'", [member])
+    if (waiting.rows[0].n >= MAX_WAITING) return { refused: `you have ${MAX_WAITING} suggested lessons waiting; some need to be reviewed first` }
+  }
+  const day = new Date().toISOString().slice(0, 10)
+  const { rows } = await db.query(
+    `insert into lesson_quota (member, day, n) values ($1, $2, 1)
+     on conflict (member) do update set day = $2, n = case when lesson_quota.day = $2 then lesson_quota.n + 1 else 1 end
+     where lesson_quota.day <> $2 or lesson_quota.n < $3 returning n`,
+    [member, day, DAILY_LESSONS]
+  )
+  if (!rows.length) return { refused: `you reached the limit of ${DAILY_LESSONS} lessons a day; it starts again at midnight UTC` }
+  return { giveBack: () => db.query('update lesson_quota set n = n - 1 where member = $1 and day = $2 and n > 0', [member, day]) }
 }
 
 export const decisionRow = (r) => ({

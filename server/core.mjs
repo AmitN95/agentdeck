@@ -7,10 +7,10 @@ import { mcp } from './mcp.mjs'
 import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refusal, RepoRules } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
-import { MAX_LISTED, TICKET, listedAs, modelOf, reasonOf, work } from './work.mjs'
+import { MAX_LISTED, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
+import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
@@ -264,6 +264,8 @@ export function failedSignIns(max = 30) {
  *   refused from them. `who.id` is the person, also for their agent, feed and board, which are members even when an admin made them;
  *   it is missing for the creator's own and for a route the host runs itself. Without this, everybody in the team sees everything.
  * pages: the board's page, { '/board': { type, text } }.
+ * historyDays: delete activity history (see forgetOlder in work.mjs) older than this, 30 or more, when cleanUp runs. Without
+ *   it everything is kept.
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
  * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
@@ -281,6 +283,7 @@ export function teamServer({
   life: lifeSettings,
   ticketsOnly = false,
   reposOf,
+  historyDays,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -298,6 +301,7 @@ export function teamServer({
   const tokens = adminTokens.map((t) => Buffer.from(t))
   if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
   const repoRules = new RepoRules(pool)
+  const keepDays = historyDaysOf(historyDays)
 
   /** What the host answered about one person, checked: a wrong answer is an error, never "every repository". */
   const ownRules = (given) => {
@@ -323,6 +327,13 @@ export function teamServer({
   async function maySee(key, who) {
     const own = await reposFor(who)
     return !own || covers(own, key)
+  }
+  /** Whether this person may claim a ticket from a session on `repo`: not an issue of a repository they do not see. */
+  async function mayClaim(who, ticket, repo) {
+    const where = ticketRepos(ticket, repo)
+    if (!where) return true
+    for (const key of where) if (await maySee(key, who)) return true
+    return false
   }
   /** Why this person may not use a repository here, or null when they may. */
   async function whyNot(key, who) {
@@ -503,7 +514,7 @@ export function teamServer({
   /** Whose name a session is listed under. The creator's token has no name of its own, so an admin's app says it. */
   const listedUnder = (who, given, name = 'user') => (who.role === 'admin' && !hostMembers ? line(given, name, 200) : who.name)
 
-  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
+  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, hostMembers, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
 
   const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, within, lessonsFor, log, tickets, uid })
 
@@ -875,20 +886,40 @@ export function teamServer({
         agent: oneOf(l.agent, AGENTS, 'agent'),
         createdAt: time(l.createdAt, 'createdAt')
       }
-      // A suggestion sent again (an outbox retry) is stored already: nothing to check or add.
-      if (status === 'suggested' && l.replace !== true && !(await pool.query('select 1 from learnings where id = $1', [lesson.id])).rowCount) {
-        const v = await verdict(pool, lesson)
-        if (v !== 'ok') return { ok: true, skipped: v }
+      // Read first, for the history: what a restore writes over.
+      const before = (await pool.query('select repo, text, author, status, meta from learnings where id = $1', [lesson.id])).rows[0]
+      // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
+      if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
+      // A restore is not held to the limits: the admin overwriting, or adding back a lesson from before yesterday (the
+      // app restores the ones a team no longer has without `replace`).
+      const restoring = l.replace === true || (who.role === 'admin' && Date.parse(lesson.createdAt) < Date.now() - 86_400_000)
+      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested')
+      if (room?.refused) throw new HttpError(429, room.refused)
+      let stored = false
+      try {
+        if (status === 'suggested' && l.replace !== true) {
+          const v = await verdict(pool, lesson)
+          if (v !== 'ok') return { ok: true, skipped: v }
+        }
+        const { rowCount } = await pool.query(
+          `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
+           values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
+           on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
+          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
+        )
+        stored = rowCount > 0
+      } finally {
+        if (!stored) await room?.giveBack()
       }
-      const { rowCount } = await pool.query(
-        `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
-         values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
-         on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
-        [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
-      )
-      // The history: who saved or suggested it. Written here, from the token, so it cannot be made up by the sender.
-      if (rowCount && l.replace !== true)
-        await record(pool, { repo: lesson.repo, kind: status ? 'suggested' : 'saved', subject: lesson.id, text: lesson.text, actor: author, by: status ? 'agent' : 'person', agent: lesson.agent, session: lesson.session })
+      // The history: who saved, suggested or overwrote it. Written here, from the token, so it cannot be made up by the sender.
+      if (stored) {
+        const entry = { repo: lesson.repo, subject: lesson.id, text: lesson.text, agent: lesson.agent, session: lesson.session }
+        if (l.replace !== true) await record(pool, { ...entry, kind: status ? 'suggested' : 'saved', actor: author, by: status ? 'agent' : 'person' })
+        else {
+          const kind = replacedAs(before, { ...lesson, status, meta })
+          if (kind) await record(pool, { ...entry, kind, ...(before && before.text !== lesson.text ? { before: before.text } : {}), actor: who.name, by: 'person' })
+        }
+      }
       return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
     },
 
@@ -966,7 +997,9 @@ export function teamServer({
         subject: str(d.subject, 'subject', 200),
         text: typeof d.text === 'string' ? str(d.text, 'text', 4000) : '',
         before: d.before === undefined ? undefined : str(d.before, 'before', 4000),
-        actor: who.role === 'admin' ? line(d.actor, 'actor', 200) : who.name,
+        // An admin restoring a backup keeps the names in it. Where the host decides members, a decision written now is
+        // under the name the host gives.
+        actor: who.role === 'admin' && !(hostMembers && kind === 'decision' && Date.parse(time(d.at, 'at')) > Date.now() - 86_400_000) ? line(d.actor, 'actor', 200) : who.name,
         by: oneOf(d.by, new Set(['person', 'agent']), 'by'),
         agent: d.agent === undefined ? undefined : line(d.agent, 'agent', 40),
         session: d.session === undefined ? undefined : line(d.session, 'session'),
@@ -1013,7 +1046,7 @@ export function teamServer({
            where presence.owner = $9 or presence.owner is null or $10`,
           [s.session, s.repo, s.user, line(p.machine, 'machine', 200), as.title, as.branch, s.agent, s.status, s.member, who.role === 'admin', s.tickets, (ttl - 1) * 60, s.reason, s.model]
         )
-        if (rowCount) await log.seen(s, before)
+        if (rowCount) await log.seen(s, before, (ticket, repo) => mayClaim(who, ticket, repo))
       }
       // One that left its ticket is no longer listed.
       if (unlisted.length) await unlist(unlisted, who)
@@ -1070,6 +1103,7 @@ export function teamServer({
     lessons,
     whyNot,
     maySee,
+    mayClaim,
     acceptedOnly,
     within,
     lessonsFor,
@@ -1092,7 +1126,8 @@ export function teamServer({
       call.path = url.pathname
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
-      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
+      // Where the host decides who is in the team, the page does not point anyone at invite codes.
+      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? page.text.replace(/<span data-invites>.*?<\/span>/g, '') : page.text }
       // This server's own address, as the person reaching it knows it.
       const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
       if (assistants) {
@@ -1225,7 +1260,14 @@ export function teamServer({
     /** What is on which ticket, and what happened (work.mjs), for a host that shows it itself. */
     work: log,
 
-    /** For the host to run about once an hour: rows nobody refreshed for a day are gone for good. */
-    cleanUp: () => pool.query("delete from presence where updated_at < now() - interval '1 day'")
+    /**
+     * For the host to run about once an hour: sessions nobody refreshed for a day are gone for good, and with `historyDays`
+     * so is activity history older than that.
+     */
+    async cleanUp() {
+      const gone = await pool.query("delete from presence where updated_at < now() - interval '1 day'")
+      if (keepDays) await forgetOlder(pool, keepDays)
+      return gone
+    }
   }
 }

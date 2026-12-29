@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Changes to the team server. Update it by re-running its setup or deploy script; D1 hosts also apply `server/migrations/d1/0006_lesson_quota.sql`, which saving a lesson now needs.
+
+- **A daily limit on lessons:** each person can save or suggest 100 a day (UTC), in the app and over MCP, and have 200 suggestions waiting for review. An admin restoring a backup is not held to it. Lessons past the limit wait in the app and are sent later.
+- **Activity history can be kept for a set time:** set `HISTORY_DAYS` (30 or more) to delete older events, board work reports and records of which lessons a session was given. Lessons, the decision history, work plans and everything else are kept. Off unless you set it. [docs/hosting.md](docs/hosting.md#activity-history)
+- **Review requests** carry only the address of a pull request or merge request in the repository they name. A session whose pull request AgentDeck only knows as a compare page no longer offers **Ask for review**.
+- **A lesson an admin writes over** (restoring a backup) is now in the decision history.
+- **Tickets:** where a service decides which repositories each person sees, a GitHub issue of a repository they do not see is no longer claimed for them.
+- **Team tools:** more ways of downloading and running code are refused, such as a shell reading a download directly. The approval screen says the check is a help, not a guarantee.
+- **Fixed:** the messages of an MCP batch run one at a time.
+- **Fixed, where a service decides who is in the team:** the web console no longer offers **Connect**, and a decision an admin writes is under the name the service gives.
+
 ## 0.17.2
 
 - **Fixed, where a service decides which repositories each person sees:** somebody who no longer sees a repository can no longer read or change a work plan they made on it. Lessons given there are not given to them again, nor marked by them. A lesson for several projects names only the ones the reader sees. [docs/hosting.md](docs/hosting.md#who-sees-what)

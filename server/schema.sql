@@ -286,6 +286,14 @@ alter table work_events add column if not exists reason text;
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
 
+-- How many lessons each person added today (UTC): one row per person, so a daily limit holds for every way to add one.
+create table if not exists lesson_quota (
+  member text primary key,
+  day    text not null,
+  n      int not null
+);
+create index if not exists learnings_waiting on learnings (author_id) where status = 'suggested';
+
 -- A person's request that a teammate review a pull request, until one of them closes it.
 create table if not exists review_asks (
   id         uuid primary key,

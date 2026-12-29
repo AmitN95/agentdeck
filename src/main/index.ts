@@ -1,6 +1,6 @@
 import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
-import type { ReviewAsk } from '../shared/asks'
+import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
@@ -1197,8 +1197,10 @@ async function reviewServer(sessionId: string) {
 ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
 ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
   const { s, server } = await reviewServer(id)
-  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
-  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+  // The repository the pull request is in: from a fork, that is not the one the session's folder was cloned from.
+  const repo = pullRequestRepo(s.pr)
+  if (!s.pr || !repo || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo, pr: s.pr, title: sharedTitle(s) })
 })
 ipcMain.handle('asks:list', () => reviewAsks())
 ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))

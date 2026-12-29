@@ -23,6 +23,7 @@ services:
       DATABASE_URL: postgres://agentdeck:${POSTGRES_PASSWORD}@db:5432/agentdeck
       TEAM_TOKEN: ${TEAM_TOKEN:?set TEAM_TOKEN in .env}
       TEAM_NAME: ${TEAM_NAME:-AgentDeck team}
+      HISTORY_DAYS: ${HISTORY_DAYS:-}
       WEBHOOK_URL: ${WEBHOOK_URL:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}

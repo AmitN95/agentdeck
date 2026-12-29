@@ -12,6 +12,7 @@ services:
     environment:
       DATABASE_URL: postgres://agentdeck:test-only@db:5432/agentdeck
       TEAM_TOKEN: test-team-token-0123456789
+      HISTORY_DAYS: 30
     ports: ["18787:8787"]
   clouddb:
     image: postgres:17-alpine

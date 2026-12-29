@@ -12,7 +12,7 @@
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
-    <p class="muted">Paste your invite code (admins: the admin code).<br>No code yet? <a href="connect">How to connect</a>.</p>
+    <p class="muted">Paste your invite code (admins: the admin code).<br><span data-invites>No code yet? <a href="connect">How to connect</a>.</span></p>
     <label for="code" class="sr">Invite code or token</label>
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
@@ -27,7 +27,7 @@
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
-        <button type="button" class="repo" data-view="connect" aria-pressed="false"></button>
+        <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>

@@ -9,7 +9,7 @@ source ../preflight.sh
 PROJECT="${1:?usage: ./deploy.sh <project-id> [region] [\"Team name\"]}"
 REGION="${2:-europe-west1}"
 TEAM="${3:-AgentDeck team}"
-VARS=(-var "project=$PROJECT" -var "region=$REGION" -var "team_name=$TEAM")
+VARS=(-var "project=$PROJECT" -var "region=$REGION" -var "team_name=$TEAM" -var "history_days=${HISTORY_DAYS:-}")
 
 echo "Checking tools"
 need terraform "brew install terraform"

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Teammate } from '../../shared/asks'
+import { pullRequestRepo, type Teammate } from '../../shared/asks'
 import type { Session } from '../../shared/types'
 import { useDialog } from './dialog'
 import { Icon } from './Icon'
@@ -10,7 +10,7 @@ export function AskReview({ session }: { session: Session }) {
   const [people, setPeople] = useState<Teammate[] | null>(null)
   const [said, setSaid] = useState('')
   const pop = useDialog(() => setOpen(false))
-  if (!session.pr || session.hidden || !session.teamId || session.teamId === 'personal') return null
+  if (!pullRequestRepo(session.pr) || session.hidden || !session.teamId || session.teamId === 'personal') return null
 
   const toggle = () => {
     setOpen(!open)

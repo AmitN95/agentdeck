@@ -136,6 +136,8 @@ restarts it and checks that it answers. For the cloud deploys, run the deploy sc
 
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
+**Old activity.** The server keeps everything. To delete activity history after a while (never lessons or the decision history), set `HISTORY_DAYS`: [what it deletes](docs/hosting.md#activity-history).
+
 **Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it).
 
 Run `server/setup.sh` from a second clone (or for a second team) without touching the first server: `AGENTDECK_PROJECT=other PORT=8788 server/setup.sh`. Without `--lan` the server listens on this computer only, so its invite codes work on this computer; add `--lan` for teammates.
@@ -160,7 +162,7 @@ The command carries an agent token: the agent shows under your name, can only su
 | `start_session` / `update_session` / `end_session` | Register its work on a project: it appears in every teammate's sidebar (tagged *remote*) and Overview, with status (working or waiting for a person, and why if it says), its model if it says, title and branch, until it ends |
 | `list_sessions` / `list_projects` | See who (people and agents) is on what, before starting duplicate work |
 | `mark_lesson` | Say whether a lesson your session was given helped, was not needed, or is wrong |
-| `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped) |
+| `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped; up to 100 lessons a person a day) |
 | `team_info` | Team name, its own name and role |
 | `invite_member` / `remove_member` | Admin tokens only: add or remove members and their agents |
 

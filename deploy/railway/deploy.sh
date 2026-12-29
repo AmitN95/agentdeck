@@ -41,6 +41,7 @@ railway variables --service "$SERVICE" --skip-deploys \
   --set "TEAM_TOKEN=$TEAM_TOKEN" \
   --set "TEAM_NAME=$TEAM" \
   --set "AGENTDECK_KIND=railway" \
+  ${HISTORY_DAYS:+--set "HISTORY_DAYS=$HISTORY_DAYS"} \
   --set 'DATABASE_URL=${{Postgres.DATABASE_URL}}' >/dev/null
 echo "Deploying (builds server/Dockerfile)"
 railway up --service "$SERVICE" --ci

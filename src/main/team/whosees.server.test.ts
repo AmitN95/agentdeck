@@ -183,7 +183,7 @@ describe('who sees which repository', () => {
       ['POST', '/v1/tools', { type: 'note', name: 'n', content: 'c', description: 'd', repoKey: VAULT, repoName: 'v' }],
       ['POST', '/v1/context', { scope: VAULT, mode: 'extend', prompt: 'p', files: [] }],
       ['POST', '/v1/queues', queue(VAULT, 'no', [])],
-      ['POST', '/v1/review-asks', { to: t.dana.id, repo: VAULT, pr: 'https://x.test/1', title: 't' }]
+      ['POST', '/v1/review-asks', { to: t.dana.id, repo: VAULT, pr: `https://${VAULT}/pull/1`, title: 't' }]
     ]
     for (const [method, path, body] of refused) expect(await t.call(method, path, body, t.lior.token), path).toEqual({ status: 403, body: { error: NO_ACCESS } })
     for (const [method, path, body] of refused.slice(0, 3)) expect(await t.call(method, path, body, agent), path).toEqual({ status: 403, body: { error: NO_ACCESS } })
@@ -303,9 +303,9 @@ describe('who sees which repository', () => {
   it('tells who asks for a review that the one asked cannot see it', async () => {
     const t = await filled()
     t.sees.set(t.lior.id, [SHOP])
-    const ask = { to: t.lior.id, repo: VAULT, pr: 'https://x.test/2', title: 't' }
+    const ask = { to: t.lior.id, repo: VAULT, pr: `https://${VAULT}/pull/2`, title: 't' }
     expect(await t.call('POST', '/v1/review-asks', ask, t.dana.token)).toEqual({ status: 403, body: { error: `Lior has no access to ${VAULT} in this team` } })
-    expect((await t.call('POST', '/v1/review-asks', { ...ask, repo: SHOP }, t.dana.token)).status).toBe(200)
+    expect((await t.call('POST', '/v1/review-asks', { ...ask, repo: SHOP, pr: `https://${SHOP}/pull/2` }, t.dana.token)).status).toBe(200)
     // The creator is asked about nothing: they see everything.
     expect((await t.call('POST', '/v1/review-asks', { ...ask, to: 'admin' }, t.dana.token)).status).toBe(200)
   })
@@ -471,5 +471,30 @@ describe('what a host answers', () => {
     await expect(tickets()).rejects.toThrow('the directory is down')
     expect(await tickets()).toEqual(['SHP-1'])
     clock.mockRestore()
+  })
+})
+
+describe('claiming a ticket', () => {
+  it('is not for an issue of a repository you do not see, and stays as before for every other', async () => {
+    const t = team()
+    const dana = await t.member('Dana')
+    const lior = await t.member('Lior')
+    t.sees.set(lior.id, [SHOP, 'github.com/acme/tools', 'ghe.acme.test/acme/*'])
+    const on = (token: string, id: string, repo: string, tickets: string[]) =>
+      t.call('PUT', '/v1/presence', [{ id, repo, user: 'x', machine: 'm', title: 't', branch: 'b', agent: 'claude', status: 'running', tickets }], token)
+    const held = async () => ((await t.call('GET', '/v1/claims')).body as { ticket: string }[]).map((c) => c.ticket).sort()
+    // Another repository they see, a Linear ticket, and an Enterprise issue from a session on that host.
+    await on(lior.token, 's1', SHOP, ['acme/vault#1', 'acme/tools#2', 'VLT-3'])
+    await on(lior.token, 's2', 'ghe.acme.test/acme/api', ['acme/api#4'])
+    expect(await held()).toEqual(['VLT-3', 'acme/api#4', 'acme/tools#2'])
+    const said = await t.tool(lior.token, 'start_session', { repo: SHOP, title: 'x', ticket: 'acme/vault#1' })
+    expect(said.content[0].text).toContain('acme/vault#1 was not claimed')
+    await t.tool(lior.token, 'update_session', { session_id: (said.structuredContent as { session_id: string }).session_id })
+    expect(await held()).not.toContain('acme/vault#1')
+    // So whoever does see it takes it, and Lior is told nothing about who.
+    await on(dana.token, 's3', VAULT, ['acme/vault#1'])
+    expect(await held()).toContain('acme/vault#1')
+    const after = await t.tool(lior.token, 'start_session', { repo: SHOP, title: 'x', ticket: 'acme/vault#1' })
+    expect(after.content[0].text).not.toContain('Dana')
   })
 })

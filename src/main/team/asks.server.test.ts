@@ -9,6 +9,9 @@ import { d1 } from '../../../server/d1.mjs'
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
 
 import { join } from './test/join'
+// @ts-expect-error: the server is plain JavaScript
+import { pullRequestRepo as serverRule } from '../../../server/asks.mjs'
+import { pullRequestRepo } from '../../shared/asks'
 
 const OWNER = 'o'.repeat(40)
 
@@ -47,12 +50,44 @@ describe('asking a teammate to review', () => {
     const ask = (method: string, path: string, body?: object) =>
       server.fetch(new Request(`https://team.test${path}`, { method, body: body && JSON.stringify(body), headers: { authorization: 'Bearer from-the-host' } }), {})
     expect(await (await ask('GET', '/v1/teammates')).json()).toEqual([])
-    expect((await ask('POST', '/v1/review-asks', { to: 'admin', repo: 'r', pr: 'https://x.test/1', title: 't' })).status).toBe(404)
+    expect((await ask('POST', '/v1/review-asks', { to: 'admin', repo: 'x.test/o/r', pr: 'https://x.test/o/r/pull/1', title: 't' })).status).toBe(404)
+  })
+
+  it('takes only a pull or merge request of the repository it names, as the app and the server both read it', async () => {
+    const call = team()
+    const dana = (await call('POST', '/v1/members', { name: 'Dana' })).body
+    const send = (repo: string, pr: string) => call('POST', '/v1/review-asks', { to: 'admin', repo, pr, title: 't' }, dana.token)
+    const good = [
+      ['github.com/acme/shop', 'https://github.com/Acme/Shop/pull/4'],
+      ['github.acme.test/acme/shop', 'https://github.acme.test:8443/acme/shop/pull/4'],
+      ['gitlab.com/acme/web/shop', 'https://gitlab.com/acme/web/shop/-/merge_requests/12'],
+      ['gitlab.com/acme/shop', 'https://gitlab.com/acme/shop/merge_requests/12/']
+    ]
+    for (const [repo, pr] of good) {
+      expect((await send(repo, pr)).status, pr).toBe(200)
+      expect(pullRequestRepo(pr)).toBe(serverRule(pr))
+    }
+    const bad = [
+      'https://evil.test/acme/shop/pull/4',
+      'https://github.com/acme/other/pull/4',
+      'https://github.com/acme/shop',
+      'https://github.com/acme/shop/compare/main...x?expand=1',
+      'https://github.com/acme/shop/pull/4?next=https://evil.test',
+      'https://github.com/acme/shop/pull/4#x',
+      'https://github.com@evil.test/acme/shop/pull/4',
+      'https://github.com/acme/shop/../../evil/x/pull/4',
+      'http://github.com/acme/shop/pull/4'
+    ]
+    for (const pr of bad) expect((await send('github.com/acme/shop', pr)).status, pr).toBe(400)
+    for (const pr of [...bad.slice(2, 8), undefined]) expect(pullRequestRepo(pr) === serverRule(pr)).toBe(true)
+    const started = performance.now()
+    serverRule(`https://x.test/${'a/'.repeat(240)}pull`)
+    expect(performance.now() - started).toBeLessThan(100)
   })
 
   it('refuses an address that is not https, a stranger, and yourself', async () => {
     const call = team()
-    const ok = { to: 'admin', repo: 'r', pr: 'https://x.test/1', title: 't' }
+    const ok = { to: 'admin', repo: 'x.test/o/r', pr: 'https://x.test/o/r/pull/1', title: 't' }
     const dana = (await call('POST', '/v1/members', { name: 'Dana' })).body
     expect((await call('POST', '/v1/review-asks', { ...ok, pr: 'javascript:alert(1)' }, dana.token)).status).toBe(400)
     expect((await call('POST', '/v1/review-asks', { ...ok, to: 'nobody' }, dana.token)).status).toBe(404)
@@ -66,7 +101,7 @@ describe('asking a teammate to review', () => {
     const token = await join(server, (await owner.createMember('Omer')).token)
     const omer = new SelfHostedBackend('https://team.test', token)
     const [admin] = await omer.teammates()
-    await omer.askReview({ to: admin.id, repo: 'r', pr: 'https://x.test/1', title: 't' })
+    await omer.askReview({ to: admin.id, repo: 'x.test/o/r', pr: 'https://x.test/o/r/pull/1', title: 't' })
     const [ask] = await owner.reviewAsks()
     await owner.reviewDone(ask.id)
     expect(await owner.reviewAsks()).toEqual([])

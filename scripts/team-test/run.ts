@@ -737,6 +737,9 @@ if (process.env.SKIP_DOCKER) {
         await old.join(await admin.invite('Olga'), 'Olga')
         check((await old.info())?.role === 'member', 'upgrade: the member joins')
         await sql('alter table members drop column role')
+        // And from before the daily lesson limit, with history older than the test server keeps (HISTORY_DAYS=30).
+        await sql('drop table lesson_quota')
+        await sql("insert into work_events (at, type, repo, user_name, session, agent) values (now() - interval '40 days', 'session.started', 'github.com/acme/old', 'a', 'long-ago', 'claude'), (now(), 'session.started', 'github.com/acme/old', 'a', 'just-now', 'claude')")
         await stack.restartServer()
         let up = false
         for (let i = 0; i < 40 && !up; i++) {
@@ -749,6 +752,10 @@ if (process.env.SKIP_DOCKER) {
         check((await admin.members()).some((m) => m.name === 'Olga' && m.role === 'member'), 'upgrade: the admin lists the member with a role')
         await admin.setRole((await admin.members()).find((m) => m.name === 'Olga')!.id, 'admin')
         check((await old.info())?.role === 'admin', 'upgrade: roles work on the upgraded database')
+        const kept = () => sql("select string_agg(session, ',' order by seq) from work_events where repo = 'github.com/acme/old'")
+        for (let i = 0; i < 40 && (await kept()) !== 'just-now'; i++) await new Promise((r) => setTimeout(r, 250))
+        check((await kept()) === 'just-now', 'history: what is older than HISTORY_DAYS is gone, the rest stays')
+        check((await sql('select count(*) from lesson_quota')) === '0', 'upgrade: the daily lesson count has its table')
       } else if (stack.restartServer) await stack.restartServer()
       // The wrong tokens sent above are counted for a minute, and more follow. A restart (as above) forgets them.
       else await new Promise((r) => setTimeout(r, 61_000))

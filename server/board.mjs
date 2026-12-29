@@ -47,7 +47,7 @@ export function column({ pr, sessions, held }) {
   return held || pr?.state === 'draft' ? 'working' : 'idle'
 }
 
-export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
+export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true, hostMembers = false }) {
   const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
@@ -144,6 +144,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     return {
       you: who.name,
       team: teamName,
+      ...(hostMembers ? { hostMembers } : {}),
       days: DAYS,
       tickets: list.sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 500),
       totals: {

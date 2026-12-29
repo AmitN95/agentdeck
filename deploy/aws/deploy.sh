@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 source ../preflight.sh
 REGION="${1:-eu-central-1}"
 TEAM="${2:-AgentDeck team}"
-VARS=(-var "region=$REGION" -var "team_name=$TEAM")
+VARS=(-var "region=$REGION" -var "team_name=$TEAM" -var "history_days=${HISTORY_DAYS:-}")
 
 echo "Checking tools"
 need terraform "brew install terraform"
