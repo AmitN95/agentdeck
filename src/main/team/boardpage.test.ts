@@ -669,6 +669,18 @@ describe('the Settings tab', () => {
     ])
   })
 
+  it('goes nowhere for a team name the server would not have', async () => {
+    await signIn(creator)
+    const before = posted().length
+    const option = document.createElement('option')
+    option.value = '../../evil'
+    $('team-switch').append(option)
+    $<HTMLSelectElement>('team-switch').value = option.value
+    $('team-switch').dispatchEvent(new Event('change'))
+    await settle()
+    expect(posted()).toHaveLength(before)
+  })
+
   it('asks everyone in the team unless you choose people, and takes capabilities one at a time', async () => {
     const HELP = { asked: [], toHelp: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }] }
     await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })

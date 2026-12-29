@@ -1011,6 +1011,8 @@ function endOtherTeams() {
 }
 
 async function enterTeam(slug) {
+  // The name goes into the address: only what the server accepts as one.
+  if (slug && !/^[a-z][a-z0-9-]{1,30}$/.test(slug)) return
   if (slug) {
     const pair = await asOwner(`${ROOT}v1/server/teams/enter`, { slug })
     sessionStorage.setItem(`${slug}:board`, pair.token)
