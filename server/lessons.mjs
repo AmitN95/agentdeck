@@ -65,7 +65,8 @@ export function choose(rows, about) {
     .slice(0, GIVE_MAX)
 }
 
-export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid }) {
+/** `within` and `lessonsFor` keep to the repositories this person sees (see core.mjs). */
+export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, within, lessonsFor, log, tickets, uid }) {
   const str = (v, name, max) => {
     const out = line(v, max)
     if (!out) throw new HttpError(400, `invalid ${name}`)
@@ -80,13 +81,13 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
     await acceptRepo(key, who)
     const member = ownerOf(who)
     let { rows } = await pool.query(
-      `select l.id, l.text, l.meta from lesson_given g join learnings l on l.id = g.lesson
-       where g.session = $1 and g.ticket = $2 and g.member = $3 and l.status is null order by g.n`,
-      [id, name, member]
+      `select l.id, l.repo, l.text, l.meta from lesson_given g join learnings l on l.id = g.lesson
+       where g.session = $1 and g.ticket = $2 and g.member = $3 and (l.repo = $4 or meta->'repos' ? $4) and l.status is null order by g.n`,
+      [id, name, member, key]
     )
     if (!rows.length) {
       const found = await pool.query(
-        `select id, text, meta from learnings where status is null and (repo = $1 or meta->'repos' ? $1) order by created_at desc limit 500`,
+        `select id, repo, text, meta from learnings where status is null and (repo = $1 or meta->'repos' ? $1) order by created_at desc limit 500`,
         [key]
       )
       rows = choose(found.rows, `${name} ${typeof branch === 'string' ? branch.slice(0, 500) : ''}`)
@@ -97,7 +98,7 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
         )
       if (rows.length) await log.record('lessons.given', { repo: key, user: who.name, session: id, agent: agent === 'claude' || agent === 'codex' ? agent : 'mcp', tickets: [name], lessons: rows.map((r) => r.id) })
     }
-    return rows.map((r) => ({ id: r.id, text: r.text, ...r.meta }))
+    return (await lessonsFor(who, rows, key)).map((r) => ({ id: r.id, text: r.text, ...r.meta }))
   }
 
   /** What a lesson was worth, said for one your own session was given. */
@@ -105,13 +106,15 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, 
     if (!MARKS.has(said)) throw new HttpError(400, 'mark is helped, not_needed or wrong')
     const id = uid(lesson, 'lesson')
     if (session !== undefined && session !== null && typeof session !== 'string') throw new HttpError(400, 'invalid session')
+    const params = [id, ownerOf(who), said, session ?? null]
+    const mine = await within(who, params)
     const { rows } = await pool.query(
       // One mark is about one piece of work: the latest one that was given the lesson.
       `update lesson_given set mark = $3, kept = false where lesson = $1 and (session, ticket) = (
          select session, ticket from lesson_given where lesson = $1 and member = $2 and ($4::text is null or session = $4)
-           and given_at > now() - interval '30 days' order by given_at desc limit 1)
+           and given_at > now() - interval '30 days' ${mine} order by given_at desc limit 1)
        returning ticket, repo`,
-      [id, ownerOf(who), said, session ?? null]
+      params
     )
     if (!rows.length) throw new HttpError(404, 'no session of yours was given that lesson')
     // No name and no session: a mark is about the lesson, not about who said so.

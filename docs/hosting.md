@@ -91,10 +91,15 @@ const reposOf = (who) => (who.id ? repositoriesOf(who.id) : null)
   back to every repository.
 - **Still for the whole team:** skills, token savers, the context for every project, people's names and the settings. An
   admin approves what is shared there.
-- **A lesson for several projects** is read in each of them, and names them all.
+- **A lesson for several projects** is read in each of them, and names only the ones the reader sees. Where members may
+  approve lessons, only somebody who sees all of them can decide it.
+- **A work plan** stays with the one who made it: when they no longer see its repository they can still delete it, not
+  read or change it.
 - **A ticket held on another project** looks free in the app. An agent that starts on it is told that someone on another
   project has it, without a name.
 - **A folder without a git remote** has no address to name, so only people without a limit can share work on it.
+- **Event numbers** count the whole team's events. From `next` and `latest` a reader can tell how much happens elsewhere,
+  never what or whose.
 - **What you read yourself is not cut:** `work`, the webhook and the Slack digest carry the whole team's work.
 
 ## Storage

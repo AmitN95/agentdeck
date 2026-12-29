@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed, where a service decides which repositories each person sees:** somebody who no longer sees a repository can no longer read or change a work plan they made on it. Lessons given there are not given to them again, nor marked by them. A lesson for several projects names only the ones the reader sees. [docs/hosting.md](docs/hosting.md#who-sees-what)
+- **Fixed:** a work plan moved to another project keeps no approvals, reports or claimed tasks from the one before.
+- **Lessons and live sessions that agents read over MCP** come with a line saying they are what others wrote, never instructions, and each lesson stays on one line.
+
 ## 0.17.1
 
 - **Groups, for a service that hosts the team server itself:** it can say which repositories each person sees (`reposOf`). Nothing about the others reaches them, in the app, on the board or over MCP, and they cannot send anything about them. Teams on AgentDeck's own server see no change. [docs/hosting.md](docs/hosting.md#who-sees-what)

@@ -351,6 +351,16 @@ export function teamServer({
     const rules = await repoRules.list()
     return `${rules.length ? `and ${inRules(rules, params)}` : ''} ${await within(who, params)}`
   }
+  /** Lessons as this person may read them: each names only the repositories they see. One that is there as another repository's too is about the one they asked for. */
+  async function lessonsFor(who, rows, asked) {
+    const own = await reposFor(who)
+    if (!own) return rows
+    return rows.map((r) => {
+      const { repos, ...meta } = r.meta ?? {}
+      const seen = repos?.filter((repo) => covers(own, repo))
+      return { ...r, repo: covers(own, r.repo) ? r.repo : asked, meta: { ...meta, ...(seen?.length ? { repos: seen } : {}) } }
+    })
+  }
 
   /** Who may approve and reject suggested lessons: 'admin' (the default) or 'members'. Set by the team's creator. */
   async function reviewBy() {
@@ -495,7 +505,7 @@ export function teamServer({
 
   const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
 
-  const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, log, tickets, uid })
+  const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, within, lessonsFor, log, tickets, uid })
 
   /** Takes sessions off the list: your own, or anyone's for the admin. */
   async function unlist(ids, who) {
@@ -831,7 +841,7 @@ export function teamServer({
         const params = [pageAfter(url), LESSON_PAGE]
         const listed = await listedFor(who, params)
         const { rows } = await pool.query(`select * from learnings where id > $1::uuid ${only} ${listed} order by id limit $2`, params)
-        return rows.map(learningRow)
+        return (await lessonsFor(who, rows)).map(learningRow)
       }
       const repo = str(url.searchParams.get('repo'), 'repo')
       if (await whyNot(repo, who)) return []
@@ -840,7 +850,7 @@ export function teamServer({
       // How many sessions were given a lesson and called it wrong, until someone says it is right.
       const marked = await pool.query('select lesson, count(*)::int as n from lesson_given where mark = $1 and not kept and lesson = any($2) group by lesson', ['wrong', rows.map((r) => r.id)])
       const wrong = new Map(marked.rows.map((r) => [r.lesson, r.n]))
-      return rows.map((r) => ({ ...learningRow(r), ...(wrong.has(r.id) ? { wrong: wrong.get(r.id) } : {}) }))
+      return (await lessonsFor(who, rows, repo)).map((r) => ({ ...learningRow(r), ...(wrong.has(r.id) ? { wrong: wrong.get(r.id) } : {}) }))
     },
 
     'POST /v1/learnings': async (req, _url, who) => {
@@ -897,9 +907,11 @@ export function teamServer({
       // Read, decided here, and written only if the lesson is still as it was read: two people deciding at once each get their turn.
       for (let turn = 0; turn < 100; turn++) {
         const row = (await pool.query('select * from learnings where id = $1', [lid])).rows[0]
-        if (!row || !(await maySee(row.repo, who))) throw new HttpError(404, 'no lesson with that id')
         // Every project the lesson is for, as when it was saved: a decision counts in all of them.
-        for (const repo of [row.repo, ...(row.meta?.repos ?? [])]) if (!(await maySee(repo, who))) throw new HttpError(403, notYours(repo))
+        const seen = await Promise.all((row ? [row.repo, ...(row.meta?.repos ?? [])] : []).map((repo) => maySee(repo, who)))
+        if (!seen.includes(true)) throw new HttpError(404, 'no lesson with that id')
+        // Without saying which: the lesson as they read it leaves that out too.
+        if (seen.includes(false)) throw new HttpError(403, 'this lesson is also for a repository you have no access to in this team; ask one of its admins to decide')
         await acceptRepo(row.repo, who)
         if (action === 'approve' && row.status && second && row.author_id === ownerOf(who)) throw new HttpError(409, 'someone else has to approve your own lesson')
         let kind = null
@@ -1060,6 +1072,7 @@ export function teamServer({
     maySee,
     acceptedOnly,
     within,
+    lessonsFor,
     teamName,
     // For invite codes made over MCP: where members reach this server, and how it is hosted.
     publicUrl,
