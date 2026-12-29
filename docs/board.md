@@ -22,6 +22,8 @@ A live session also shows its model, when known.
 Only sessions started from a ticket (Linear or GitHub issue) and shared with the team appear. It shows no titles, branch
 names, prompts, replies or code.
 
+A session’s pull request and token counts are taken only from the person whose app is listing that session.
+
 Pull request state comes from each person's AgentDeck, which reads it with their `gh`. It updates while their app runs.
 
 Search by ticket, repository or person (press `/`), narrow to one repository or to **Only mine**, and see totals under

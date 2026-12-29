@@ -156,6 +156,9 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     }
   }
 
+  const wasListed = async (session, user) =>
+    (await pool.query("select 1 as found from work_events where session = $1 and user_name = $2 and type in ('session.started', 'session.status') limit 1", [session, user])).rows.length > 0
+
   const routes = {
     'PUT /v1/work': async (req, _url, who) => {
       const rows = await body(req)
@@ -175,8 +178,17 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
         if (!w.tickets.length) continue
         await acceptRepo(w.repo, who)
         const member = ownerOf(who)
-        const before = (await pool.query('select member, pr from session_work where session = $1', [w.session])).rows[0]
-        if (before && before.member !== member) continue
+        // A session belongs to whoever is listing it (presence): nobody else reports its work, the admin included.
+        const listed = (await pool.query('select owner from presence where id = $1', [w.session])).rows[0]?.owner
+        if (listed && listed !== member) continue
+        let before = (await pool.query('select member, user_name, pr from session_work where session = $1', [w.session])).rows[0]
+        if (before && before.member !== member) {
+          // Somebody else's report got here first. Whoever is listing the session takes it over, unless the one who made
+          // it was listed under this id too: then it is their finished session, and it stays theirs.
+          if (!listed || (await wasListed(w.session, before.user_name))) continue
+          await pool.query('delete from session_work where session = $1 and member = $2', [w.session, before.member])
+          before = undefined
+        }
         if (!before && (await pool.query('select count(*)::int as n from session_work where member = $1', [member])).rows[0].n >= MAX_ROWS) {
           await pool.query('delete from session_work where session = (select session from session_work where member = $1 order by updated_at limit 1)', [member])
         }

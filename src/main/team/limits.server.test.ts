@@ -1,5 +1,5 @@
 // @vitest-environment node
-// What one person can make a team server store and do: lessons a minute and a day, suggestions waiting, MCP batches, and the
+// What one person can make a team server store and do (and whose session work is whose): lessons a minute and a day, suggestions waiting, MCP batches, and the
 // history of a lesson an admin writes over.
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -223,5 +223,63 @@ describe('a lesson an admin writes over', () => {
     const actors = Object.fromEntries((await t.history()).map((e) => [(e as unknown as { id: string }).id, e.actor]))
     // A restore keeps the names in the backup.
     expect(actors).toEqual({ [now.id]: 'Dana Cohen', [old.id]: 'Somebody Else', [restored.id]: 'Somebody Else' })
+  })
+})
+
+describe('who a session’s work belongs to', () => {
+  const ID = 'session-1'
+  const listing = (user: string) => [{ id: ID, repo: REPO, user, machine: 'm', title: 't', branch: 'b', agent: 'claude', status: 'running', tickets: ['ENG-1'] }]
+  const report = (user: string, number: number) => [{ id: ID, repo: REPO, user, agent: 'claude', tickets: ['ENG-1'], pr: { number, state: 'open', checks: 'pass' } }]
+  async function three(options: object = {}) {
+    const t = team(options)
+    const dana = await t.member('Dana')
+    const omer = await t.member('Omer')
+    const list = (who: { token: string }, user: string) => t.call('PUT', '/v1/presence', listing(user), who.token)
+    const work = async (who: { token: string }, user: string, number: number) => expect((await t.call('PUT', '/v1/work', report(user, number), who.token)).status).toBe(200)
+    const rows = async () => (await t.pool.query('select member, pr from session_work', [])).rows.map((r: { member: string; pr: unknown }) => [r.member, (typeof r.pr === 'string' ? JSON.parse(r.pr) : (r.pr as { number: number } | null))?.number])
+    return { ...t, dana, omer, list, work, rows }
+  }
+
+  it('is whoever is listing it: a report from anybody else is left out, the admin’s too', async () => {
+    const t = await three()
+    await t.list(t.dana, 'Dana')
+    await t.work(t.omer, 'Omer', 2)
+    await t.work({ token: OWNER }, 'admin', 3)
+    expect(await t.rows()).toEqual([])
+    await t.work(t.dana, 'Dana', 1)
+    expect(await t.rows()).toEqual([[t.dana.id, 1]])
+  })
+
+  it('goes to the one listing it when somebody else’s report came first', async () => {
+    const t = await three()
+    await t.work(t.omer, 'Omer', 2)
+    await t.list(t.dana, 'Dana')
+    await t.work(t.dana, 'Dana', 1)
+    expect(await t.rows()).toEqual([[t.dana.id, 1]])
+    await t.work(t.omer, 'Omer', 2)
+    expect(await t.rows()).toEqual([[t.dana.id, 1]])
+  })
+
+  it('stays with its owner after it ends, even if somebody lists the same id again', async () => {
+    const t = await three()
+    await t.list(t.dana, 'Dana')
+    await t.work(t.dana, 'Dana', 1)
+    await t.call('DELETE', '/v1/presence', [ID], t.dana.token)
+    await t.work(t.omer, 'Omer', 2)
+    await t.list(t.omer, 'Omer')
+    await t.work(t.omer, 'Omer', 2)
+    expect(await t.rows()).toEqual([[t.dana.id, 1]])
+  })
+
+  it('works the same for the admin and for a host’s own sign-in', async () => {
+    const owner = await three()
+    await owner.list({ token: OWNER }, 'Amit')
+    await owner.work({ token: OWNER }, 'Amit', 4)
+    expect(await owner.rows()).toEqual([['admin', 4]])
+    const who = { id: randomUUID(), name: 'Dana Cohen', role: 'member' }
+    const hosted = team({ hostMembers: true, signIn: async (token: string) => (token === 'from-the-host' ? who : null) })
+    expect((await hosted.call('PUT', '/v1/presence', listing('x'), 'from-the-host')).status).toBe(200)
+    expect((await hosted.call('PUT', '/v1/work', report('x', 5), 'from-the-host')).status).toBe(200)
+    expect((await hosted.pool.query('select member from session_work', [])).rows).toEqual([{ member: who.id }])
   })
 })
