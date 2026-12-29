@@ -84,6 +84,15 @@ export function refusedForGood(e: unknown): boolean {
   return (status === 400 || status === 413 || status === 422) && !/PGRST20\d|invalid agent|agent_check/.test(message)
 }
 
+/** A refusal in the server's own words, without the address and status in front, for a person to read. */
+export function plainly(e: unknown): Error {
+  const error = e as Error
+  const said = error.message.replace(/^\S+ answered \d{3}: /, '')
+  // Supabase answers with JSON of its own.
+  error.message = /"message":"((?:[^"\\]|\\.)*)"/.exec(said)?.[1] ?? said
+  return error
+}
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
     throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)

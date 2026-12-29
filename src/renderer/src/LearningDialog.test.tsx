@@ -103,11 +103,11 @@ describe('Save learning dialog', () => {
 
   it('shows why a team will not take it, in the server’s words, and keeps what was typed', async () => {
     const { save, box, onClose } = open({
-      addLearning: vi.fn(async () => Promise.reject(new Error("Error invoking remote method 'sessions:learning': Error: host answered 400: this looks like a key")))
+      addLearning: vi.fn(async () => Promise.reject(new Error("Error invoking remote method 'sessions:learning': Error: this looks like a key")))
     })
     await userEvent.type(box(), 'key sk-123')
     await userEvent.click(save())
-    expect(await screen.findByText('host answered 400: this looks like a key')).toBeTruthy()
+    expect((await screen.findByRole('alert')).textContent).toBe('this looks like a key')
     expect((box() as HTMLTextAreaElement).value).toBe('key sk-123')
     expect(onClose).not.toHaveBeenCalled()
   })

@@ -9,7 +9,7 @@ import { Inbox } from '../inbox'
 import { refusedNote } from '../notify'
 import { SessionManager } from '../sessions'
 import { writeBackup } from '../../shared/lessons'
-import { refusedForGood } from './backend'
+import { plainly, refusedForGood } from './backend'
 import { handle } from './mcp'
 import { Team } from './index'
 import { Teams } from './registry'
@@ -61,7 +61,8 @@ const entry = (text: string) => ({ id: crypto.randomUUID(), repo: REPO, kind: 'd
 describe('a lesson the team will never take', () => {
   it('is not queued when a person saves it: they get the server’s words', async () => {
     const t = member()
-    await expect(t.addLearning(input('key sk-secret'))).rejects.toThrow(SAID)
+    // The server's words alone, with no address or status in front.
+    await expect(t.addLearning(input('key sk-secret'))).rejects.toMatchObject({ message: SAID })
     expect(t.status()).toMatchObject({ ok: true, pending: 0 })
   })
 
@@ -92,7 +93,7 @@ describe('a lesson the team will never take', () => {
     const told: string[][] = []
     t.onRefused = (...about) => told.push(about)
     expect(await t.flush()).toBe(0)
-    expect(told.map(([what, text, why]) => [what, text, why.includes(SAID)])).toEqual([
+    expect(told.map(([what, text, why]) => [what, text, why === SAID])).toEqual([
       ['lesson', 'key sk-secret', true],
       ['history entry', 'decided sk-secret', true]
     ])
@@ -153,6 +154,10 @@ describe('a lesson the team will never take', () => {
     expect(inbox.list().map((n) => n.text)).toEqual(['the only copy'])
     inbox.dismiss(inbox.list()[0].id)
     expect(inbox.list()).toEqual([])
+  })
+
+  it('puts Supabase’s refusal in its own words', () => {
+    expect(plainly(new Error('x.supabase.co answered 400: {"code":"23514","message":"too long"}')).message).toBe('too long')
   })
 
   it('keeps each refused text in its own notice', () => {

@@ -7,7 +7,7 @@ import { atomicPresence } from '../atomic'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
-import { PRESENCE_TTL_MS, refusedForGood, type TeamBackend } from './backend'
+import { PRESENCE_TTL_MS, plainly, refusedForGood, type TeamBackend } from './backend'
 import { CloudBackend } from './cloud'
 import { LocalBackend } from './local'
 import { SelfHostedBackend } from './selfhosted'
@@ -409,14 +409,14 @@ export class Team {
   private throwRefused(e: unknown): void {
     if (!refusedForGood(e)) return
     this.lastError = undefined
-    throw e
+    throw plainly(e)
   }
 
   /** Whether this refusal is for good and the person was told, so the entry can stop waiting. */
   private told(e: unknown, what: Parameters<Refused>[0], text: string): boolean {
     if (!this.onRefused || !refusedForGood(e)) return false
     this.lastError = undefined
-    this.onRefused(what, text, (e as Error).message)
+    this.onRefused(what, text, plainly(e).message)
     return true
   }
 
@@ -488,7 +488,10 @@ export class Team {
     // Approving a lesson again says it is right, which is worth sending only when a session called it wrong.
     if (action === 'approve' && !lesson.status && !lesson.wrong && !changed && (edited === undefined || normText(edited) === normText(lesson.text))) return
     if (action === 'reject' && lesson.status === 'rejected') return
-    await this.attempt(() => this.backend.decideLearning(id, action, edited, changed))
+    await this.attempt(() => this.backend.decideLearning(id, action, edited, changed)).catch((e) => {
+      this.throwRefused(e)
+      throw e
+    })
     if (this.backend.auditsLessons) return // the server wrote it, from who is signed in
     const kind = decisionKind(lesson, action, edited)
     await this.record(
