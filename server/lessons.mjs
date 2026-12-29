@@ -2,10 +2,16 @@
 // add more, narrow it to topics, and say where and when it was learned. What agents do with a lesson they were given
 // is recorded as a mark, without free text.
 import { oneLine } from './input.mjs'
+import { inRules } from './repos.mjs'
 
 export const GIVE_MAX = 8
 const GIVE_CHARS = 6000
 export const MARKS = new Set(['helped', 'not_needed', 'wrong'])
+// One mark is about one piece of work: the latest one that was given the lesson. A fixed text: see `inRules`.
+const MARK = `update lesson_given set mark = $3, kept = false where lesson = $1 and (session, ticket) = (
+   select session, ticket from lesson_given where lesson = $1 and member = $2 and ($4::text is null or session = $4)
+     and given_at > now() - interval '30 days' and ${inRules(5)} order by given_at desc limit 1)
+ returning ticket, repo`
 
 const line = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? oneLine(v) : null)
 const list = (v, max, each, clean) => {
@@ -106,16 +112,7 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, withi
     if (!MARKS.has(said)) throw new HttpError(400, 'mark is helped, not_needed or wrong')
     const id = uid(lesson, 'lesson')
     if (session !== undefined && session !== null && typeof session !== 'string') throw new HttpError(400, 'invalid session')
-    const params = [id, ownerOf(who), said, session ?? null]
-    const mine = await within(who, params)
-    const { rows } = await pool.query(
-      // One mark is about one piece of work: the latest one that was given the lesson.
-      `update lesson_given set mark = $3, kept = false where lesson = $1 and (session, ticket) = (
-         select session, ticket from lesson_given where lesson = $1 and member = $2 and ($4::text is null or session = $4)
-           and given_at > now() - interval '30 days' ${mine} order by given_at desc limit 1)
-       returning ticket, repo`,
-      params
-    )
+    const { rows } = await pool.query(MARK, [id, ownerOf(who), said, session ?? null, ...(await within(who))])
     if (!rows.length) throw new HttpError(404, 'no session of yours was given that lesson')
     // No name and no session: a mark is about the lesson, not about who said so.
     await log.record('lesson.marked', { repo: rows[0].repo, user: '', session: '', agent: 'mcp', tickets: [rows[0].ticket], lessons: [id], mark: said })

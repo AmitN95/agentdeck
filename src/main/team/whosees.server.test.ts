@@ -327,6 +327,27 @@ describe('who sees which repository', () => {
     expect((await t.tool(omer.token, 'start_session', { repo: SHOP, title: 'x', ticket: 'TWO-1' })).structuredContent).toMatchObject({ held_by: 'Dana' })
   })
 
+  it('asks the database the same whoever reads: what somebody sees is only ever a value', async () => {
+    const pool = d1(openD1())
+    const t = await filled({ pool })
+    const query = vi.spyOn(pool, 'query')
+    /** Every query text it takes to answer all of this for one person. */
+    const texts = async (token: string) => {
+      query.mockClear()
+      for (const path of ['/v1/learnings?all=1', '/v1/learnings?all=1&review=1', '/v1/decisions?all=1', '/v1/presence?all=1', `/v1/presence?repo=${SHOP}`, '/v1/board'])
+        expect((await t.call('GET', path, undefined, token)).status, path).toBe(200)
+      for (const [name, args] of [['list_projects', {}], ['list_sessions', {}], ['list_sessions', { repo: SHOP }]] as const) expect((await t.tool(token, name, args)).isError, name).toBeUndefined()
+      await t.call('POST', '/v1/lessons/mark', { lesson: t.ids.corner, mark: 'helped' }, token)
+      return new Set((query.mock.calls as unknown as [string][]).map(([text]) => text).filter((text) => text.includes('unnest(')))
+    }
+    const everything = await texts(t.lior.token)
+    expect(everything.size).toBe(12)
+    for (const rules of [[SHOP], ['github.com/acme/*', 'gitlab.com/other/my_site'], []]) {
+      t.sees.set(t.lior.id, rules)
+      expect(await texts(t.lior.token)).toEqual(everything)
+    }
+  })
+
   it('takes an empty list as no repository at all, which the app understands too', async () => {
     const t = await filled()
     t.sees.set(t.lior.id, [])

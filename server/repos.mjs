@@ -33,23 +33,19 @@ export function both(team, own) {
   return [...new Set([...own.filter((r) => inside(r, team)), ...team.filter((r) => inside(r, own))])].sort()
 }
 
-/** The rules as SQL arguments: exact repo keys, and what the keys of an owner rule start with ('host/owner/'). */
-export function ruleSql(rules) {
-  return {
-    exact: rules.filter((r) => !r.endsWith('/*')),
-    owners: rules.filter((r) => r.endsWith('/*')).map((r) => r.slice(0, -1))
-  }
+/**
+ * SQL: whether `repo` is under the rules in parameter `$n` and the two after it, whose values are `ruleValues`. A query about
+ * several repositories is one fixed text with this in it, the same whoever asks: what somebody sees is only ever a value.
+ * A function declaration and not a constant, because mcp.mjs, which this file imports, uses it while it loads.
+ */
+export function inRules(n) {
+  return `($${n} or repo = any($${n + 1}) or exists (select 1 from unnest($${n + 2}::text[]) as o(value) where substr(repo, 1, length(o.value)) = o.value and length(repo) > length(o.value)))`
 }
 
-/** SQL: whether `repo` is under one of the owners in this parameter. */
-export const underOwner = (param) =>
-  `exists (select 1 from unnest(${param}::text[]) as o(value) where substr(repo, 1, length(o.value)) = o.value and length(repo) > length(o.value))`
-
-/** SQL: whether `repo` is under these rules. Adds their values to the query's `params`. */
-export function inRules(rules, params) {
-  const { exact, owners } = ruleSql(rules)
-  params.push(exact, owners)
-  return `(repo = any($${params.length - 1}) or ${underOwner(`$${params.length}`)})`
+/** Rules as the three values `inRules` reads: whether it is every repository (null), exact repo keys, and what the keys of an owner rule start with ('host/owner/'). */
+export function ruleValues(rules) {
+  const own = rules ?? []
+  return [rules === null, own.filter((r) => !r.endsWith('/*')), own.filter((r) => r.endsWith('/*')).map((r) => r.slice(0, -1))]
 }
 
 /** The rules, read from the database and kept for a few seconds (several server instances may share one database). */

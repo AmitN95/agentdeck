@@ -4,7 +4,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { mcp } from './mcp.mjs'
-import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refusal, RepoRules } from './repos.mjs'
+import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refusal, RepoRules, ruleValues } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
 import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
@@ -72,6 +72,12 @@ const uid = (v, name = 'id') => {
 }
 /** Lessons per page when listing a whole team (backups). */
 const LESSON_PAGE = 2000
+// What is read about several repositories at once, each a fixed text: see `inRules`.
+const LESSONS = `select * from learnings where id > $1::uuid and ${inRules(3)} order by id limit $2`
+const APPROVED_LESSONS = `select * from learnings where id > $1::uuid and status is null and ${inRules(3)} order by id limit $2`
+const DECISIONS = `select * from decisions where id > $1::uuid and created_at >= $2 and ${inRules(4)} order by id limit $3`
+const LIVE = `select * from presence where updated_at >= $1 and ${inRules(2)} order by updated_at desc limit 5000`
+const LIVE_ON = `select * from presence where updated_at >= $1 and repo = any($5) and ${inRules(2)} order by updated_at desc limit 5000`
 const oneOf = (v, set, name) => {
   if (!set.has(v)) throw new HttpError(400, `invalid ${name}`)
   return v
@@ -383,15 +389,14 @@ export function teamServer({
     if (!rules.length && !own) return rows
     return rows.filter((r) => !applies(r) || (accepts(rules, keyOf(r)) && (!own || covers(own, keyOf(r)))))
   }
-  /** SQL that leaves out the repositories this person may not see, so that a limit counts only what they do. Adds its values to `params`. */
-  const within = async (who, params) => {
-    const own = await reposFor(who)
-    return own ? `and ${inRules(own, params)}` : ''
-  }
+  /** The values for `inRules` that leave out the repositories this person may not see, so that a limit counts only what they do. */
+  const within = async (who) => ruleValues(await reposFor(who))
   /** The same with the team's own list, for what is read in pages: every page is then full, and paging by the last id stays complete. */
-  const listedFor = async (who, params) => {
+  const listedFor = async (who) => {
     const rules = await repoRules.list()
-    return `${rules.length ? `and ${inRules(rules, params)}` : ''} ${await within(who, params)}`
+    const own = await reposFor(who)
+    if (own) return ruleValues(both(rules, own))
+    return ruleValues(rules.length ? rules : null)
   }
   /** Lessons as this person may read them: each names only the repositories they see. One that is there as another repository's too is about the one they asked for. */
   async function lessonsFor(who, rows, asked) {
@@ -963,9 +968,7 @@ export function teamServer({
       // all=1: every lesson in the team, for backups.
       // Pages by id (after = the last id of the previous page) so a backup is complete however many lessons there are.
       if (url.searchParams.get('all') === '1') {
-        const params = [pageAfter(url), LESSON_PAGE]
-        const listed = await listedFor(who, params)
-        const { rows } = await pool.query(`select * from learnings where id > $1::uuid ${only} ${listed} order by id limit $2`, params)
+        const { rows } = await pool.query(only ? APPROVED_LESSONS : LESSONS, [pageAfter(url), LESSON_PAGE, ...(await listedFor(who))])
         return (await lessonsFor(who, rows)).map(learningRow)
       }
       const repo = str(url.searchParams.get('repo'), 'repo')
@@ -1086,9 +1089,7 @@ export function teamServer({
       const given = url.searchParams.get('since')
       const since = given ? time(given, 'since') : '1970-01-01T00:00:00Z'
       if (url.searchParams.get('all') === '1') {
-        const params = [pageAfter(url), since, LESSON_PAGE]
-        const listed = await listedFor(who, params)
-        const { rows } = await pool.query(`select * from decisions where id > $1::uuid and created_at >= $2 ${listed} order by id limit $3`, params)
+        const { rows } = await pool.query(DECISIONS, [pageAfter(url), since, LESSON_PAGE, ...(await listedFor(who))])
         return rows.map(decisionRow)
       }
       const repo = str(url.searchParams.get('repo'), 'repo')
@@ -1203,9 +1204,8 @@ export function teamServer({
       // all=1: every live session in the team, on any project (people and remote agents).
       const all = url.searchParams.get('all') === '1'
       if (!repos.length && !all) return []
-      const params = all ? [since] : [since, repos]
-      const mine = await within(who, params)
-      const { rows } = await pool.query(`select * from presence where updated_at >= $1 ${all ? '' : 'and repo = any($2)'} ${mine} order by updated_at desc limit 5000`, params)
+      const mine = await within(who)
+      const { rows } = await (all ? pool.query(LIVE, [since, ...mine]) : pool.query(LIVE_ON, [since, ...mine, repos]))
       return (await acceptedOnly(rows, (r) => r.repo, who)).map(presenceRow)
     }
   }
