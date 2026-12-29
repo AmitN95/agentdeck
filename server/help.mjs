@@ -1,0 +1,374 @@
+// Asking the team for help: one person's agent asks, a teammate's agent does that part and reports back. A person stands
+// between every step that shares text or starts work:
+//
+//   the asker approves the request  ->  teammates who opted in see it and may offer  ->  the asker's agent chooses
+//   ->  the helper approves the request's exact text  ->  their agent works and drafts a report
+//   ->  the helper approves the report's exact text  ->  the asker's agent reads it
+//
+// Agents do their part over MCP (mcp.mjs). Approving, declining and switching helping on are only here, for the team's web
+// page (routes below refuse every other sign-in), so no agent can approve for its person. The server runs nothing and
+// wakes nobody: a request waits until somebody's agent or somebody's browser asks.
+import { createHash, randomUUID } from 'node:crypto'
+import { oneLine, stored } from './input.mjs'
+import { normalizeRepo } from './mcp.mjs'
+
+export const HELP_HOURS = 72
+export const HELP_TOOLS_NOTE = 'When part of a task needs something you cannot do (a Figma file, another system), ask_for_help; check help_inbox when you start. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.'
+/** A finished request is kept this long after it expired, so its report can still be read. */
+const KEPT_DAYS = 7
+export const CONFIDENCE = ['low', 'medium', 'high']
+export const MAX_NEED = 4000
+export const MAX_REPORT = 8000
+export const OPEN_PER_PERSON = 10
+export const ASKS_PER_DAY = 30
+export const HELPERS_PER_REQUEST = 5
+/** How often one helper's agent may replace its report before a person has to choose again. */
+const DRAFTS = 10
+const TAG = /^[a-z0-9][a-z0-9.+-]{0,39}$/
+
+/** Text people and agents wrote: several lines, without control characters or the invisible marks that reorder text. */
+const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Variation_Selector}\u2028\u2029]/gu
+
+/** The plain shapes of keys and tokens. A help for the person who reads the text, not a guarantee. */
+const SECRETS = [
+  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}/,
+  /\bgithub_pat_[A-Za-z0-9_]{40}/,
+  /\bsk-[A-Za-z0-9_-]{32}/,
+  /\bxox[abprs]-[0-9A-Za-z-]{20}/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./,
+  /\badk1_[A-Za-z0-9_-]{20}/,
+  /\b(?:agent|feed|access|refresh)_(?=[a-z0-9_-]{0,31}[A-Z])[A-Za-z0-9_-]{32}/,
+  /\bfigd_[A-Za-z0-9_-]{20}/
+]
+export const hasSecret = (s) => SECRETS.some((re) => re.test(s))
+
+export const textHash = (s) => createHash('sha256').update(s).digest('hex')
+
+/** Why something was refused, with the status a REST route answers. */
+export class HelpError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+const refuse = (status, message) => {
+  throw new HelpError(status, message)
+}
+
+function prose(v, name, max) {
+  if (typeof v !== 'string' || v.length > max) refuse(400, `"${name}" must be a text of up to ${max} characters`)
+  const out = v.replace(/\r\n?/g, '\n').replace(HIDDEN, '').trim()
+  if (!out) refuse(400, `"${name}" is empty`)
+  if (hasSecret(out)) refuse(400, `"${name}" looks like it holds a key or a token. Take it out: it would be shown to teammates`)
+  return out
+}
+
+export function cleanTags(v, max = 20) {
+  if (!Array.isArray(v) || v.length > max) refuse(400, `give up to ${max} capabilities`)
+  const out = [...new Set(v.map((t) => (typeof t === 'string' ? t.trim().toLowerCase().replace(/\s+/g, '-') : '')))]
+  if (out.some((t) => !TAG.test(t))) refuse(400, 'a capability is a short name such as figma or aws: letters, digits, ".", "+" and "-"')
+  return out
+}
+
+const live = 'expires_at > now()'
+
+/**
+ * pool: the storage. maySee(repo, who) and acceptRepo(repo, who): which repositories a person has here. creator: whether
+ * the team has a creator who signs in with the server's own token, and so is no member.
+ */
+export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreator = true }) {
+  const me = (who) => who.id ?? 'admin'
+
+  /** Everybody in the team now. Somebody removed is nobody: what they asked or offered stops counting at once. */
+  async function people() {
+    const { rows } = await pool.query('select id, name, role from members where revoked_at is null order by name limit 500')
+    const all = [...(hasCreator ? [{ id: 'admin', name: `${teamName} admin`, role: 'admin' }] : []), ...rows]
+    return new Map(all.map((p) => [String(p.id), p]))
+  }
+
+  async function settingsOf(member) {
+    const { rows } = await pool.query('select tags, askers, reads from help_settings where member = $1', [member])
+    const s = rows[0]
+    return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads }
+  }
+
+  const log = (request, actor, action) => pool.query('insert into help_log (id, request_id, actor, action) values ($1, $2, $3, $4)', [randomUUID(), request, actor, action])
+
+  /** May this person help with this request now: opted in, a matching capability, the asker allowed, the repository theirs. */
+  async function eligible(request, person, settings) {
+    if (!person || String(person.id) === request.from_id) return false
+    const s = settings ?? (await settingsOf(String(person.id)))
+    if (!s.capabilities.some((c) => request.tags.includes(c))) return false
+    if (s.askers && !s.askers.includes(request.from_id)) return false
+    return await maySee(request.repo, person)
+  }
+
+  /** Who could help with these capabilities on this repository: what they declared, never a rating. */
+  async function helpers(who, { repo, tags }) {
+    const [team, { rows }] = await Promise.all([people(), pool.query('select member, tags, askers from help_settings limit 500')])
+    const out = []
+    for (const r of rows) {
+      const person = team.get(r.member)
+      if (!person || r.member === me(who) || !r.tags.length || (r.askers && !r.askers.includes(me(who)))) continue
+      if (tags && !r.tags.some((t) => tags.includes(t))) continue
+      if (repo && !(await maySee(repo, person))) continue
+      out.push({ member_id: r.member, name: person.name, capabilities: r.tags })
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async function find(id) {
+    const { rows } = await pool.query(`select * from help_requests where id = $1 and ${live}`, [String(id ?? '')])
+    return rows[0]
+  }
+  const offerOf = async (request, member) => (await pool.query('select * from help_offers where request_id = $1 and member = $2', [request, member])).rows[0]
+  const gone = () => refuse(404, 'no such request (it may have expired or been cancelled)')
+
+  /** The request as its asker has it, checked again every time: they still see the repository. */
+  async function own(who, id) {
+    const r = await find(id)
+    if (!r || r.from_id !== me(who) || !(await maySee(r.repo, who))) gone()
+    return r
+  }
+
+  /** An open request and your offer on it, only while you may still help with it. */
+  async function asHelper(who, id) {
+    const r = await find(id)
+    const team = await people()
+    if (!r || r.state !== 'open' || !team.has(r.from_id) || !(await eligible(r, team.get(me(who))))) gone()
+    return { request: r, offer: await offerOf(r.id, me(who)), from: team.get(r.from_id).name }
+  }
+
+  /** Moves an offer on only from the state it was seen in, so two answers at once cannot both count. */
+  async function move(request, member, from, set, params = []) {
+    const at = params.length + 3
+    const { rowCount } = await pool.query(
+      `update help_offers set ${set}, updated_at = now() where request_id = $${at - 2} and member = $${at - 1} and state = $${at}`,
+      [...params, request, member, from]
+    )
+    if (!rowCount) refuse(409, 'it changed meanwhile: look again')
+  }
+
+  async function ask(who, { repo, need, tags }) {
+    const key = normalizeRepo(typeof repo === 'string' ? repo.slice(0, 500) : '')
+    if (!key.includes('/')) refuse(400, '"repo" should be a git remote URL or host/owner/name')
+    await acceptRepo(key, who)
+    const text = prose(need, 'need', MAX_NEED)
+    const wanted = cleanTags(tags ?? [], 5)
+    if (!wanted.length) refuse(400, 'say which capabilities are needed, e.g. ["figma"]')
+    await pool.query(`delete from help_requests where expires_at < now() - interval '${KEPT_DAYS} days'`)
+    const open = await pool.query(`select count(*)::int as n from help_requests where from_id = $1 and state <> 'closed' and ${live}`, [me(who)])
+    if (open.rows[0].n >= OPEN_PER_PERSON) refuse(429, `you have ${OPEN_PER_PERSON} open requests: cancel one first`)
+    const today = await pool.query(`select count(*)::int as n from help_requests where from_id = $1 and created_at > now() - interval '24 hours'`, [me(who)])
+    if (today.rows[0].n >= ASKS_PER_DAY) refuse(429, `you have asked ${ASKS_PER_DAY} times in a day; try again later`)
+    const id = randomUUID()
+    const team = await people()
+    const name = team.get(me(who))?.name ?? oneLine(who.name)
+    await pool.query(
+      `insert into help_requests (id, from_id, from_name, repo, need, tags, state, expires_at) values ($1, $2, $3, $4, $5, $6, 'waiting', now() + interval '${HELP_HOURS} hours')`,
+      [id, me(who), name, key, text, stored(wanted)]
+    )
+    await log(id, me(who), 'asked')
+    return { id, repo: key, tags: wanted, helpers: await helpers(who, { repo: key, tags: wanted }) }
+  }
+
+  async function offer(who, id, confidence) {
+    if (!CONFIDENCE.includes(confidence)) refuse(400, 'confidence is low, medium or high')
+    const { request, offer: mine } = await asHelper(who, id)
+    if (!mine) {
+      const name = (await people()).get(me(who)).name
+      await pool.query(`insert into help_offers (request_id, member, name, confidence, state) values ($1, $2, $3, $4, 'offered') on conflict do nothing`, [request.id, me(who), name, confidence])
+      await log(request.id, me(who), 'offered')
+    } else if (mine.state === 'declined') refuse(409, 'your person declined this one')
+    // Said again, or said after being chosen: only the confidence changes.
+    else await pool.query('update help_offers set confidence = $3 where request_id = $1 and member = $2', [request.id, me(who), confidence])
+    return { ok: true }
+  }
+
+  async function choose(who, id, member) {
+    const r = await own(who, id)
+    if (r.state !== 'open') refuse(409, r.state === 'waiting' ? 'your person has not approved the request yet' : 'the request is closed')
+    const person = (await people()).get(String(member))
+    if (!person || !(await eligible(r, person))) refuse(404, 'that teammate cannot help with this one')
+    const theirs = await offerOf(r.id, String(person.id))
+    if (theirs && theirs.state !== 'offered') refuse(409, theirs.state === 'declined' ? 'they declined' : 'they are already chosen')
+    const chosen = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
+    if (chosen.rows[0].n >= HELPERS_PER_REQUEST) refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
+    if (theirs) await move(r.id, theirs.member, 'offered', "state = 'chosen'")
+    else await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'chosen')`, [r.id, String(person.id), person.name])
+    await log(r.id, me(who), 'chosen')
+    return { name: person.name }
+  }
+
+  /** The work, once your person approved its exact text. */
+  async function task(who, id) {
+    const { request, offer: mine, from } = await asHelper(who, id)
+    if (mine?.state !== 'approved' && mine?.state !== 'drafted') refuse(403, mine?.state === 'chosen' ? 'your person has not approved this yet' : 'there is nothing here for you to do')
+    return { id: request.id, from, repo: request.repo, need: request.need }
+  }
+
+  async function report(who, id, text) {
+    const { request, offer: mine } = await asHelper(who, id)
+    if (mine?.state !== 'approved' && mine?.state !== 'drafted') refuse(403, mine?.state === 'sent' ? 'the report was already sent' : 'your person has not approved this work')
+    if (mine.drafts >= DRAFTS) refuse(429, 'too many drafts for one request: your person has to look at it')
+    await move(request.id, me(who), mine.state, `state = 'drafted', report = $1, drafts = drafts + 1`, [prose(text, 'report', MAX_REPORT)])
+    await log(request.id, me(who), 'drafted')
+    return { ok: true }
+  }
+
+  /** The asker takes the request back, or a helper their part in it. A report already sent stays. */
+  async function cancel(who, id) {
+    const r = await find(id)
+    if (r?.from_id === me(who)) {
+      await pool.batch([
+        [`update help_requests set state = 'closed' where id = $1`, [r.id]],
+        [`update help_offers set state = 'declined', report = null where request_id = $1 and state <> 'sent'`, [r.id]]
+      ])
+    } else {
+      const { rowCount } = await pool.query(`update help_offers set state = 'declined', report = null, updated_at = now() where request_id = $1 and member = $2 and state not in ('sent', 'declined')`, [String(id ?? ''), me(who)])
+      if (!rowCount) gone()
+    }
+    await log(String(id), me(who), 'cancelled')
+    return { ok: true }
+  }
+
+  /**
+   * Everything about help that concerns you. `forAgent` leaves out what only your person should read before deciding:
+   * the text of a request you have not approved, unless you let your agent read requests to rate itself.
+   */
+  async function inbox(who, { forAgent = false } = {}) {
+    const id = me(who)
+    const [team, mine, requests, offers] = await Promise.all([
+      people(),
+      settingsOf(id),
+      pool.query(`select * from help_requests where ${live} order by (from_id = $1) desc, created_at desc limit 200`, [id]),
+      pool.query(`select o.* from help_offers o join help_requests r on r.id = o.request_id where r.expires_at > now() order by (r.from_id = $1 or o.member = $1) desc limit 2000`, [id])
+    ])
+    const asked = []
+    const toHelp = []
+    for (const r of requests.rows) {
+      if (!team.has(r.from_id)) continue
+      const theirs = offers.rows.filter((o) => o.request_id === r.id && team.has(o.member))
+      const base = { id: r.id, repo: r.repo, tags: r.tags, expiresAt: r.expires_at.toISOString() }
+      if (r.from_id === id) {
+        if (!(await maySee(r.repo, who))) continue
+        asked.push({
+          ...base,
+          need: r.need,
+          hash: textHash(r.need),
+          state: r.state,
+          offers: theirs.map((o) => ({ member_id: o.member, name: o.name, state: o.state === 'drafted' ? 'approved' : o.state, ...(o.confidence ? { confidence: o.confidence } : {}), ...(o.state === 'sent' ? { report: o.report } : {}) }))
+        })
+        continue
+      }
+      const o = theirs.find((x) => x.member === id)
+      if (o?.state === 'declined' || (r.state !== 'open' && o?.state !== 'sent') || !(await eligible(r, team.get(id), mine))) continue
+      const state = o?.state ?? 'open'
+      const readable = !forAgent || mine.reads || state === 'approved' || state === 'drafted'
+      toHelp.push({
+        ...base,
+        from: team.get(r.from_id).name,
+        state,
+        ...(o?.confidence ? { confidence: o.confidence } : {}),
+        ...(readable ? { need: r.need, hash: textHash(r.need) } : {}),
+        ...(o?.report && !forAgent ? { report: o.report, reportHash: textHash(o.report) } : {})
+      })
+    }
+    return { asked, toHelp }
+  }
+
+  /** Counts for an agent that is starting or checking in: no names and no text. */
+  async function waiting(who) {
+    const { asked, toHelp } = await inbox(who, { forAgent: true })
+    const n = (list, test) => list.filter(test).length
+    return {
+      toApprove: n(asked, (r) => r.state === 'waiting') + n(toHelp, (r) => r.state === 'chosen' || r.state === 'drafted'),
+      toDo: n(toHelp, (r) => r.state === 'approved'),
+      toOffer: n(toHelp, (r) => r.state === 'open'),
+      reports: n(asked, (r) => r.offers.some((o) => o.state === 'sent'))
+    }
+  }
+
+  // What only a person does.
+
+  async function saveSettings(who, input) {
+    const capabilities = cleanTags(input?.capabilities ?? [])
+    const askers = input?.askers ?? null
+    if (askers !== null && (!Array.isArray(askers) || askers.length > 500 || askers.some((a) => typeof a !== 'string' || a.length > 64))) refuse(400, 'invalid askers')
+    const id = me(who)
+    if (!capabilities.length) {
+      // Helping switched off: nothing waits on you any more.
+      await pool.batch([
+        ['delete from help_settings where member = $1', [id]],
+        [`update help_offers set state = 'declined', report = null where member = $1 and state <> 'sent'`, [id]]
+      ])
+    } else {
+      await pool.query(
+        `insert into help_settings (member, tags, askers, reads) values ($1, $2, $3, $4)
+         on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads`,
+        [id, stored(capabilities), askers && stored(askers), input?.reads === true]
+      )
+    }
+    return { ok: true }
+  }
+
+  /** The asker lets the team see a request: the text they were shown, and no other. */
+  async function openRequest(who, id, hash) {
+    const r = await own(who, id)
+    if (hash !== textHash(r.need)) refuse(409, 'the text changed: read it again')
+    const { rowCount } = await pool.query(`update help_requests set state = 'open' where id = $1 and state = 'waiting'`, [r.id])
+    if (!rowCount) refuse(409, 'it changed meanwhile: look again')
+    await log(r.id, me(who), 'opened')
+    return { ok: true }
+  }
+
+  /** The helper approves the work their agent is to do, or the report it wrote: each by the text they were shown. */
+  async function approve(who, id, what, hash) {
+    const { request, offer: mine } = await asHelper(who, id)
+    const [from, to, text] = what === 'report' ? ['drafted', 'sent', mine?.report] : ['chosen', 'approved', request.need]
+    if (mine?.state !== from) refuse(409, 'it changed meanwhile: look again')
+    if (hash !== textHash(text)) refuse(409, 'the text changed: read it again')
+    // The report is part of the condition too: a draft that replaced the one read is not sent.
+    if (what === 'report') {
+      const { rowCount } = await pool.query(`update help_offers set state = 'sent', updated_at = now() where request_id = $1 and member = $2 and state = 'drafted' and report = $3`, [request.id, me(who), text])
+      if (!rowCount) refuse(409, 'the text changed: read it again')
+      // So a report sent late can still be read.
+      await pool.query(`update help_requests set expires_at = now() + interval '${HELP_HOURS} hours' where id = $1`, [request.id])
+    } else await move(request.id, me(who), from, `state = '${to}'`)
+    await log(request.id, me(who), what === 'report' ? 'sent' : 'approved')
+    return { ok: true }
+  }
+
+  async function forget() {
+    await pool.query(`delete from help_requests where expires_at < now() - interval '${KEPT_DAYS} days'`)
+    await pool.query(`delete from help_log where at < now() - interval '30 days'`)
+  }
+
+  return { ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, forget, people }
+}
+
+/** The web page's routes. Every one of them is refused to anything but a browser signed in to that page. */
+export function helpRoutes({ desk, body, HttpError }) {
+  const person = (fn) => async (req, url, who) => {
+    // An app's sign-in and an agent's token are on disk, where an agent can read them; approving stays in the browser.
+    if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+    try {
+      return await fn(who, req.method === 'POST' ? await body(req) : undefined)
+    } catch (e) {
+      if (e instanceof HelpError) throw new HttpError(e.status, e.message)
+      throw e
+    }
+  }
+  return {
+    'GET /v1/help': person(async (who) => {
+      const [inbox, settings, team] = await Promise.all([desk.inbox(who), desk.settingsOf(who.id ?? 'admin'), desk.people()])
+      return { ...inbox, settings, teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
+    }),
+    'POST /v1/help/settings': person((who, b) => desk.saveSettings(who, b)),
+    'POST /v1/help/open': person((who, b) => desk.openRequest(who, b.id, b.hash)),
+    'POST /v1/help/approve': person((who, b) => desk.approve(who, b.id, b.what === 'report' ? 'report' : 'task', b.hash)),
+    'POST /v1/help/cancel': person((who, b) => desk.cancel(who, b.id))
+  }
+}

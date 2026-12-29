@@ -368,3 +368,43 @@ create table if not exists server_settings (
   key         text primary key,
   value       text not null
 );
+
+-- Asking the team for help (help.mjs). Who helps with what is each person's own choice: no row means off.
+create table if not exists help_settings (
+  member text primary key,
+  tags   jsonb not null,
+  askers jsonb,
+  reads  boolean not null default false
+);
+create table if not exists help_requests (
+  id         text primary key,
+  from_id    text not null,
+  from_name  text not null,
+  repo       text not null,
+  need       text not null check (length(need) <= 4000),
+  tags       jsonb not null,
+  state      text not null check (state in ('waiting', 'open', 'closed')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists help_requests_from on help_requests (from_id, created_at);
+-- A confidence belongs to one offer and goes with its request: it is never added up or kept about a person.
+create table if not exists help_offers (
+  request_id text not null references help_requests (id) on delete cascade,
+  member     text not null,
+  name       text not null,
+  confidence text check (confidence in ('low', 'medium', 'high')),
+  state      text not null check (state in ('offered', 'chosen', 'approved', 'drafted', 'sent', 'declined')),
+  report     text check (length(report) <= 8000),
+  drafts     integer not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (request_id, member)
+);
+-- Who did what, when. No text.
+create table if not exists help_log (
+  id         text primary key,
+  at         timestamptz not null default now(),
+  request_id text not null,
+  actor      text not null,
+  action     text not null
+);

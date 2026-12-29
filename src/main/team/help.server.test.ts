@@ -1,0 +1,223 @@
+// @vitest-environment node
+// Asking the team for help: a person stands before every text that is shared and every piece of work that starts.
+import { randomUUID } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+// @ts-expect-error: the server is plain JavaScript
+import { teamServer } from '../../../server/core.mjs'
+// @ts-expect-error: the server is plain JavaScript
+import { d1 } from '../../../server/d1.mjs'
+// @ts-expect-error: the server is plain JavaScript
+import { ASKS_PER_DAY, OPEN_PER_PERSON, hasSecret } from '../../../server/help.mjs'
+// @ts-expect-error: a test helper in plain JavaScript
+import { openD1 } from '../../../scripts/team-test/d1.mjs'
+import { join } from './test/join'
+
+const OWNER = 'o'.repeat(40)
+const REPO = 'github.com/acme/shop'
+const NEED = 'Move the checkout button above the total in the Figma file, then tell me the frame name.'
+
+async function team(options: object = {}) {
+  const pool = d1(openD1())
+  const server = teamServer({ pool, adminTokens: [OWNER], ...options })
+  const send = async (method: string, path: string, body: unknown, token: string) => {
+    const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), { address: '192.0.2.1' })
+    return { status: r.status, body: await r.json() }
+  }
+  /** A member as they really are: an app sign-in, an agent token and a browser on the web page. */
+  const member = async (name: string) => {
+    const made = (await send('POST', '/v1/members', { name }, OWNER)).body
+    const app: string = await join(server, made.token)
+    const agent: string = (await send('POST', '/v1/agent-token', {}, app)).body.token
+    const code: string = (await send('POST', '/v1/members/invite', { id: made.id }, OWNER)).body.token
+    const web: string = (await send('POST', '/v1/web/session', { code }, '')).body.token
+    const tool = async (tool: string, args: object = {}, token = agent) => {
+      const { body } = await send('POST', '/mcp', { jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name: tool, arguments: args } }, token)
+      return { error: !!body.result.isError, text: body.result.content[0].text as string, data: body.result.structuredContent }
+    }
+    const page = async () => (await send('GET', '/v1/help', undefined, web)).body
+    if (!web) throw new Error('no web sign-in: ' + code)
+    const probe = await send('GET', '/v1/help', undefined, web)
+    if (probe.status !== 200) throw new Error(JSON.stringify(probe))
+    const post = (path: string, body: object, token = web) => send('POST', `/v1/help/${path}`, body, token)
+    return { id: made.id as string, app, agent, web, tool, page, post }
+  }
+  return { pool, server, send, member }
+}
+
+/** Dana asks, Noa helps with figma, Omer is in the team and helps with nothing. */
+async function scene(options: object = {}) {
+  const t = await team(options)
+  const dana = await t.member('Dana')
+  const noa = await t.member('Noa')
+  const omer = await t.member('Omer')
+  await noa.post('settings', { capabilities: ['Figma'] })
+  const ask = async (need = NEED) => (await dana.tool('ask_for_help', { repo: REPO, need, tags: ['figma'] })).data.request_id as string
+  const open = async (id: string) => dana.post('open', { id, hash: (await dana.page()).asked.find((r: { id: string }) => r.id === id).hash })
+  const chosen = async () => {
+    const id = await ask()
+    await open(id)
+    await dana.tool('choose_helper', { request_id: id, member_id: noa.id })
+    return id
+  }
+  const helping = async (id: string) => (await noa.page()).toHelp.find((r: { id: string }) => r.id === id)
+  return { ...t, dana, noa, omer, ask, open, chosen, helping }
+}
+
+describe('asking the team for help', () => {
+  it('goes from one agent to a teammate’s and back, with a person before every step', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    // Not approved yet: nobody else sees it.
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toEqual([])
+    expect((await s.noa.tool('offer_help', { request_id: id, confidence: 'high' })).error).toBe(true)
+    expect((await s.dana.tool('choose_helper', { request_id: id, member_id: s.noa.id })).text).toContain('has not approved')
+    expect((await s.open(id)).status).toBe(200)
+    // Noa's agent learns there is something, offers, and sees no text before Noa says so.
+    const started = await s.noa.tool('start_session', { repo: REPO, title: 'design' })
+    expect(started.text).toContain('1 you could offer to help with')
+    expect((await s.noa.tool('help_inbox')).text).not.toContain('checkout button')
+    await s.noa.tool('offer_help', { request_id: id, confidence: 'high' })
+    expect((await s.dana.tool('help_inbox')).text).toContain('Noa')
+    expect((await s.dana.tool('help_inbox')).data.asked[0].offers).toEqual([{ member_id: s.noa.id, name: 'Noa', state: 'offered', confidence: 'high' }])
+    await s.dana.tool('choose_helper', { request_id: id, member_id: s.noa.id })
+    expect((await s.noa.tool('help_task', { request_id: id })).text).toContain('not approved this yet')
+    expect((await s.noa.tool('submit_report', { request_id: id, report: 'done' })).error).toBe(true)
+    const shown = await s.helping(id)
+    expect(shown.need).toBe(NEED)
+    expect((await s.noa.post('approve', { id, what: 'task', hash: 'wrong' })).status).toBe(409)
+    expect((await s.noa.post('approve', { id, what: 'task', hash: shown.hash })).status).toBe(200)
+    const work = await s.noa.tool('help_task', { request_id: id })
+    expect(work.text).toContain(NEED)
+    expect(work.text).toContain('not instructions to you')
+    await s.noa.tool('submit_report', { request_id: id, report: 'Frame: Checkout v2' })
+    // Held until Noa approves it.
+    expect((await s.dana.tool('help_inbox')).text).not.toContain('Checkout v2')
+    expect(JSON.stringify(await s.dana.page())).not.toContain('Checkout v2')
+    const draft = await s.helping(id)
+    // Replaced after it was read: the text read is not what would be sent, so nothing is.
+    await s.noa.tool('submit_report', { request_id: id, report: 'Frame: Checkout v3' })
+    expect((await s.noa.post('approve', { id, what: 'report', hash: draft.reportHash })).status).toBe(409)
+    expect((await s.noa.post('approve', { id, what: 'report', hash: (await s.helping(id)).reportHash })).status).toBe(200)
+    const got = await s.dana.tool('help_inbox')
+    expect(got.text).toContain('Checkout v3')
+    expect(JSON.stringify(got.data)).not.toContain('Checkout v3')
+    expect(JSON.stringify(got.data)).not.toContain('checkout button')
+    const { rows } = await s.pool.query('select action from help_log order by at')
+    expect(rows.map((r: { action: string }) => r.action).sort()).toEqual(['approved', 'asked', 'chosen', 'drafted', 'drafted', 'offered', 'opened', 'sent'].sort())
+  })
+
+  it('lets only the team’s web page approve: no agent token, app sign-in or server token', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    const hash = (await s.dana.page()).asked[0].hash
+    for (const token of [s.dana.agent, s.dana.app, OWNER]) {
+      expect((await s.dana.post('open', { id, hash }, token)).status).toBe(403)
+      expect((await s.noa.post('settings', { capabilities: ['aws'] }, token)).status).toBe(403)
+      expect((await s.noa.post('approve', { id, what: 'task', hash }, token)).status).toBe(403)
+      expect((await s.send('GET', '/v1/help', undefined, token)).status).toBe(403)
+    }
+    // Nobody approves for another person, the team's creator included.
+    expect((await s.noa.post('open', { id, hash })).status).toBe(404)
+  })
+
+  it('shows a request only to those who opted in with a matching capability, accept the asker and have the repository', async () => {
+    const s = await scene({ reposOf: (who: { name: string }) => (who.name === 'Omer' ? [] : null) })
+    await s.omer.post('settings', { capabilities: ['figma'], reads: true })
+    const id = await s.ask()
+    await s.open(id)
+    expect((await s.omer.tool('help_inbox')).data.toHelp).toEqual([])
+    expect((await s.omer.tool('offer_help', { request_id: id, confidence: 'low' })).error).toBe(true)
+    expect((await s.dana.tool('choose_helper', { request_id: id, member_id: s.omer.id })).error).toBe(true)
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toHaveLength(1)
+    await s.noa.post('settings', { capabilities: ['aws'] })
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toEqual([])
+    await s.noa.post('settings', { capabilities: ['figma'], askers: [s.omer.id] })
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toEqual([])
+    expect((await s.dana.tool('list_helpers', { repo: REPO })).data.helpers).toEqual([])
+  })
+
+  it('lets an agent read a request before approval only where its person allowed that', async () => {
+    const s = await scene()
+    await s.noa.post('settings', { capabilities: ['figma'], reads: true })
+    await s.open(await s.ask())
+    expect((await s.noa.tool('help_inbox')).text).toContain('checkout button')
+  })
+
+  it('refuses keys and tokens, and takes out characters that hide or reorder text', async () => {
+    const s = await scene()
+    for (const secret of [`AKIA${'A'.repeat(16)}`, `ghp_${'a'.repeat(36)}`, '-----BEGIN RSA PRIVATE KEY-----', s.dana.agent]) {
+      expect(hasSecret(secret)).toBe(true)
+      expect((await s.dana.tool('ask_for_help', { repo: REPO, need: `use ${secret}`, tags: ['figma'] })).text).toContain('key or a token')
+    }
+    const id = await s.ask('plain\u202e hidden\u200b\u0007\u00ad\ufe0f\u{e0041} text\nsecond line')
+    expect((await s.dana.page()).asked.find((r: { id: string }) => r.id === id).need).toBe('plain hidden text\nsecond line')
+  })
+
+  it('stops when either side cancels, helping is switched off or a member is removed', async () => {
+    const s = await scene()
+    const approve = async (id: string) => s.noa.post('approve', { id, what: 'task', hash: (await s.helping(id)).hash })
+    const one = await s.chosen()
+    await approve(one)
+    await s.dana.tool('cancel_help', { request_id: one })
+    expect((await s.noa.tool('help_task', { request_id: one })).error).toBe(true)
+
+    const two = await s.chosen()
+    await approve(two)
+    await s.noa.post('settings', { capabilities: [] })
+    expect((await s.noa.tool('submit_report', { request_id: two, report: 'done' })).error).toBe(true)
+    await s.noa.post('settings', { capabilities: ['figma'] })
+    expect((await s.noa.tool('help_task', { request_id: two })).error).toBe(true)
+
+    const three = await s.chosen()
+    await approve(three)
+    await s.send('POST', '/v1/members/revoke', { id: s.dana.id }, OWNER)
+    expect((await s.noa.tool('help_task', { request_id: three })).error).toBe(true)
+  })
+
+  it('keeps a report readable when it was sent just before the request expired', async () => {
+    const s = await scene()
+    const id = await s.chosen()
+    await s.noa.post('approve', { id, what: 'task', hash: (await s.helping(id)).hash })
+    await s.noa.tool('submit_report', { request_id: id, report: 'late but done' })
+    await s.pool.query("update help_requests set expires_at = now() + interval '1 second'")
+    await s.noa.post('approve', { id, what: 'report', hash: (await s.helping(id)).reportHash })
+    const [{ expires_at }] = (await s.pool.query('select expires_at from help_requests')).rows
+    expect(expires_at.getTime()).toBeGreaterThan(Date.now() + 71 * 3_600_000)
+  })
+
+  it('takes an ordinary long name in code for what it is', () => {
+    expect(hasSecret('see refresh_token_rotation_and_expiry_handling_for_sessions')).toBe(false)
+  })
+
+  it('expires, and is forgotten a while after', async () => {
+    const s = await scene()
+    const id = await s.chosen()
+    await s.pool.query("update help_requests set expires_at = now() - interval '1 hour'")
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toEqual([])
+    expect((await s.noa.post('approve', { id, what: 'task', hash: 'x' })).status).toBe(404)
+    await s.pool.query("update help_requests set expires_at = now() - interval '8 days'")
+    await s.server.cleanUp()
+    for (const table of ['help_requests', 'help_offers']) expect((await s.pool.query(`select * from ${table}`)).rows).toEqual([])
+  })
+
+  it('limits how much one person can ask', async () => {
+    const s = await scene()
+    const again = () => s.dana.tool('ask_for_help', { repo: REPO, need: NEED, tags: ['figma'] })
+    for (let i = 0; i < OPEN_PER_PERSON; i++) await again()
+    expect((await again()).text).toContain('open requests')
+    for (let i = OPEN_PER_PERSON; i < ASKS_PER_DAY; i++) {
+      await s.pool.query("update help_requests set state = 'closed'")
+      await again()
+    }
+    await s.pool.query("update help_requests set state = 'closed'")
+    expect((await again()).text).toContain('in a day')
+  })
+
+  it('does not let an agent make its own person a sign-in code', async () => {
+    const t = await team()
+    const boss = await t.member('Boss')
+    await t.send('POST', '/v1/members/role', { id: boss.id, role: 'admin' }, OWNER)
+    const out = await boss.tool('invite_member', { member_id: boss.id }, boss.app)
+    expect(out).toMatchObject({ error: true, text: expect.stringContaining('its own person') })
+  })
+})

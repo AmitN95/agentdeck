@@ -35,7 +35,7 @@ export function toSqlite(sql) {
 
 /** The columns SQLite keeps as text and the server reads as dates, lists and objects. */
 export const TIMES = new Set(['created_at', 'updated_at', 'claimed_at', 'renewed_at', 'revoked_at', 'decided_at', 'expires_at', 'access_expires_at', 'rotated_at', 'ends_at', 'enabled_at', 'given_at', 'at', 'last'])
-export const DOCUMENTS = new Set(['files', 'meta', 'doc', 'tasks', 'reports', 'def', 'pr', 'tokens', 'tickets', 'lessons'])
+export const DOCUMENTS = new Set(['files', 'meta', 'doc', 'tasks', 'reports', 'def', 'pr', 'tokens', 'tickets', 'lessons', 'tags', 'askers'])
 
 const readRow = (row) =>
   Object.fromEntries(Object.entries(row).map(([name, v]) => [name, typeof v !== 'string' ? v : TIMES.has(name) ? new Date(v) : DOCUMENTS.has(name) ? JSON.parse(v) : v]))

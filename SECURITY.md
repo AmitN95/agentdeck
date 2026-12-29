@@ -44,6 +44,13 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- **Asking for help** (team server) passes one person's text to another's agent. Only a browser signed in to the team's
+  web page can switch helping on or approve a request, the work or a report: agent tokens, assistant sign-ins and the
+  app's sign-in cannot, and no MCP tool approves. An approval covers the text that was shown, and a changed report needs
+  it again. Agents get others' text inside a quote marked with a random word and labelled as information; hidden and
+  reordering characters are removed; text that looks like a key or token is refused. None of this guarantees safety:
+  read before you approve. Still trusted: the server's owner and the team's creator (who can make a sign-in code for
+  anyone), and any program that can drive your signed-in browser.
 - A host that embeds the team server can sign browsers in itself (`browserUser`). The server then trusts its answer, so it
   must come from a sign-in the host checks on every request.
 - On a server with several teams, each team's data is kept apart (its own schema on Postgres) and its sign-ins work only

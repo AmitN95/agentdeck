@@ -36,6 +36,8 @@ const ABOUT = {
     'POST /v1/queues/remove', 'GET /v1/agents', 'PUT /v1/agents', 'POST /v1/agents/remove', 'GET /v1/profiles', 'PUT /v1/profiles', 'POST /v1/profiles/remove',
     'POST /v1/context/remove', 'POST /v1/skills/remove', 'POST /v1/tools/remove', 'POST /v1/session', 'DELETE /v1/session', 'DELETE /v1/presence', 'POST /v1/claims/release'
   ],
+  /** Asking for help: cut by repository too, but only the web page's sign-in reaches these, so help.server.test.ts checks them. */
+  page: ['GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel'],
   /** Refused to everybody else. */
   admin: [
     'POST /v1/feed-token', 'DELETE /v1/feed-token', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/savers', 'POST /v1/context/decide', 'POST /v1/skills/decide',
@@ -47,7 +49,7 @@ const ABOUT = {
 const TOOLS = {
   repository: ['list_projects', 'list_sessions', 'start_session', 'update_session', 'team_lessons', 'save_lesson'],
   team: ['team_info'],
-  own: ['end_session', 'mark_lesson'],
+  own: ['end_session', 'mark_lesson', 'list_helpers', 'ask_for_help', 'help_inbox', 'offer_help', 'choose_helper', 'help_task', 'submit_report', 'cancel_help'],
   admin: ['invite_member', 'remove_member']
 }
 /** What a route needs in its address to answer with anything: the vault by name, and everything there is. */

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
+  that part and reports back, and a person approves every text and every piece of work on the team's web page. New MCP
+  tools `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`,
+  `list_helpers`. Update the server by re-running its setup or deploy script; D1 hosts also apply
+  `server/migrations/d1/0008_help.sql`. Not on Supabase.
+- An agent can no longer use `invite_member` to make a sign-in code for its own person.
+
 Changes to the team server. Update it by re-running its setup or deploy script; D1 hosts also apply `server/migrations/d1/0006_lesson_quota.sql`, which saving a lesson now needs.
 
 - **Limits on lessons:** each person can save or suggest 30 a minute and 1,000 a day (UTC), in the app and over MCP, and have 200 suggestions waiting for review. An admin restoring a backup is not held to it. Lessons past the limit wait in the app and are sent later.

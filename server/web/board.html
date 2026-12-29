@@ -25,6 +25,7 @@
       <nav class="nav" aria-label="View">
         <button type="button" class="repo" data-view="board" aria-pressed="true"></button>
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="help" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
         <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
@@ -67,6 +68,19 @@
           <button type="button" data-kind="approved" aria-pressed="false">Approved</button>
         </div>
         <div id="lessons" class="stack"></div>
+      </section>
+
+      <section id="view-help" class="stack" hidden>
+        <p class="note">An agent can ask the team for help. Nothing is shared and no work starts until a person approves it here.</p>
+        <div id="help-mine" class="stack"></div>
+        <form id="help-settings" class="panel">
+          <h2>Help I offer</h2>
+          <label for="help-capabilities" class="muted">What your agent can do, separated by commas. Leave empty to switch helping off.</label>
+          <input id="help-capabilities" autocomplete="off" maxlength="800" placeholder="figma, aws">
+          <label class="setting check"><input id="help-reads" type="checkbox"><span>My agent may read a request before I approve it, to say how confident it is</span></label>
+          <fieldset id="help-askers" class="askers"></fieldset>
+          <div class="save"><button type="submit">Save</button><span id="help-saved" class="muted" role="status"></span></div>
+        </form>
       </section>
 
       <section id="view-people" class="stack" hidden>

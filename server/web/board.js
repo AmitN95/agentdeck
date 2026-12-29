@@ -153,9 +153,11 @@ function showSignIn(message) {
   data = null
   drawn = ''
   refreshToken = null
-  me = lessons = members = settings = null
-  edits.clear()
+  me = lessons = members = settings = help = null
+  helpDrawn = ''
   view = 'board'
+  for (const id of ['help-mine', 'help-askers']) $(id).replaceChildren()
+  edits.clear()
   sessionStorage.removeItem('board')
   sessionStorage.removeItem('refresh')
   $('code-box').replaceChildren()
@@ -324,7 +326,7 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
-const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', settings: 'Settings', connect: 'Connect' }
+const TITLES = { board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Settings', connect: 'Connect' }
 const admin = () => me?.role === 'admin'
 const reviews = () => admin() || me?.reviewBy === 'members'
 
@@ -652,10 +654,95 @@ function subtitle() {
   if (view === 'settings') return settings?.server?.teams ? 'Changes apply to this team, unless they say every team.' : 'Changes apply to the whole team.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
+  if (view === 'help') return 'What your agent asked for, and what teammates ask of you.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
   const live = data.tickets.flatMap((t) => t.sessions)
   const people = new Set(live.map((s) => s.user)).size
   return `${data.tickets.length} ticket${data.tickets.length === 1 ? '' : 's'} in the last ${data.days} days · ${people} ${people === 1 ? 'person' : 'people'} working now`
+}
+
+// Asking the team for help. Everything others wrote is put on the page as text, never as HTML.
+let help = null
+let helpDrawn = ''
+
+async function loadHelp(fill) {
+  help = await api('v1/help')
+  if (fill) fillHelpSettings()
+  if (JSON.stringify(help) !== helpDrawn) drawHelp()
+}
+
+async function helpDo(path, body) {
+  try {
+    await api(`v1/help/${path}`, 'POST', body)
+  } finally {
+    // Also after a refusal: what changed meanwhile has to be read again.
+    helpDrawn = ''
+    await loadHelp()
+  }
+}
+
+function fillHelpSettings() {
+  const s = help.settings
+  $('help-capabilities').value = s.capabilities.join(', ')
+  $('help-reads').checked = s.reads
+  const boxes = help.teammates.map((p) => {
+    const box = el('input')
+    box.type = 'checkbox'
+    box.value = p.id
+    box.checked = !s.askers || s.askers.includes(p.id)
+    return el('label', 'setting check', box, el('span', '', p.name))
+  })
+  $('help-askers').replaceChildren(el('legend', 'muted', 'Who may ask me'), ...boxes)
+}
+
+async function saveHelpSettings() {
+  const boxes = [...$('help-askers').querySelectorAll('input')]
+  const ticked = boxes.filter((b) => b.checked).map((b) => b.value)
+  $('help-saved').textContent = ''
+  await helpDo('settings', {
+    capabilities: $('help-capabilities').value.split(',').map((c) => c.trim()).filter(Boolean),
+    // Everybody ticked also means people who join later.
+    askers: ticked.length === boxes.length ? null : ticked,
+    reads: $('help-reads').checked
+  })
+  fillHelpSettings()
+  $('help-saved').textContent = 'Saved'
+}
+
+function helpCard(title, r, ...body) {
+  const head = el('div', 'card-head', el('strong', '', title), el('time', 'muted', `until ${when(r.expiresAt)}`))
+  return el('article', 'panel help', head, el('p', 'muted', `${repoName(r.repo)} · ${r.tags.join(', ')}`), ...body.filter(Boolean))
+}
+const exact = (text) => el('pre', 'exact', text)
+
+function toHelpCard(r) {
+  const decline = action(r.state === 'open' ? 'Not for me' : 'Decline', '', () => helpDo('cancel', { id: r.id }))
+  if (r.state === 'chosen')
+    return helpCard(`${r.from} asks for your help`, r, exact(r.need), el('p', 'muted', 'Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
+      el('div', 'row', action('Approve', 'primary', () => helpDo('approve', { id: r.id, what: 'task', hash: r.hash })), decline))
+  if (r.state === 'drafted')
+    return helpCard(`Your report to ${r.from}`, r, exact(r.report), el('p', 'muted', `Approving sends this text to ${r.from}.`),
+      el('div', 'row', action('Send report', 'primary', () => helpDo('approve', { id: r.id, what: 'report', hash: r.reportHash })), decline))
+  const note = r.state === 'approved' ? 'Approved. Tell your agent to check its help requests.' : r.state === 'sent' ? 'Report sent.' : r.state === 'offered' ? 'Your agent offered to help.' : 'Your agent can offer to help.'
+  return helpCard(`${r.from} asks the team`, r, r.need && exact(r.need), el('p', 'muted', note), r.state !== 'sent' && el('div', 'row', decline))
+}
+
+function askedCard(r) {
+  const offers = r.offers.map((o) =>
+    el('div', 'offer', el('span', '', `${o.name}: ${{ offered: 'offered', chosen: 'waiting for their approval', approved: 'working on it', sent: 'reported', declined: 'declined' }[o.state]}${o.confidence ? ` · confidence ${o.confidence}` : ''}`), o.report && exact(o.report)))
+  const cancel = r.state !== 'closed' && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
+  if (r.state === 'waiting')
+    return helpCard('Your agent wants to ask the team', r, exact(r.need), el('p', 'muted', 'Teammates with these capabilities see this text once you approve it.'),
+      el('div', 'row', action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
+  return helpCard(r.state === 'closed' ? 'Your request (cancelled)' : 'Your request', r, exact(r.need), ...offers, cancel && el('div', 'row', cancel))
+}
+
+function drawHelp() {
+  helpDrawn = JSON.stringify(help)
+  // What waits for you comes first.
+  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted'
+  const cards = [...help.asked.map((r) => [waits(r), askedCard(r)]), ...help.toHelp.map((r) => [waits(r), toHelpCard(r)])].sort((a, b) => b[0] - a[0])
+  $('help-mine').replaceChildren(...(cards.length ? cards.map((c) => c[1]) : [el('p', 'muted', 'No requests right now.')]))
 }
 
 async function show(next) {
@@ -664,6 +751,10 @@ async function show(next) {
   draw()
   if (next === 'lessons') await loadLessons()
   else if (next === 'people') await loadMembers()
+  else if (next === 'help') {
+    helpDrawn = ''
+    return loadHelp(true)
+  }
   else if (next === 'settings') {
     refused()
     drawSettings()
@@ -728,10 +819,12 @@ async function load() {
     me = await api('v1/whoami')
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
     document.querySelector('[data-view="settings"]').hidden = !admin()
+    document.querySelector('[data-view="help"]').hidden = !me.features?.includes('help')
     if (location.pathname.endsWith('/review')) view = 'lessons'
     await loadLessons()
     drawn = ''
   }
+  if (view === 'help') await loadHelp()
   const next = await api('v1/board')
   data = next
   $('signin').hidden = true
@@ -790,7 +883,12 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+$('help-settings').addEventListener('submit', (e) => {
+  e.preventDefault()
+  fail()
+  void saveHelpSettings().catch((err) => fail(err.message))
+})
 $('add-repo').addEventListener('submit', async (e) => {
   e.preventDefault()
   if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() })) $('repo-pattern').value = ''

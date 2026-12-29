@@ -14,6 +14,7 @@ import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mj
 import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
+import { helpDesk, helpRoutes } from './help.mjs'
 import { sso } from './sso.mjs'
 import { oauth, sameOrigin } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
@@ -216,6 +217,8 @@ const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
+  // Asking the team for help: these refuse every other sign-in.
+  'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
   'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
@@ -624,10 +627,13 @@ export function teamServer({
     return token
   }
 
+  const desk = helpDesk({ pool, maySee, acceptRepo, teamName, creator: adminTokens.length > 0 })
+
   const routes = {
     ...(serverAdmin ? serverRoutes(serverAdmin, body, HttpError) : {}),
     ...teamBoard.routes,
     ...lessons.routes,
+    ...helpRoutes({ desk, body, HttpError }),
     ...askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: adminTokens.length > 0 }),
     // A token to give a remote agent, instead of your own.
     'POST /v1/agent-token': async (req, _url, who) => ({ token: await mint(req, who, AGENT_PREFIX, 'agent') }),
@@ -807,7 +813,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -1212,6 +1218,7 @@ export function teamServer({
 
   const handleMcp = mcp({
     pool,
+    desk,
     maximums: inForce,
     signIns,
     log,
@@ -1320,7 +1327,7 @@ export function teamServer({
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
         const asked = await body(req)
         call.tools = []
-        const [status, out] = await handleMcp(asked, who, req.headers, { base: call.base, ran: call.tools })
+        const [status, out] = await handleMcp(asked, who, req.headers, { base, ran: call.tools })
         return out === undefined ? { status, headers: {} } : send(status, out)
       }
       const asked = `${req.method} ${url.pathname}`
@@ -1398,6 +1405,7 @@ export function teamServer({
       const gone = await pool.query("delete from presence where updated_at < now() - interval '1 day'")
       const days = await daysKept()
       if (days) await forgetOlder(pool, days)
+      await desk.forget()
       return gone
     }
   }

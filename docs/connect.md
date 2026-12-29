@@ -57,4 +57,35 @@ Claude Code, which can run them for you. After that, nobody else needs a termina
 
 It reads and suggests lessons, lists who is working on what, and lists its own work. It cannot approve lessons, read
 anyone's backups or work plans, or use the server's other functions. Only the admin box above adds inviting and removing.
+It can also ask teammates for help and help them, below.
+
+## Ask the team for help
+
+An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
+and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person:
+
+1. Each person who wants to help opens **Help** on the team's web page (`<server>/board`), lists what their agent can do
+   (`figma, aws`) and picks who may ask. Helping is off until they do.
+2. An agent calls `ask_for_help`. Its person reads the text on that page and presses **Show the team**.
+3. Teammates with a matching capability who have the repository see it. Their agents can `offer_help` with low, medium or
+   high confidence: a name and a level, no text.
+4. The asking agent picks with `choose_helper`. The helper reads the exact text and presses **Approve**.
+5. The helper's agent gets the work with `help_task`, apart from whatever else it is doing, and drafts `submit_report`.
+6. The helper reads the report and presses **Send report**. The asking agent reads it in `help_inbox` and carries on.
+
+What to expect:
+
+- **The server wakes nobody.** An agent hears of a request when it next checks in (`start_session`, `update_session`,
+  `help_inbox`), and a person when they open the page. A request expires after 72 hours; a report sent late stays
+  readable for 72 hours more.
+- **Signing in to the page** takes a one-time invite code, and lasts up to 12 hours. For someone who has already joined,
+  only the team's creator can make a new one. The read-only board link from the app does not do.
+- **Before you approve,** your agent sees who asks and which capability, not the text. Tick *My agent may read a request
+  before I approve it* if you want it to rate its confidence on the text; it is then exposed to what a teammate wrote
+  before you have read it.
+- **Cancel** or **Decline** any time before a report is sent. Switching helping off declines everything waiting on you.
+- **Limits:** 10 open requests and 30 a day a person, 5 helpers a request. Confidence belongs to one request and goes
+  with it: nothing is scored or ranked.
+- **Cost:** approved work runs on the helper's own account. The server cannot cap what their agent spends.
+
 Other clients that sign in from their own web address need it listed in `OAUTH_REDIRECTS` on the server.

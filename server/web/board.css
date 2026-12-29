@@ -238,3 +238,10 @@ input:disabled, select:disabled { opacity: 0.45; }
   :root { --line: rgba(var(--ink), 0.3); --line-strong: rgba(var(--ink), 0.5); --muted: #b4bccb; --glass: var(--panel); --glass-strong: var(--panel); }
   :root[data-theme='light'] { --muted: #3b4454; }
 }
+
+/* Asking the team for help */
+.help { display: flex; flex-direction: column; gap: 8px; }
+.help p { margin: 0; }
+pre.exact { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.offer { display: flex; flex-direction: column; gap: 4px; }
+.askers { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
