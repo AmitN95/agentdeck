@@ -428,7 +428,7 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
       <div className="tabs tools-tabs" role="tablist" aria-label="Help">
         {(
           [
-            ['requests', 'users', 'Requests'],
+            ['requests', 'helping', 'Requests'],
             ['skills', 'sparkles', 'What you help with'],
             ['setup', 'bell', 'Notifications and apps']
           ] as const
@@ -453,7 +453,7 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
         ))}
         {cards.length === 0 && (
           <div className="panel help-empty">
-            <Icon name="users" size={22} className="accent" />
+            <Icon name="helping" size={22} className="accent" />
             <strong>No requests yet</strong>
             <p className="muted">To get help, tell your agent “Ask the team to help with…”. To give help, say what you can do under What you help with.</p>
           </div>

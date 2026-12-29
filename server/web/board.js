@@ -20,6 +20,7 @@ const ICONS = {
   appearance: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Z',
   settings: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z M10.3 3.6a1.75 1.75 0 0 1 3.4 0l.2.8a1.75 1.75 0 0 0 2.6 1.1l.7-.45a1.75 1.75 0 0 1 2.4 2.4l-.45.7a1.75 1.75 0 0 0 1.1 2.6l.8.2a1.75 1.75 0 0 1 0 3.4l-.8.2a1.75 1.75 0 0 0-1.1 2.6l.45.7a1.75 1.75 0 0 1-2.4 2.4l-.7-.45a1.75 1.75 0 0 0-2.6 1.1l-.2.8a1.75 1.75 0 0 1-3.4 0l-.2-.8a1.75 1.75 0 0 0-2.6-1.1l-.7.45a1.75 1.75 0 0 1-2.4-2.4l.45-.7a1.75 1.75 0 0 0-1.1-2.6l-.8-.2a1.75 1.75 0 0 1 0-3.4l.8-.2a1.75 1.75 0 0 0 1.1-2.6l-.45-.7a1.75 1.75 0 0 1 2.4-2.4l.7.45a1.75 1.75 0 0 0 2.6-1.1Z',
   lesson: 'M12 3.5a6 6 0 0 1 3.5 10.9c-.6.45-1 1.1-1 1.85v.25h-5v-.25c0-.75-.4-1.4-1-1.85A6 6 0 0 1 12 3.5Z M10 19.5h4',
+  helping: 'M13.5 10.75 10 7.4a2.3 2.3 0 0 1 3.5-3 2.3 2.3 0 0 1 3.5 3Z M2.75 12.5v8.75 M2.75 14.5l2.5-1c1.2-.5 2.4-.4 3.5.3l1.5.9h3a1.6 1.6 0 0 1 0 3.2H9.5 M13.25 17.9l5.4-2.6a1.7 1.7 0 0 1 1.7 2.9l-5.1 3.2c-.9.5-1.9.6-2.9.4l-9.6-2.3',
   people: 'M9 5a3.25 3.25 0 1 1 0 6.5A3.25 3.25 0 0 1 9 5Z M2.75 19c0-3.2 2.7-5.25 6.25-5.25s6.25 2.05 6.25 5.25 M16 5.25a3.25 3.25 0 0 1 0 6 M17.5 14c2.3.5 3.75 2.3 3.75 5',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'
 }
@@ -1333,7 +1334,7 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings'], ['teams', 'board']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'helping'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings'], ['teams', 'board']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
 $('passkey-signin').hidden = !passkeysHere()
 $('passkey-signin').addEventListener('click', () => void signInWithPasskey().catch((e) => showSignIn(e.name === 'NotAllowedError' ? '' : e.message)))
 $('add-passkey').addEventListener('click', () => void addPasskey().catch((e) => e.name !== 'NotAllowedError' && fail(e.message)))

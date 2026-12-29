@@ -342,7 +342,7 @@ export function App() {
           </button>
           {help.teams.length > 0 && (
             <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
-              <Icon name="users" size={14} />
+              <Icon name="helping" size={14} />
               <span className="view-name">Help</span>
               {help.count > 0 && <span className="tab-badge">{help.count}</span>}
             </button>

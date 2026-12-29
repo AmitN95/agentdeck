@@ -115,16 +115,15 @@ function LessonDetails({ lesson: l }: { lesson: Learning }) {
  * that); approved lessons can be removed again; the history shows every decision on every project, and never changes.
  */
 /** Words that should never have been stored: asked twice, as nothing brings them back. */
-function Erase({ onErase, disabled }: { onErase: () => void; disabled: boolean }) {
-  const [sure, setSure] = useState(false)
+function Erase({ sure, onSure, onErase, disabled }: { sure: boolean; onSure: (sure: boolean) => void; onErase: () => void; disabled: boolean }) {
   return (
-    <div className="row end">
+    <>
       {sure && <span className="muted">Erase these words for good? Who and when stays in the history.</span>}
-      {sure && <button onClick={() => setSure(false)}>Keep</button>}
-      <button className={sure ? 'danger' : ''} disabled={disabled} onClick={() => (sure ? onErase() : setSure(true))}>
+      {sure && <button onClick={() => onSure(false)}>Keep</button>}
+      <button className={sure ? 'danger' : ''} disabled={disabled} onClick={() => (sure ? onErase() : onSure(true))}>
         {sure ? 'Erase' : 'Erase text…'}
       </button>
-    </div>
+    </>
   )
 }
 
@@ -133,6 +132,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [tab, setTab] = useState<Tab>('suggested')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [erasing, setErasing] = useState('')
   const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
   const [removing, setRemoving] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -320,29 +320,31 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     )}
                   </div>
                 )}
-                {l.canReview && removing !== l.id && editing?.id !== l.id && (
+                {(l.canReview || l.canErase) && editing?.id !== l.id && (
                   <div className="row end">
-                    <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
-                      Edit
-                    </button>
+                    {/* One row; asking "are you sure" puts the other actions away. */}
+                    {l.canReview && removing !== l.id && erasing !== l.id && (
+                      <>
+                        <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
+                          Edit
+                        </button>
+                        <button onClick={() => setRemoving(l.id)}>Remove…</button>
+                      </>
+                    )}
+                    {l.canReview && removing === l.id && (
+                      <>
+                        <span className="muted">Remove it from every future session?</span>
+                        <button onClick={() => setRemoving('')}>Keep</button>
+                        <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
+                          Remove lesson
+                        </button>
+                      </>
+                    )}
+                    {l.canErase && removing !== l.id && (
+                      <Erase sure={erasing === l.id} onSure={(sure) => setErasing(sure ? l.id : '')} disabled={busy} onErase={() => void erase(l.teamId, l.repo, 'lesson', l.id)} />
+                    )}
                   </div>
                 )}
-                {l.canReview &&
-                  editing?.id !== l.id &&
-                  (removing === l.id ? (
-                    <div className="row end">
-                      <span className="muted">Remove it from every future session?</span>
-                      <button onClick={() => setRemoving('')}>Keep</button>
-                      <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
-                        Remove lesson
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="row end">
-                      <button onClick={() => setRemoving(l.id)}>Remove…</button>
-                    </div>
-                  ))}
-                {l.canErase && editing?.id !== l.id && <Erase disabled={busy} onErase={() => void erase(l.teamId, l.repo, 'lesson', l.id)} />}
               </article>
             ))}
           </ScrollList>
@@ -407,7 +409,11 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   </>
                 )}
                 {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
-                {h.canErase && !h.text.startsWith('Erased by ') && <Erase disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />}
+                {h.canErase && !h.text.startsWith('Erased by ') && (
+                  <div className="row end">
+                    <Erase sure={erasing === h.id} onSure={(sure) => setErasing(sure ? h.id : '')} disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />
+                  </div>
+                )}
               </article>
             ))}
           </ScrollList>
