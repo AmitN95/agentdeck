@@ -47,6 +47,8 @@ async function team(options: object = {}) {
       const pair = (await send('POST', '/v1/web/session', { code }, '')).body
       await pool.query("update session_scopes set scope = 'web' where scope = 'held'")
       await pool.query('update session_scopes set scope = $1 where session_id in (select id from sessions where access_hash = $2)', [scope, createHash('sha256').update(pair.token).digest('hex')])
+      // In-app prompts are off until a person turns them on.
+      await pool.query("insert into help_settings (member, tags, prompts) values ($1, $2, $3) on conflict (member) do update set prompts = excluded.prompts", [made.id, '[]', true])
       return (name: string, args: object = {}, extra: object = {}, can: object = { elicitation: {} }) => modern(pair.token, 'tools/call', { name, arguments: args, ...extra }, can)
     }
     const page = async () => (await send('GET', '/v1/help', undefined, web)).body
@@ -238,6 +240,13 @@ describe('asking the team for help', () => {
 })
 
 describe('approving inside the assistant’s app', () => {
+  it('is off until the person turns it on', async () => {
+    const s = await scene()
+    const dana = await s.dana.assistant()
+    await s.dana.post('settings', { capabilities: [] })
+    expect((await dana('ask_for_help', { repo: REPO, need: NEED, tags: ['figma'] })).result.resultType).toBe('complete')
+  })
+
   const ASK = { repo: REPO, need: NEED, tags: ['figma'] }
   const yes = (state: string, action = 'accept') => ({ requestState: state, inputResponses: { approve: { action } } })
 

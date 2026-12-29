@@ -4,7 +4,7 @@ create table if not exists help_settings (
   tags   text not null,
   askers text,
   reads  integer not null default 0,
-  prompts integer not null default 1
+  prompts integer not null default 0
 );
 create table if not exists help_prompts (
   hash       text primary key,

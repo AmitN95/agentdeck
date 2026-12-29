@@ -375,7 +375,7 @@ create table if not exists help_settings (
   tags   jsonb not null,
   askers jsonb,
   reads  boolean not null default false,
-  prompts boolean not null default true
+  prompts boolean not null default false
 );
 -- A question shown to a person in their assistant's app, waiting for the answer: used once. Only the key's hash is stored.
 create table if not exists help_prompts (

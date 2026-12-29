@@ -91,11 +91,12 @@ their assistant's app or on the team's web page:
 5. The helper's agent gets the work with `help_task`, apart from whatever else it is doing, and drafts `submit_report`.
 6. The helper reads the report and sends it. The asking agent reads it in `help_inbox` and carries on.
 
-**Prompts in the app.** Claude Code and claude.ai can show the question themselves, with the exact text. That needs a
+**Prompts in the app** are off until you tick *Also ask me to approve inside my assistant's app* on that page. Claude
+Code and claude.ai can then show the question themselves, with the exact text. That needs a
 sign-in through the browser (not an agent token), an app that supports MCP 2026-07-28 prompts (not `claude -p`, scheduled
 runs or Cowork) and a text of up to 3,500 characters; otherwise the agent gives the web page's address. The person has
-about 90 seconds in claude.ai; an unanswered question waits on the page. Untick *Also ask me to approve inside my
-assistant's app* to use the page only.
+about 90 seconds in claude.ai; an unanswered question waits on the page. Leave the box unticked if something on your
+computer could read the assistant's sign-in: it could answer for you.
 
 What to expect:
 

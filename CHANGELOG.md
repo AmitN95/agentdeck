@@ -9,8 +9,8 @@
   Add one after signing in with a code once. Needs HTTPS or `localhost`. D1 hosts also apply
   `server/migrations/d1/0009_passkeys.sql`.
 - **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
-  that part and reports back, and a person approves every text and every piece of work, in a prompt inside Claude Code or claude.ai or on the team's
-  web page. The server now also speaks MCP 2026-07-28. New MCP
+  that part and reports back, and a person approves every text and every piece of work, on the team's web page or, for those who turn it on there,
+  in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP
   tools `help_review`, `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`,
   `list_helpers`. Update the server by re-running its setup or deploy script; D1 hosts also apply
   `server/migrations/d1/0008_help.sql`. Not on Supabase.

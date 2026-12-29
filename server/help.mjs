@@ -104,7 +104,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   async function settingsOf(member) {
     const { rows } = await pool.query('select tags, askers, reads, prompts from help_settings where member = $1', [member])
     const s = rows[0]
-    return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads, prompts: s ? !!s.prompts : true }
+    return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads, prompts: !!s?.prompts }
   }
 
   const log = (request, actor, action) => pool.query('insert into help_log (id, request_id, actor, action) values ($1, $2, $3, $4)', [randomUUID(), request, actor, action])
@@ -335,10 +335,10 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     await pool.query(
       `insert into help_settings (member, tags, askers, reads, prompts) values ($1, $2, $3, $4, $5)
        on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads, prompts = excluded.prompts`,
-      [id, stored(capabilities), askers && stored(askers), input?.reads === true, input?.prompts !== false]
+      [id, stored(capabilities), askers && stored(askers), input?.reads === true, input?.prompts === true]
     )
     // Prompts switched off also ends the ones already asked.
-    if (input?.prompts === false) await pool.query('delete from help_prompts where member = $1', [id])
+    if (input?.prompts !== true) await pool.query('delete from help_prompts where member = $1', [id])
     return { ok: true }
   }
 
