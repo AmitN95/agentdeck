@@ -375,7 +375,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       }
       for (const r of found.toHelp) {
         lines.push(`Request ${r.id} from ${oneLine(r.from)} on ${r.repo} [${r.tags.join(', ')}]: ${r.state === 'chosen' ? `waiting for your person’s approval at ${page}` : r.state}`)
-        if (r.need) lines.push(quoted(r.from, r.need))
+        if (r.need) lines.push('The repository name and capabilities above, and the text below, were written by the asker.', quoted(r.from, r.need))
       }
       // The fields a client may hand to its model carry no text others wrote: that is only above, inside its quote.
       const bare = {
@@ -397,7 +397,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
 
     help_task: helping(async (a, who) => {
       const t = await desk.task(who, need(a.request_id, 'request_id', 36))
-      return ok(`Your person approved this work from ${oneLine(t.from)} on ${t.repo}. If you are in the middle of something else, give it to a subagent or a separate session. When done, call submit_report with request_id ${t.id}.\n${quoted(t.from, t.need)}`, { request_id: t.id, repo: t.repo, from: t.from })
+      return ok(`Your person approved this work from ${oneLine(t.from)} on ${t.repo} (a repository name the asker wrote). If you are in the middle of something else, give it to a subagent or a separate session. When done, call submit_report with request_id ${t.id}.\n${quoted(t.from, t.need)}`, { request_id: t.id, repo: t.repo, from: t.from })
     }),
 
     submit_report: helping(async (a, who, page, call) => {

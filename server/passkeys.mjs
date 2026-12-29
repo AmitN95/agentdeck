@@ -123,10 +123,11 @@ export function passkeys({ pool, HttpError, adminHashes }) {
 
   async function remove(who, id) {
     const { rowCount } = await pool.query('delete from passkeys where id = $1 and member = $2', [String(id), me(who)])
-    // Whatever that key opened ends too: every other browser and assistant sign-in of this person.
+    // Whatever that key opened ends too: every other browser and assistant sign-in of this person. Holders of any of
+    // the server's tokens share one set of passkeys, so for them every token's sign-ins.
     if (rowCount)
       await pool.query(
-        `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id' : 'admin_hash'} = $1 and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
+        `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id = $1' : 'admin_hash is not null and $1 is not null'} and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
         [who.id ?? who.adminHash, new Date().toISOString(), who.session]
       )
     return { ok: true }

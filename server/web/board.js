@@ -675,8 +675,8 @@ async function helpDo(path, body) {
   try {
     await api(`v1/help/${path}`, 'POST', body)
   } finally {
-    // Also after a refusal: what changed meanwhile has to be read again.
-    helpDrawn = ''
+    // Also after a refusal: what changed meanwhile has to be read again. Not empty, so the buttons that moved wait.
+    helpDrawn = 'again'
     await loadHelp()
   }
 }

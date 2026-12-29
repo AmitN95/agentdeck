@@ -220,7 +220,9 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     else await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'chosen')`, [r.id, String(person.id), person.name])
     const now = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
     if (now.rows[0].n > HELPERS_PER_REQUEST) {
-      await pool.query(`update help_offers set state = 'offered' where request_id = $1 and member = $2 and state = 'chosen'`, [r.id, String(person.id)])
+      // Put back as it was: their own offer stays, and one made only by this call goes.
+      const back = theirs ? `update help_offers set state = 'offered'` : 'delete from help_offers'
+      await pool.query(`${back} where request_id = $1 and member = $2 and state = 'chosen'`, [r.id, String(person.id)])
       refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
     }
     await log(r.id, me(who), 'chosen')
