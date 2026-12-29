@@ -68,7 +68,7 @@ Sign in to the team's web page with Touch ID, a phone or a security key instead 
 3. From then on press **Sign in with a passkey** there. The page that connects an assistant offers it too, so you need no
    code to add Claude again.
 
-Passkeys need HTTPS or `localhost`; a plain-HTTP server on a local network keeps using codes. A passkey belongs to the
+Passkeys need HTTPS or `localhost` (not an IP address such as `127.0.0.1`); a plain-HTTP server on a local network keeps using codes. A passkey belongs to the
 server's address, so add it again if the address changes. Remove one in the same place. Removing a member, or joining
 again with a new code, deletes theirs. Teams that sign in with single sign-on do not use them.
 

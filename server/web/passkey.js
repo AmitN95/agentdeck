@@ -4,8 +4,8 @@ const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/'
 const text = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 
 window.passkeys = {
-  /** Passkeys need HTTPS or localhost, and a browser that has them. */
-  here: () => !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials),
+  /** Passkeys need HTTPS or localhost, a name rather than an IP address, and a browser that has them. */
+  here: () => !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials && !/^[\d.]+$|^\[/.test(location.hostname)),
   async create(o, name) {
     const made = await navigator.credentials.create({
       publicKey: {

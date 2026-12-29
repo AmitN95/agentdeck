@@ -1,6 +1,8 @@
 // @vitest-environment node
 // Passkeys for the web page: added only from that page, signing in only there, and a signature that holds up.
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error: the server is plain JavaScript
 import { teamServer } from '../../../server/core.mjs'
@@ -142,6 +144,15 @@ describe('passkeys', () => {
     await t.pool.query("insert into sso_members (issuer, subject, member_id, email) values ('i', 's', $1, 'd@x.test')", [dana.id])
     expect((await t.signIn(key.get(await t.challenge()))).status).toBe(401)
     expect((await t.send('POST', '/v1/web/passkeys/options', {}, dana.web)).status).toBe(409)
+  })
+
+  it('are not offered at an IP address, where a browser refuses them', () => {
+    const here = (hostname: string) => {
+      const window: { passkeys?: { here: () => boolean } } & Record<string, unknown> = { isSecureContext: true, PublicKeyCredential: {} }
+      runInNewContext(readFileSync('server/web/passkey.js', 'utf8'), { window, navigator: { credentials: {} }, location: { hostname }, document: { getElementById: () => null } })
+      return window.passkeys!.here()
+    }
+    expect([here('localhost'), here('team.test'), here('127.0.0.1'), here('[::1]')]).toEqual([true, true, false, false])
   })
 
   it('connect an assistant in place of a code', async () => {
