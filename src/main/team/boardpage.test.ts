@@ -437,7 +437,21 @@ describe('the Connect tab', () => {
     const served = async (hostMembers: boolean): Promise<string> => (await (teamServer({ pool: {}, pages, hostMembers }).fetch(new Request('https://team.test/board')) as Promise<Response>)).text()
     expect(await served(false)).toContain('href="connect"')
     expect(await served(true)).not.toContain('href="connect"')
-    expect(await served(true)).toContain('Paste your invite code')
+    expect(await served(true)).toContain('data-host-members')
+  })
+
+  it('asks for no invite or admin code where the host decides, and a token opens the board', async () => {
+    document.body.dataset.hostMembers = ''
+    server.fail['v1/web/session'] = 404
+    await open('')
+    const gate = document.querySelector('#signin')!
+    expect(gate.textContent).not.toMatch(/invite|admin code|How to connect/i)
+    expect($('code').getAttribute('placeholder')).toBe('Token')
+    ;($('code') as HTMLInputElement).value = 'host-token'
+    gate.dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect($('app').hidden).toBe(false)
+    delete document.body.dataset.hostMembers
   })
 })
 

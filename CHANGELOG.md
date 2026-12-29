@@ -34,6 +34,8 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
 - **Fixed:** a lesson or decision stored under a repository name with capitals is no longer hidden from someone allowed that
   repository.
+- **Fixed, where a service decides who is in the team:** the web console's sign-in page no longer asks for an invite or
+  admin code, and a token typed there opens the board instead of answering "not found".
 - The README, docs and site say up front that the app is optional: a team server alone works from Claude.
 
 ## 0.17.2

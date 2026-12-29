@@ -145,7 +145,8 @@ async function signIn(given) {
     sessionStorage.setItem(slot('kind'), kind)
     keep(pair)
   } catch (e) {
-    if (e.status !== 401 || given.startsWith('inv_')) throw e
+    // Where the host decides who is in the team, this server has no v1/web/session: a token still opens the board.
+    if ((e.status !== 401 && e.status !== 404) || given.startsWith('inv_')) throw e
     await signInFromLink(given)
   }
 }
@@ -908,6 +909,11 @@ async function signInFromHost() {
   } catch {
     // Not signed in there.
   }
+}
+// Nor where the host only decides who is in the team: what signs in there is the app's link, or a token.
+if (document.body.dataset.hostMembers !== undefined) {
+  document.querySelector('#signin .muted').textContent = 'Open the team board from AgentDeck, or paste a token from the service that hosts your team.'
+  document.querySelector('label[for="code"]').textContent = $('code').placeholder = 'Token'
 }
 // There are no invite codes where the host signs people in: the form is one button.
 if (document.body.dataset.browserSignin !== undefined) {

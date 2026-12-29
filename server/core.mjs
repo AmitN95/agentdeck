@@ -1263,7 +1263,7 @@ export function teamServer({
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       // Where the host decides who is in the team, the page does not point anyone at invite codes.
-      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(browserUser ? page.text.replace('<body>', '<body data-browser-signin>') : page.text) : page.text }
+      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(page.text.replace('<body>', browserUser ? '<body data-browser-signin>' : '<body data-host-members>')) : page.text }
       // This server's own address, as the person reaching it knows it.
       const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
       if (assistants) {

@@ -112,7 +112,7 @@ describe('a browser the host knows', () => {
     await h.enrol()
     expect((await h.call(`/oauth/authorize?${new URLSearchParams(h.params)}`, { headers: { cookie: 'sid=1' } })).status).toBe(404)
     expect((await h.call('/v1/web/session', { method: 'POST', headers: { cookie: 'sid=1', ...OWN }, body: '{}' })).status).toBe(404)
-    expect((await h.call('/board')).text).toBe('<body></body>')
+    expect((await h.call('/board')).text).toBe('<body data-host-members></body>')
   })
 
   it('refuses a host setting that makes no sense', () => {
