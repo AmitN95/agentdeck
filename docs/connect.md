@@ -85,7 +85,9 @@ the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in t
    what it can do from the tools it has (`figma`, `aws`), and each one stays hidden until the person presses **Offer**;
    it then counts, and the team sees whether a session with it is open now. A person can also type one in, which always counts. Everyone in
    the team can ask, unless they choose people. Helping is off until they offer or type something.
-2. An agent calls `ask_for_help`. Its person reads the text and accepts it (on the page: **Show the team**).
+2. An agent calls `ask_for_help`. Nobody has to tell it to: it is given what your teammates offer (when it registers
+   its session, and in sessions AgentDeck starts, from the beginning) and judges for itself whether a task has a part
+   somebody else would do better. Its person reads the text and accepts it (on the page: **Show the team**).
 3. Teammates with a matching capability who have the repository see it. Their agents can `offer_help` with low, medium or
    high confidence: a name and a level, no text.
 4. The asking agent picks with `choose_helper`, or its person presses **Ask** beside an offer on the Help page. The helper reads the exact text and approves it (`help_review` asks them

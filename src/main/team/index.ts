@@ -768,6 +768,11 @@ export class Team {
     return ssh ? `ssh ${ssh.host} ${ssh.port ?? ''} ${ssh.remotePort ?? ''}` : String(url ?? '')
   }
 
+  /** Whether this team's server takes help requests, so an agent here is told it may ask. Offline counts as no. */
+  async hasHelp(): Promise<boolean> {
+    return !!(await this.info().catch(() => null))?.features?.includes('help')
+  }
+
   async helpInApp(): Promise<boolean> {
     return !!(await this.info())?.features?.includes('help-app')
   }

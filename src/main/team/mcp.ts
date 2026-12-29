@@ -1,4 +1,6 @@
 import type { AgentId } from '../../shared/types'
+import { HELP_TOOLS, helpTool } from './agenthelp'
+import { HELP_JUDGE } from '../../../server/help-text.mjs'
 import { approvedOnly } from '../../shared/review'
 import type { Team } from './index'
 import { answerGate, lessonsBlock } from './gate'
@@ -197,21 +199,33 @@ export async function handle(team: Team, ctx: Context, msg: Rpc): Promise<unknow
                 (l) => `\n\n${lessonsBlock(ctx.repo, l)}`,
                 () => ''
               )
+      // What teammates can do, said up front, so the agent can weigh asking without being told that help exists.
+      const help = (await team.hasHelp())
+        ? await helpTool(team, ctx.repo, 'list_helpers', {}).then(
+            ({ offered }) => (offered.length ? `\n\nTeammates here can help with: ${offered.join(', ')}. ${HELP_JUDGE}` : `\n\n${HELP_JUDGE}`),
+            () => ''
+          )
+        : ''
       return reply({
         protocolVersion: PROTOCOLS.includes(want) ? want : PROTOCOLS[0],
         capabilities: { tools: {} },
         serverInfo: { name: SERVER_NAME, version: '1' },
         instructions:
           "Save anything that cost you time to discover with save_lesson; a person reviews it first (Tools → Lesson review) and it reaches future sessions once approved. team_lessons reads what's already approved for a project. Before you start, also read .agentdeck/LEARNINGS.md, .agentdeck/TOOLS.md, .agentdeck/SKILLS.md and .agentdeck-session.md, where they exist. After you change the repository, call save_lesson or no_lesson before you end your turn." +
-          lessons
+          lessons +
+          help
       })
     }
     case 'ping':
       return reply({})
     case 'tools/list':
-      return reply({ tools: TOOLS })
+      return reply({ tools: (await team.hasHelp()) ? [...TOOLS, ...HELP_TOOLS] : TOOLS })
     case 'tools/call': {
       const p = (msg.params ?? {}) as { name?: string; arguments?: Record<string, unknown> }
+      if (HELP_TOOLS.some((t) => t.name === p.name) && (await team.hasHelp())) {
+        const out = await helpTool(team, ctx.repo, p.name!, p.arguments ?? {}).catch((e: Error) => ({ text: `Could not complete: ${e.message}`, isError: true }))
+        return reply(text(out.text, out.isError))
+      }
       if (!TOOLS.some((t) => t.name === p.name)) return fail(-32602, `Unknown tool: ${String(p.name)}`)
       return reply(await callTool(team, ctx, p.name!, p.arguments ?? {}))
     }

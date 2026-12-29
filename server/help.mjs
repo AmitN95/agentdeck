@@ -8,13 +8,15 @@
 // Agents do their part over MCP (mcp.mjs). A person approves on the team's web page (the routes below refuse every other
 // sign-in) or in a prompt their assistant's app shows them (browser sign-ins only), never by calling a tool. The server runs nothing and
 // wakes nobody: a request waits until somebody's agent or somebody's browser asks.
+import { HELP_JUDGE } from './help-text.mjs'
+export { HELP_JUDGE }
 import { findSecret } from './secrets.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { oneLine, stored } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
 export const HELP_HOURS = 72
-export const HELP_TOOLS_NOTE = 'When part of a task needs something you cannot do (a Figma file, another system), ask_for_help; check help_inbox when you start. In start_session and update_session, pass can_help with short names of what your connected tools let you do. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.'
+export const HELP_TOOLS_NOTE = `${HELP_JUDGE} Check help_inbox when you start. In start_session and update_session, pass can_help with short names of what your connected tools let you do. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.`
 /** A finished request is kept this long after it expired, so its report can still be read. */
 const KEPT_DAYS = 7
 export const CONFIDENCE = ['low', 'medium', 'high']

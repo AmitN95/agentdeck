@@ -128,6 +128,15 @@ describe('asking the team for help', () => {
     expect(rows.map((r: { action: string }) => r.action).sort()).toEqual(['approved', 'asked', 'chosen', 'drafted', 'drafted', 'offered', 'opened', 'sent'].sort())
   })
 
+  it('tells an agent that starts work what teammates here offer, so it can suggest asking by itself', async () => {
+    const s = await scene()
+    const started = (await s.dana.tool('start_session', { repo: REPO, title: 'New landing page' })).text
+    expect(started).toContain('Teammates here can help with: figma. Judge for yourself, without being asked')
+    expect(started).not.toContain('Noa')
+    // Nothing to say to somebody nobody can help.
+    expect((await s.noa.tool('start_session', { repo: REPO, title: 'Own work' })).text).not.toContain('Teammates here can help')
+  })
+
   it('lets only the team’s web page approve: no agent token, app sign-in or server token', async () => {
     const s = await scene()
     const id = await s.ask()

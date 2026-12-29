@@ -10,7 +10,7 @@ import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work
 import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, takeLesson, verdict } from './review.mjs'
-import { CONFIDENCE, HELP_TOOLS_NOTE, HelpError, MAX_NEED, MAX_REPORT } from './help.mjs'
+import { CONFIDENCE, HELP_JUDGE, HELP_TOOLS_NOTE, HelpError, MAX_NEED, MAX_REPORT } from './help.mjs'
 import { secretIn, secretMessage } from './secrets.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -64,7 +64,7 @@ const HELP_TOOLS = [
   {
     name: 'list_helpers',
     title: 'Who helps with what',
-    description: 'Teammates who switched helping on, and the capabilities each declared (figma, aws, …).',
+    description: 'Teammates who switched helping on, and the capabilities each offers (figma, aws, …). Check it whenever you are not sure you can do part of a task well yourself.',
     inputSchema: obj({ repo: { ...repo, description: `${repo.description} Only teammates who have this project.` } }),
     annotations: read
   },
@@ -72,7 +72,7 @@ const HELP_TOOLS = [
     name: 'ask_for_help',
     title: 'Ask the team for help',
     description:
-      'Ask a teammate’s agent to do a part of your task you cannot (e.g. change a Figma file). Your person approves the text on the team’s web page before anyone sees it. Write it to stand alone, without code, keys or private data. Then end your turn or carry on with other work: answers take until people look, so do not wait or poll.',
+      'Ask a teammate’s agent to do a part of your task you cannot (e.g. change a Figma file). Suggest it on your own when list_helpers shows somebody fits. Your person approves the text on the team’s web page before anyone sees it. Write it to stand alone, without code, keys or private data. Then end your turn or carry on with other work: answers take until people look, so do not wait or poll.',
     inputSchema: obj(
       { repo, need: { type: 'string', maxLength: MAX_NEED, description: 'What you need done and what to report back.' }, tags: { type: 'array', maxItems: 5, items: { type: 'string', maxLength: 40 }, description: 'Capabilities needed, e.g. ["figma"]. list_helpers shows the ones teammates have.' } },
       ['repo', 'need', 'tags']
@@ -495,6 +495,9 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
       const unseen = a.can_help && !who.reader ? await desk.reportSkills(who, a.can_help, mins) : []
+      // What teammates offer here, so the agent can weigh asking without being told that help exists. Tags only.
+      const can = who.reader ? [] : await desk.helpers(who, { repo: key }).then((found) => [...new Set(found.flatMap((h) => h.capabilities))].slice(0, 20), () => [])
+      const offers = can.length ? `\n\nTeammates here can help with: ${can.join(', ')}. ${HELP_JUDGE}` : ''
       const toOffer = unseen.length ? ` Tell your person once: ${unseen.join(', ')} can be offered to teammates on the team’s web page (My account).` : ''
       const claimable = !ticket || (await mayClaim(who, ticket, key))
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' }, undefined, () => claimable)
@@ -509,7 +512,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         return said(`Registered (session_id ${id}), but ${by} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: by, ...lessonsGiven })
       }
       return said(
-        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${claimable ? '' : ` ${ticket} was not claimed: you have no access to its repository in this team.`}${notes}${toOffer}${await helpNote(who)}`,
+        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${claimable ? '' : ` ${ticket} was not claimed: you have no access to its repository in this team.`}${notes}${offers}${toOffer}${await helpNote(who)}`,
         { session_id: id, repo: key, ttl_minutes: mins, ...lessonsGiven }
       )
     },
