@@ -59,6 +59,15 @@ export function repoOf(cwd) {
   }
 }
 
+/** A file's text, or nothing: asked for outright, so nothing can change between looking and reading. */
+function read(file) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
 /** What is new since this computer last looked, each claimed by one session only. `repo` is the asking session's. */
 export async function news({ server, token }, dir, repo = '', get = fetch) {
   const res = await get(`${server}/v1/help/notices`, { headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) })
@@ -67,7 +76,7 @@ export async function news({ server, token }, dir, repo = '', get = fetch) {
   const { notices } = await res.json()
   mkdirSync(join(dir, 'seen'), { recursive: true, mode: 0o700 })
   const log = join(dir, 'wakes')
-  const recent = (existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []).filter((t) => Date.now() - Number(t) < 3_600_000)
+  const recent = read(log).split('\n').filter((t) => Date.now() - Number(t) < 3_600_000)
   if (recent.length >= WAKES_AN_HOUR) return []
   const fresh = []
   for (const n of Array.isArray(notices) ? notices.slice(0, 20) : []) {
@@ -96,7 +105,7 @@ const alive = (pid) => {
 }
 
 const lockOf = (dir, session) => join(dir, `wait-${createHash('sha256').update(String(session)).digest('hex').slice(0, 16)}`)
-const holderOf = (file) => (existsSync(file) ? Number(readFileSync(file, 'utf8')) : 0)
+const holderOf = (file) => Number(read(file))
 
 /** One waiter per session, however many turns started one. */
 export function only(dir, session) {
