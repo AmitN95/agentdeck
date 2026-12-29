@@ -729,6 +729,16 @@ describe('the Settings tab', () => {
     expect(sent.find((c) => c.path === 'v1/help/app')?.body).toEqual({ hash, name: 'Laptop' })
   })
 
+  it('offers somebody who only reads nothing the server would refuse', async () => {
+    const HELP = { asked: [], toHelp: [], reported: [{ tag: 'aws', state: 'new', live: true }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { role: 'member', readOnly: true, features: ['help'] } })
+    press('[data-view="help"]')
+    for (let i = 0; i < 3; i++) await settle()
+    expect($('help-status').textContent).toBe('Your sign-in only reads, so you cannot ask for help or offer it.')
+    expect([$('help-change').hidden, $('help-new').hidden, $('help-settings').hidden, $('notify-panel').hidden]).toEqual([true, true, true, true])
+    expect(all('#help-mine button')).toHaveLength(0)
+  })
+
   it('stops offering another helper once a request is answered', async () => {
     const asked = (first: string) => [{ id: '1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), offers: [{ member_id: 'a', name: 'Noa', state: first }, { member_id: 'b', name: 'Omer', state: 'offered' }] }]
     const HELP = { asked: asked('offered'), toHelp: [], reported: [], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }

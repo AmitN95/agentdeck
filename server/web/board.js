@@ -362,6 +362,12 @@ function drawReported() {
   $('notify-state').textContent = help.notify ? `On until ${when(help.notify.until)}.` : 'Off.'
   $('notify-off').hidden = !help.notify
   $('notify-on').textContent = help.notify ? 'Get a new token' : 'Get a token'
+  // A sign-in that only reads is offered nothing the server would refuse; what is already on can still be turned off.
+  const reader = !!me?.readOnly
+  $('help-settings').hidden = reader
+  $('help-change').hidden = reader
+  $('notify-on').hidden = reader
+  $('notify-panel').hidden = reader && !help.notify
 }
 
 async function newNotifyToken() {
@@ -842,6 +848,7 @@ function addCapability() {
 }
 
 function helpStatus() {
+  if (me?.readOnly) return 'Your sign-in only reads, so you cannot ask for help or offer it.'
   const s = help.settings
   const offered = [...new Set([...s.capabilities, ...(help.reported ?? []).filter((r) => r.state === 'offered').map((r) => r.tag)])]
   if (!offered.length) return 'You are not offering help to teammates.'
@@ -1009,14 +1016,14 @@ function drawHelp() {
   const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
   badge(cards.filter((c) => c[0] === 'Needs you').length)
   const fresh = (help.reported ?? []).filter((r) => r.state === 'new')
-  $('help-new').hidden = !fresh.length
+  $('help-new').hidden = !fresh.length || !!me?.readOnly
   $('help-new').replaceChildren(
     ...fresh.map((r) => el('div', 'skill', el('span', '', 'Your agent can also help with ', el('strong', '', r.tag)), el('div', 'row', action('Offer', 'primary', () => helpDo('skill', { tag: r.tag, state: 'offered' })), action('Hide', '', () => helpDo('skill', { tag: r.tag, state: 'never' }))))))
   const start = el('button', 'primary', 'Choose what you help with')
   start.type = 'button'
   start.addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
   $('help-mine').replaceChildren(
-    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), start)] : ['Needs you', 'In progress', 'Done'].map((name) => {
+    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), !me?.readOnly && el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), !me?.readOnly && start)] : ['Needs you', 'In progress', 'Done'].map((name) => {
       const these = cards.filter((c) => c[0] === name).map((c) => c[1])
       for (const card of these) {
         const details = card.querySelector('details')
