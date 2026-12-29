@@ -41,6 +41,7 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **Fixed, where a service decides who is in the team:** the web console's sign-in page no longer asks for an invite or
   admin code, and a token typed there opens the board instead of answering "not found".
 - The README, docs and site say up front that the app is optional: a team server alone works from Claude.
+- **Fixed:** Lesson review and Team skills update while they are open. What arrives is added at the end of the list, without leaving the screen.
 
 ## 0.17.2
 
