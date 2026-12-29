@@ -70,6 +70,8 @@ describe('Atomic Chat’s own agent', () => {
     const at = preparePi('/w/fix', 'qwen', served, { notes: { command: 'node' } })
     expect(at.startsWith(dir)).toBe(true)
     const read = (f: string) => JSON.parse(readFileSync(join(at, f), 'utf8'))
+    // The session asks before it runs commands.
+    expect(readFileSync(join(piDir('/w/fix'), 'extensions', 'agentdeck-approval.js'), 'utf8')).toContain("pi.on('tool_call'")
     expect(read('models.json').providers.atomic).toMatchObject({ baseUrl: 'http://127.0.0.1:1337/v1', apiKey: 'atomic', models: [{ id: 'qwen', contextWindow: 32768, maxTokens: 8192 }, { id: 'gemma' }] })
     expect(read('settings.json')).toMatchObject({ defaultProvider: 'atomic', defaultModel: 'qwen', compaction: { modelOverrides: { 'atomic/qwen': { reserveTokens: 8192 } } } })
     expect(read('mcp.json').mcpServers.notes).toEqual({ command: 'node', exposure: 'direct' })

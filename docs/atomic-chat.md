@@ -20,6 +20,10 @@ There are two ways to work with [Atomic Chat](https://github.com/AtomicBot-ai/At
 Nothing else needs setting up. The session runs Atomic Chat's own coding agent in its own worktree, and gets the
 project's approved lessons and the lesson and knowledge tools. Your Atomic Chat settings are not changed.
 
+The agent asks you before it runs a command, or changes a file outside its worktree. **Allow all commands in this
+session** stops the command questions until the session is restarted. A session nobody watches, such as one from the
+task queue or a swarm, waits for your answer. Reading files and editing inside the worktree do not ask.
+
 - When Atomic Chat's **Local API Server** is on, AgentDeck uses it. If it asks for a key, set `ATOMIC_CHAT_API_KEY` for
   AgentDeck.
 - When it is off, AgentDeck starts Atomic's engine on the model itself (GGUF models only) and unloads it two minutes
