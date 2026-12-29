@@ -376,12 +376,12 @@ function lessonCard(l) {
 }
 
 /** A button that asks once more before it does something that cannot be taken back. */
-function confirmed(label, run) {
+function confirmed(label, run, ask = `${label}: sure?`) {
   let sure = false
   const b = action(label, 'danger', async () => {
     if (sure) return run()
     sure = true
-    b.textContent = `${label}: sure?`
+    b.textContent = ask
   })
   return b
 }
@@ -440,10 +440,11 @@ const SAVER_TITLES = { github: 'GitHub pull requests', files: 'Files and context
 const LIMIT_NAMES = ['lessonsPerMinute', 'lessonsPerDay', 'suggestionsWaiting']
 let settings
 
-/** A refusal is written at the top of the page, which may be scrolled out of sight. */
-function refused(message) {
-  fail(message)
-  $('error').scrollIntoView?.({ block: 'nearest' })
+/** Its own line, which the board's refresh leaves alone; it stays until the next change. */
+function refused(message = '') {
+  $('settings-error').textContent = message
+  $('settings-error').hidden = !message
+  if (message) $('settings-error').scrollIntoView?.({ block: 'nearest' })
 }
 
 async function loadSettings() {
@@ -452,22 +453,29 @@ async function loadSettings() {
   settings = { rules: repos.rules, savers: savers.savers, limits }
 }
 
-/** Sends one change, shows what the server answered, and on a refusal puts the page back to what is in force. */
+/**
+ * Sends one change and shows what is in force afterwards. The limits form is left as typed. Offline or refused, the page
+ * goes back to what was last read and says why.
+ */
 async function set(path, body) {
-  fail()
+  refused()
+  let done = false
   try {
     await api(path, 'POST', body)
-  } catch (e) {
+    done = true
     await loadSettings()
-    drawSettings()
-    return refused(e.message)
+  } catch (e) {
+    refused(e.message)
+    await loadSettings().catch(() => {})
   }
-  await loadSettings()
   drawSettings()
-  return true
+  return done
 }
 
-function drawSettings() {
+/** `limitsToo` refills the limits form: on opening the tab and after saving it, never while something is typed in it. */
+function drawSettings(limitsToo = false) {
+  $('settings-loading').hidden = !!settings
+  $('settings-panels').hidden = !settings
   if (!settings) return
   const { rules, savers, limits } = settings
   $('repo-note').textContent = rules.length
@@ -477,7 +485,7 @@ function drawSettings() {
     ...rules.map((r) => {
       const remove = () => set('v1/repos/remove', { pattern: r })
       // Removing the last one opens the team to every repository, so it asks first.
-      const button = rules.length === 1 ? confirmed('Remove', remove) : action('Remove', '', remove)
+      const button = rules.length === 1 ? confirmed('Remove', remove, 'Accept any repository?') : action('Remove', '', remove)
       return el('div', 'member', el('span', 'who', el('span', '', r), el('small', 'muted', r.endsWith('/*') ? 'every repository of this owner' : '')), button)
     })
   )
@@ -487,6 +495,13 @@ function drawSettings() {
   $('second-person').checked = !!me.secondPerson
   $('review-by').disabled = $('second-person').disabled = !me.owner
 
+  if (limitsToo) fillLimits()
+  else limitsChanged()
+  drawSavers()
+}
+
+function fillLimits() {
+  const { limits } = settings
   const form = $('limits').elements
   for (const name of LIMIT_NAMES) {
     form[name].value = limits.limits[name]
@@ -499,16 +514,25 @@ function drawSettings() {
   form.historyDays.disabled = !me.owner
   $('history-note').textContent = `${limits.hostHistoryDays ? `This server keeps at most ${limits.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.${me.owner ? '' : ' Only the team’s creator can change the days.'}`
 
-  $('savers').replaceChildren(
-    ...Object.keys({ ...SAVER_TITLES, ...Object.fromEntries(savers.map((id) => [id, id])) }).map((id) => {
-      const box = el('input')
-      box.type = 'checkbox'
-      box.checked = savers.includes(id)
-      box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }))
-      return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
-    })
-  )
   limitsChanged()
+}
+
+/** Boxes are kept between redraws, so the keyboard stays where it was. */
+function drawSavers() {
+  const on = settings.savers
+  const ids = Object.keys({ ...SAVER_TITLES, ...Object.fromEntries(on.map((id) => [id, id])) })
+  if (ids.join() !== [...$('savers').querySelectorAll('input')].map((i) => i.value).join()) {
+    $('savers').replaceChildren(
+      ...ids.map((id) => {
+        const box = el('input')
+        box.type = 'checkbox'
+        box.value = id
+        box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }))
+        return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
+      })
+    )
+  }
+  for (const box of $('savers').querySelectorAll('input')) box.checked = on.includes(box.value)
 }
 
 /** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
@@ -522,7 +546,11 @@ function limitsChange() {
   return change
 }
 
+/** Saving a number that deletes history takes a second press. */
+let sureToDelete = false
+
 function limitsChanged() {
+  sureToDelete = false
   const change = limitsChange()
   const { historyDays, hostHistoryDays, minHistoryDays } = settings.limits
   const days = change.historyDays
@@ -533,10 +561,11 @@ function limitsChanged() {
   $('history-warning').hidden = !deletes
   $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save limits'
   $('save-limits').disabled = !Object.keys(change).length
+  return deletes
 }
 
 function subtitle() {
-  if (view === 'settings') return 'For the whole team. The server checks who may change each one.'
+  if (view === 'settings') return 'Changes apply to the whole team.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
@@ -552,9 +581,16 @@ async function show(next) {
   if (next === 'lessons') await loadLessons()
   else if (next === 'people') await loadMembers()
   else if (next === 'settings') {
-    await loadSettings()
-    // Filled here and after a save, not on each refresh, so a number being typed stays.
+    refused()
     drawSettings()
+    try {
+      await loadSettings()
+    } catch (e) {
+      $('settings-loading').hidden = true
+      return refused(e.message)
+    }
+    // Filled here and after a save, not on each refresh, so a number being typed stays.
+    drawSettings(true)
     return
   } else return
   draw()
@@ -680,12 +716,17 @@ $('second-person').addEventListener('change', () => void set('v1/settings/review
 $('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
 $('limits').addEventListener('submit', async (e) => {
   e.preventDefault()
-  fail()
+  refused()
+  if (sureToDelete === false && $('history-warning').hidden === false) {
+    sureToDelete = true
+    $('save-limits').textContent = 'Delete older activity: sure?'
+    return
+  }
   // A refusal leaves what was typed in the boxes, to correct.
   try {
     await api('v1/settings/limits', 'POST', limitsChange())
     await loadSettings()
-    drawSettings()
+    drawSettings(true)
     $('limits-saved').textContent = 'Saved.'
   } catch (error) {
     refused(error.message)

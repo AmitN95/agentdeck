@@ -944,6 +944,8 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
   const [form, setForm] = useState<Record<LessonLimit | 'historyDays', string>>()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  // Saving a number that deletes history takes a second press.
+  const [sure, setSure] = useState(false)
   const show = (t: TeamLimits) => {
     setNow(t)
     setForm({
@@ -969,6 +971,7 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
   const deletes = !!change.historyDays && allowed(change.historyDays) && (!kept.length || change.historyDays < Math.min(...kept))
   const edit = (name: keyof typeof form, value: string) => {
     setSaved(false)
+    setSure(false)
     setError('')
     setForm({ ...form, [name]: value })
   }
@@ -978,6 +981,8 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
       onSubmit={(e) => {
         e.preventDefault()
         setError('')
+        if (deletes && !sure) return setSure(true)
+        setSure(false)
         window.api.setTeamLimits(teamId, change).then(
           (t) => {
             show(t)
@@ -1005,11 +1010,11 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
         {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.
         {owner ? '' : ' Only the team’s creator can change the days.'}
       </p>
-      {deletes && <p className="error">Activity older than {change.historyDays} days will be deleted within an hour. This cannot be undone.</p>}
+      {deletes && <p className="warn" role="alert">Activity older than {change.historyDays} days will be deleted within an hour. This cannot be undone.</p>}
       <button type="submit" disabled={!Object.keys(change).length}>
-        {deletes ? 'Save and delete older activity' : 'Save limits'}
+        {deletes ? (sure ? 'Delete older activity: sure?' : 'Save and delete older activity') : 'Save limits'}
       </button>
-      {saved && <span className="muted"> Saved.</span>}
+      {saved && <span className="muted" role="status"> Saved.</span>}
       {error && <div className="error">{error}</div>}
     </form>
   )

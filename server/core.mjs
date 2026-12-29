@@ -408,7 +408,8 @@ export function teamServer({
   const limitsAnswer = async () => ({
     limits: await lessonLimits(pool, maximums),
     maximums,
-    historyDays: await teamHistoryDays(),
+    // What is kept in fact: the host may have lowered its days since the creator chose.
+    historyDays: (await teamHistoryDays()) && (await daysKept()),
     hostHistoryDays: keepDays,
     minHistoryDays: MIN_HISTORY_DAYS
   })
@@ -950,9 +951,9 @@ export function teamServer({
       const before = (await pool.query('select repo, text, author, status, meta from learnings where id = $1', [lesson.id])).rows[0]
       // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
       if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
-      // A restore is not held to the limits: the admin overwriting, or adding back a lesson from before yesterday (the
-      // app restores the ones a team no longer has without `replace`).
-      const restoring = l.replace === true || (who.role === 'admin' && Date.parse(lesson.createdAt) < Date.now() - 86_400_000)
+      // A restore is not held to the limits: the admin overwriting, or adding back a lesson the team no longer has (the app
+      // says `restore`; an older one is known by a date before yesterday).
+      const restoring = l.replace === true || (who.role === 'admin' && (l.restore === true || Date.parse(lesson.createdAt) < Date.now() - 86_400_000))
       const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested', maximums)
       if (room?.refused) throw new HttpError(429, room.refused)
       let stored = false

@@ -105,12 +105,15 @@
       </section>
       </section>
 
-      <section id="view-settings" class="stack" hidden>
+      <section id="view-settings" hidden>
+        <p id="settings-error" class="error" role="alert" hidden></p>
+        <p id="settings-loading" class="note">Loading…</p>
+        <div id="settings-panels" class="stack" hidden>
         <section class="panel">
           <h2>Repositories</h2>
           <p id="repo-note" class="muted"></p>
           <div id="repo-rules"></div>
-          <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/name or github.com/owner/*"><button type="submit">Accept</button></form>
+          <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/*"><button type="submit">Accept</button></form>
         </section>
         <section class="panel">
           <h2>Approving lessons</h2>
@@ -135,6 +138,7 @@
           <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions.</p>
           <div id="savers"></div>
         </section>
+        </div>
       </section>
 
       <section id="view-tokens" hidden>

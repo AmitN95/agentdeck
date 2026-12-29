@@ -190,6 +190,7 @@ code { font: 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; user-sele
 .setting select { font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .setting.check { justify-content: flex-start; }
 .setting.check span small { display: block; }
+input:disabled, select:disabled { opacity: 0.45; }
 .save { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; }
 #view-lessons > .tabs { max-width: 340px; margin-bottom: 14px; }
 .lesson p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }

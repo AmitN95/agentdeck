@@ -40,6 +40,9 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 // Neutralizing every comment opening is enough: without one, no closing form (-->, --!>) has anything to end.
 const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 
+/** A team server's answer when somebody has added lessons faster than it takes them. */
+const PACED = /lessons (in a minute|a day)/
+
 export class Team {
   config: TeamConfig
   backend: TeamBackend
@@ -477,7 +480,7 @@ export class Team {
         if (/accepts only the repositories/.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
         // The server is pacing us: the rest would be refused too, so they go on a later pass.
-        if (/lessons (in a minute|a day)/.test((e as Error).message)) break
+        if (PACED.test((e as Error).message)) break
       }
     }
     this.pendingReason = why
@@ -572,7 +575,17 @@ export class Team {
 
   /** Writes restored lessons as they are (ids, authors and dates kept). */
   async restore(lessons: Learning[], replace: boolean): Promise<void> {
-    for (const l of lessons) await this.attempt(() => this.backend.addLearning(l, replace))
+    // A team server holds an admin's restore to no limits when it is told that this is one.
+    const restored = this.server() && !replace ? lessons.map((l) => ({ ...l, restore: true })) : lessons
+    for (const [i, l] of restored.entries()) {
+      try {
+        await this.attempt(() => this.backend.addLearning(l, replace))
+      } catch (e) {
+        // Anyone else is paced like any other save: the lesson waits here and is sent later, and the restore goes on.
+        if (!PACED.test((e as Error).message)) throw e
+        this.queue(lessons[i], (e as Error).message)
+      }
+    }
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */

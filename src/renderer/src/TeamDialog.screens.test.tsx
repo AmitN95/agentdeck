@@ -268,6 +268,8 @@ describe('Team screen: repositories and remote agents', () => {
     await userEvent.type(screen.getByLabelText('Days of activity history to keep'), '90')
     expect(screen.getByText(/older than 90 days will be deleted/)).toBeTruthy()
     await click('Save and delete older activity')
+    expect(setTeamLimits).not.toHaveBeenCalled()
+    await click('Delete older activity: sure?')
     expect(setTeamLimits).toHaveBeenCalledWith('t1', { lessonsPerDay: 50, historyDays: 90 })
     expect(await screen.findByText('Saved.')).toBeTruthy()
   })

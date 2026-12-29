@@ -99,7 +99,7 @@ export async function lessonLimits(db, maximums = lessonMaximums()) {
  * Takes one of this person's lessons for this minute and today, before it is checked and stored. Answers { refused } with
  * why not, or { giveBack } to call when nothing was stored after all: that returns the day's count only, because the work
  * of checking it was done, and the minute is what paces that work. Both are taken in one statement, so requests sent at
- * once cannot pass them.
+ * once cannot pass them. The waiting cap is counted first, so requests at once can pass it by at most a minute's worth.
  */
 export async function takeLesson(db, member, suggested, maximums) {
   const { lessonsPerMinute, lessonsPerDay, suggestionsWaiting } = await lessonLimits(db, maximums)

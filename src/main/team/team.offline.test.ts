@@ -122,6 +122,19 @@ describe('a team server that goes offline', () => {
     await expect(new Team(dirs()).limits()).rejects.toThrow('Only a team server')
   })
 
+  it('restores what the server takes and keeps the rest to send later', async () => {
+    const t = member()
+    const lessonOf = (text: string): Learning => ({ id: text, repo: REPO, text, author: 'dana', session: 's', agent: 'claude', createdAt: new Date().toISOString() })
+    room = 1
+    await t.restore(['one', 'two', 'three'].map(lessonOf), false)
+    expect(lessons.map((l) => l.text)).toEqual(['one'])
+    expect(t.status().pending).toBe(2)
+    room = Infinity
+    expect(await t.flush()).toBe(0)
+    up = false
+    await expect(t.restore([lessonOf('four')], false)).rejects.toThrow()
+  })
+
   it('keeps what is still unreachable in the outbox across a restart', async () => {
     const home = dirs()
     writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url, token: 'good-token' }))

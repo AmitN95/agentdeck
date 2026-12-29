@@ -383,3 +383,22 @@ describe('team settings from the web console', () => {
     expect(await statuses(await web(OWNER))).toEqual([200, 200, 200, 200, 200, 200, 200, 200])
   })
 })
+
+describe('restoring over the pace', () => {
+  it('takes all of an admin’s restored lessons, new ones too, and paces a member who says the same', async () => {
+    const t = team()
+    const dana = await t.member('Dana')
+    for (let i = 0; i <= LESSONS_A_MINUTE; i++) expect((await t.call('POST', '/v1/learnings', { ...lesson(), restore: true })).status).toBe(200)
+    const mine: number[] = []
+    for (let i = 0; i <= LESSONS_A_MINUTE; i++) mine.push((await t.call('POST', '/v1/learnings', { ...lesson(), restore: true }, dana.token)).status)
+    expect(mine.filter((s) => s === 429)).toHaveLength(1)
+  })
+
+  it('shows the days the host keeps when the creator had chosen more', async () => {
+    const t = team()
+    expect((await t.call('POST', '/v1/settings/limits', { historyDays: 90 })).body.historyDays).toBe(90)
+    const later = teamServer({ pool: t.pool, adminTokens: [OWNER], historyDays: 60 })
+    const r: Response = await later.fetch(new Request('https://team.test/v1/settings/limits', { headers: { authorization: `Bearer ${OWNER}` } }), { address: '192.0.2.1' })
+    expect(await r.json()).toMatchObject({ historyDays: 60, hostHistoryDays: 60 })
+  })
+})

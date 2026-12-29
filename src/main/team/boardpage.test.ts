@@ -514,7 +514,7 @@ describe('the Settings tab', () => {
     const remove = all('#repo-rules button')[0]
     remove.click()
     await settle()
-    expect(remove.textContent).toBe('Remove: sure?')
+    expect(remove.textContent).toBe('Accept any repository?')
     expect(posted()).toEqual([])
   })
 
@@ -527,6 +527,9 @@ describe('the Settings tab', () => {
     enter('lessonsPerMinute', '')
     expect($('history-warning').textContent).toContain('older than 90 days will be deleted')
     expect($('save-limits').textContent).toBe('Save and delete older activity')
+    await fire('limits', 'submit')
+    expect($('save-limits').textContent).toBe('Delete older activity: sure?')
+    expect(posted()).toEqual([])
     await fire('limits', 'submit')
     expect(posted()).toEqual([['v1/settings/limits', { lessonsPerMinute: null, historyDays: 90 }]])
     expect($('limits-saved').textContent).toBe('Saved.')
@@ -542,19 +545,55 @@ describe('the Settings tab', () => {
     expect($('history-note').textContent).toContain('Only the team’s creator')
   })
 
-  it('says why a change was refused, and keeps what was typed', async () => {
+  it('says why a change was refused, keeps what was typed, and still says it after the board refreshes', async () => {
     await signIn(creator)
     await show()
     server.fail['v1/settings/limits'] = 400
     enter('lessonsPerDay', '7')
     await fire('limits', 'submit')
-    expect($('error').textContent).toBe('no')
+    expect($('settings-error').textContent).toBe('no')
+    await tick()
+    expect($('settings-error').hidden).toBe(false)
     expect(field('lessonsPerDay').value).toBe('7')
     server.fail = { 'v1/settings/review': 403 }
     $<HTMLSelectElement>('review-by').value = 'members'
     await fire('review-by')
-    expect($('error').textContent).toBe('no')
+    expect($('settings-error').textContent).toBe('no')
     expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+  })
+
+  it('keeps typed limits and the same boxes through another change', async () => {
+    await signIn(creator)
+    await show()
+    enter('lessonsPerDay', '50')
+    const box = all('#savers input')[1]
+    box.click()
+    await settle()
+    await settle()
+    expect(field('lessonsPerDay').value).toBe('50')
+    expect($<HTMLButtonElement>('save-limits').disabled).toBe(false)
+    expect(all('#savers input')[1]).toBe(box)
+  })
+
+  it('does not show a change made offline as saved', async () => {
+    await signIn(creator)
+    await show()
+    server.fail = { 'v1/savers': 'offline', 'v1/whoami': 'offline' }
+    const box = all('#savers input')[1] as HTMLInputElement
+    box.click()
+    await settle()
+    await settle()
+    expect(box.checked).toBe(false)
+    expect($('settings-error').hidden).toBe(false)
+  })
+
+  it('shows nothing to change until the settings are read, and says why they could not be', async () => {
+    await signIn(creator)
+    server.fail['v1/repos'] = 500
+    await show()
+    expect($('settings-panels').hidden).toBe(true)
+    expect($('settings-loading').hidden).toBe(true)
+    expect($('settings-error').textContent).toBe('no')
   })
 
   it('names the token savers the app has', async () => {
