@@ -17,7 +17,7 @@
   teammate's words. The notifier handles several teams and says when a token stops working.
 - **Help notifications and reported skills:** your agent reports what it can help with from its connected tools, and you
   approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
-  you. The team page gets a list layout, a per-person filter, help in columns and an **All teams** view for the
+  you. The team page gets a list layout, a per-person filter, help in a list and an **All teams** view for the
   server's owner.
 - **Help in the app:** a **Help** screen does what the web page's does. Approving from it needs a key you switch on once
   from the web page, kept in your system keychain. Requests arrive as notifications, and approved help runs in a session

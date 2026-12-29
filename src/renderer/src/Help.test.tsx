@@ -42,6 +42,7 @@ const shown = (teams: HelpTeam[]) => {
   return { api, reload, setWaiting }
 }
 const card = (text: string | RegExp) => within(screen.getByText(text).closest('article')!)
+const tab = (name: RegExp) => fireEvent.click(screen.getByRole('tab', { name }))
 const press = (scope: ReturnType<typeof card> | typeof screen, name: string | RegExp) => fireEvent.click(scope.getByRole('button', { name }))
 
 describe('the app’s Help screen', () => {
@@ -63,6 +64,12 @@ describe('the app’s Help screen', () => {
     await step(card(/error state/), 'Offer to help', ['offer', { id: 't1', confidence: 'low' }])
     await step(card(/error state/), 'Not for me', ['cancel', { id: 't1' }])
     await step(within(screen.getByText('linear', { selector: 'strong' }).closest('div')!), 'Offer', ['skill', { tag: 'linear', state: 'offered' }])
+    // The same, later, as a switch.
+    tab(/What you help with/)
+    await waitFor(() => expect((screen.getByRole('switch', { name: 'linear' }) as HTMLInputElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('switch', { name: 'linear' }))
+    await waitFor(() => expect(calls().at(-1)).toEqual(['skill', { tag: 'linear', state: 'offered' }]))
+    tab(/Requests/)
     // Losing a report asks twice.
     const before = calls().length
     press(card('It is Checkout v3'), 'Discard report')
@@ -78,6 +85,7 @@ describe('the app’s Help screen', () => {
       await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false))
       press(screen, name)
     }
+    tab(/What you help with/)
     fireEvent.change(screen.getByLabelText('What your agent can help with'), { target: { value: 'AWS Cost' } })
     await settled('Add')
     await waitFor(() => expect(calls().at(-1)).toEqual(['settings', { capabilities: ['figma', 'aws-cost'], askers: null, reads: false, prompts: false }]))
@@ -88,6 +96,7 @@ describe('the app’s Help screen', () => {
     await waitFor(() => expect((screen.getByLabelText('Noa') as HTMLInputElement).closest('fieldset')!.disabled).toBe(false))
     fireEvent.click(screen.getByLabelText('Noa'))
     await waitFor(() => expect(calls().at(-1)![1]).toMatchObject({ askers: ['n'] }))
+    tab(/Notifications and apps/)
     await settled('Get a token')
     expect(await screen.findByText('ntf_made_up')).toBeTruthy()
     expect(screen.getByText(/notify\.mjs install https:\/\/team\.test/)).toBeTruthy()
@@ -99,7 +108,9 @@ describe('the app’s Help screen', () => {
   it('cannot approve until the web page allows this computer, and shows the code to compare', async () => {
     const off = data({ canApprove: false, toHelp: [{ ...base, id: 't2', from: 'Lior', state: 'chosen' }] })
     const { api, setWaiting } = shown([{ id: 't', name: 'Acme', data: off }])
-    expect((screen.getByRole('button', { name: 'Approve and start' }) as HTMLButtonElement).disabled).toBe(true)
+    // No dead buttons: the way forward is the one thing offered.
+    expect(screen.queryByRole('button', { name: 'Approve and start' })).toBeNull()
+    expect(screen.getByText('Allow approvals above to read and answer this.')).toBeTruthy()
     press(screen, 'Allow approvals')
     expect(await screen.findByText('AB12-CD34-AB12-CD34')).toBeTruthy()
     expect(api.helpAllow).toHaveBeenCalledWith('t')
@@ -121,6 +132,26 @@ describe('the app’s Help screen', () => {
     await waitFor(() => expect(document.querySelector('output')!.textContent).toBe('6'))
     fireEvent.click(screen.getByRole('button', { name: 'Down' }))
     expect(screen.getByRole('alert').textContent).toBe('Cannot reach down.test')
+  })
+})
+
+describe('reading the list', () => {
+  it('opens what waits for you and keeps the rest to one line until asked', () => {
+    stubApi()
+    const done = data({ toHelp: [{ ...base, id: 'd', from: 'Dana', state: 'sent', need: 'Name the frame', hash: 'h' }] })
+    render(<HelpView teams={[{ id: 't', name: 'Acme', data: done }]} reload={async () => {}} setWaiting={() => {}} />)
+    const row = screen.getByRole('button', { name: /Dana/ })
+    expect(row.getAttribute('aria-expanded')).toBe('false')
+    expect(document.querySelector('.help-exact')).toBeNull()
+    fireEvent.click(row)
+    expect(document.querySelector('.help-exact')!.textContent).toBe('Name the frame')
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull()
+  })
+
+  it('says how to start when there is nothing', () => {
+    stubApi()
+    render(<HelpView teams={[{ id: 't', name: 'Acme', data: data() }]} reload={async () => {}} setWaiting={() => {}} />)
+    expect(screen.getByText('No requests yet')).toBeTruthy()
   })
 })
 

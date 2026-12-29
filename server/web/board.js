@@ -875,14 +875,20 @@ async function saveHelpSettings() {
   $('help-saved').textContent = 'Saved'
 }
 
-/** One request as a ticket: who, what exactly, where it stands, and what you can do about it. */
+/** Rows the person opened or closed, so a refresh does not undo it. */
+const rows = new Map()
+
+/** One request as a row you can scan, opening to what exactly, where it stands, and what you can do about it. */
 function helpCard({ who, name = who, says, status: [tone, status], r, text, full }, ...body) {
   const days = Math.ceil((new Date(r.expiresAt) - Date.now()) / 86_400_000)
   const due = days <= 0 ? 'Expired' : days === 1 ? 'Expires today' : `Expires in ${days} days`
-  const head = el('div', 'ticket-head', el('span', avatarClass(who), initials(who)), el('span', 'ticket-who', el('strong', '', name), el('small', '', says)), el('time', '', due))
-  const state = el('span', 'chips', chip(tone, '', status))
+  const head = el('summary', 'ticket-head', el('span', avatarClass(who), initials(who)),
+    el('span', 'ticket-who', el('span', '', el('strong', '', name), ' ', el('small', '', says)), text && el('small', 'preview', text)),
+    chip(tone, '', status), el('time', '', ['Report sent', 'Answered', 'Cancelled'].includes(status) ? '' : due), el('span', 'chev', '›'))
   const chips = el('span', 'chips quiet', ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
-  return el('article', `panel ticket ${tone}`, head, state, text && words(text, full, r.id), chips, ...body.filter(Boolean))
+  const card = el('article', `ticket ${tone}`, el('details', '', head, el('div', 'ticket-body', chips, text && words(text, full, r.id), ...body.filter(Boolean))))
+  card.dataset.id = r.id
+  return card
 }
 
 /** Which long texts the person opened, so a refresh does not fold them again. */
@@ -994,13 +1000,19 @@ function drawHelp() {
   const start = el('button', 'primary', 'Choose what you help with')
   start.type = 'button'
   start.addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
-  $('help-mine').classList.toggle('none', !cards.length)
   $('help-mine').replaceChildren(
-    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), start)] : [['Needs you', 'amber', 'Nothing waits for you.'], ['In progress', 'green', 'Nothing in progress.'], ['Done', 'violet', 'Nothing finished yet.']].map(([name, tone, none]) => {
+    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), start)] : ['Needs you', 'In progress', 'Done'].map((name) => {
       const these = cards.filter((c) => c[0] === name).map((c) => c[1])
-      return el('section', `column ${tone}`, el('h2', '', name, el('span', 'count', String(these.length))), ...(these.length ? these : [el('p', '', none)]))
-    }))
+      for (const card of these) {
+        const details = card.querySelector('details')
+        // What waits for you starts open.
+        details.open = rows.get(card.dataset.id) ?? name === 'Needs you'
+        card.querySelector('summary').addEventListener('click', () => rows.set(card.dataset.id, !details.open))
+      }
+      return these.length ? el('section', '', el('h2', '', name, el('span', 'count', String(these.length))), el('div', 'panel help-rows', ...these)) : null
+    }).filter(Boolean))
   )
+  if (cards.length) $('help-mine').prepend(tell('Ask the team to help with…'))
   $('help-status').textContent = helpStatus()
   $('apps-panel').hidden = !help.apps?.length
   $('apps').replaceChildren(...(help.apps ?? []).map((a) => el('div', 'row passkey', el('span', '', `${a.name} · allowed ${when(a.createdAt)}`), confirmed('Remove', () => helpDo('app/remove', { id: a.id })))))

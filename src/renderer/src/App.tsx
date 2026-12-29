@@ -326,24 +326,24 @@ export function App() {
           </button>
         )}
         <div className="tabs view-switch" role="group" aria-label="View">
-          <button aria-current={view === 'sessions' ? 'page' : undefined} className={view === 'sessions' ? 'on' : ''} onClick={() => setView('sessions')}>
+          <button aria-current={view === 'sessions' ? 'page' : undefined} className={view === 'sessions' ? 'on' : ''} onClick={() => setView('sessions')} title="Sessions">
             <Icon name="terminal" size={14} />
-            Sessions
+            <span className="view-name">Sessions</span>
           </button>
           <button aria-pressed={panel || view === 'overview'} className={panel || view === 'overview' ? 'on' : ''} onClick={popped ? () => window.api.popOutOverview() : toggleOverview} title={`Show or hide the Overview (${MOD}0)`}>
             <Icon name="overview" size={14} />
-            Overview
+            <span className="view-name">Overview</span>
             <ReviewBadge count={suggested} />
             {hasAwayNews(sessions, awaySince) && <span className="away-dot" aria-label="News from while you were away" />}
           </button>
-          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')}>
+          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')} title="Tools">
             <Icon name="tools" size={14} />
-            Tools
+            <span className="view-name">Tools</span>
           </button>
           {help.teams.length > 0 && (
             <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
               <Icon name="users" size={14} />
-              Help
+              <span className="view-name">Help</span>
               {help.count > 0 && <span className="tab-badge">{help.count}</span>}
             </button>
           )}
@@ -511,7 +511,7 @@ export function App() {
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'help' ? (
-          <HelpView teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpTeam} sessions={sessions} onOpen={openSession} />
+          <HelpView loaded={help.loaded} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpTeam} sessions={sessions} onOpen={openSession} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (

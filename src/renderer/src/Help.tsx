@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { askedGroup, incomingGroup, needsYou, pickable, type HelpAction, type HelpAsked, type HelpData, type HelpGroup, type HelpIncoming, type HelpOffer, type HelpRequest, type HelpTeam } from '../../shared/help'
 import { cleanError } from './errors'
+import { Icon } from './Icon'
+import { ToolPanel } from './ToolPanel'
 import type { Session } from '../../shared/types'
 
 /** Every team's help, read again every half minute, and every few seconds while approvals are being switched on. */
 export function useHelp() {
   const [teams, setTeams] = useState<HelpTeam[]>([])
+  const [loaded, setLoaded] = useState(false)
   const [waiting, setWaiting] = useState(false)
-  const reload = useCallback(() => window.api.helpTeams().then((found) => setTeams(found ?? []), () => {}), [])
+  const reload = useCallback(() => window.api.helpTeams().then((found) => setTeams(found ?? []), () => {}).finally(() => setLoaded(true)), [])
   useEffect(() => {
     void reload()
     const timer = setInterval(() => void reload(), waiting ? 3000 : 30_000)
@@ -18,7 +21,7 @@ export function useHelp() {
     }
   }, [reload, waiting])
   const count = teams.reduce((n, t) => n + (t.data ? needsYou(t.data) : 0), 0)
-  return { teams, reload, count, setWaiting }
+  return { teams, loaded, reload, count, setWaiting }
 }
 
 type Run = (action: HelpAction, body?: unknown) => Promise<unknown>
@@ -40,17 +43,23 @@ function Twice({ label, run, disabled }: { label: string; run: () => void; disab
   )
 }
 
-function Card({ who, says, tone, status, r, children }: { who: string; says: string; tone: string; status: string; r: HelpRequest; children: ReactNode }) {
+/** One request: a line you can scan, opening to the whole text and what you can do about it. */
+function Card({ who, says, tone, status, r, needs, over, preview, children }: { who: string; says: string; tone: string; status: string; r: HelpRequest; needs: boolean; over: boolean; preview: string; children: ReactNode }) {
+  const [chosen, setChosen] = useState<boolean>()
+  // What waits for you starts open, also when it starts waiting while you look.
+  const open = chosen ?? needs
   return (
-    <article className={`help-card ${tone}`}>
-      <header>
-        <strong>{who}</strong>
-        <small className="muted">{says}</small>
-        <time>{due(r.expiresAt)}</time>
-      </header>
-      <span className={`help-state ${tone}`}>{status}</span>
-      {children}
-      <small className="muted">{[...r.tags, repoName(r.repo)].join(' · ')}</small>
+    <article className={`help-card ${open ? 'open' : ''}`}>
+      <button type="button" className="help-row" aria-expanded={open} onClick={() => setChosen(!open)}>
+        <span className={`help-dot ${tone}`} aria-hidden="true" />
+        <span className="row-main">
+          <span><strong>{who}</strong> <span className="muted">{says}</span></span>
+          <span className="muted help-preview">{!open && preview ? preview : [...r.tags, repoName(r.repo), ...(over ? [] : [due(r.expiresAt)])].join(' · ')}</span>
+        </span>
+        <span className={`help-state ${tone}`}>{status}</span>
+        <span className="help-chev" aria-hidden="true">›</span>
+      </button>
+      {open && <div className="help-body">{children}</div>}
     </article>
   )
 }
@@ -58,13 +67,17 @@ function Card({ who, says, tone, status, r, children }: { who: string; says: str
 /** Exactly what was written, never as markup. */
 const Exact = ({ text, full }: { text: string; full?: boolean }) => <pre className={full ? 'help-exact full' : 'help-exact'}>{text}</pre>
 
-function Tell({ text }: { text: string }) {
+function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false)
+  return <button type="button" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : label}</button>
+}
+
+function Tell({ text }: { text: string }) {
   return (
     <div className="help-tell">
       <small className="muted">Tell your agent:</small>
       <code>{text}</code>
-      <button type="button" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : 'Copy'}</button>
+      <Copy text={text} />
     </div>
   )
 }
@@ -76,7 +89,7 @@ function Asked({ r, run, off }: { r: HelpAsked; run: Run; off: boolean }) {
     r.state === 'waiting' ? ['amber', 'Needs your approval'] : r.state === 'closed' ? ['gray', 'Cancelled'] : answered ? ['violet', 'Answered'] : pickable(r) ? ['amber', 'Pick a helper'] : live ? ['green', 'Working'] : r.nobody ? ['gray', 'Nobody can help'] : ['blue', 'Waiting for offers']
   const cancel = r.state !== 'closed' && (!answered || r.offers.some((o) => o.state === 'chosen' || o.state === 'approved'))
   return (
-    <Card who="You" says={r.state === 'waiting' ? 'Your agent wants to ask the team' : 'Your request'} tone={tone} status={status} r={r}>
+    <Card who="You" says={r.state === 'waiting' ? 'Your agent wants to ask the team' : 'Your request'} tone={tone} status={status} r={r} needs={askedGroup(r) === 'Needs you'} over={askedGroup(r) === 'Done'} preview={r.need}>
       <Exact text={r.need} full={r.state === 'waiting'} />
       {r.state === 'waiting' && <p className="muted">Teammates with these skills see this text once you approve it.</p>}
       {r.offers.map((o) => (
@@ -105,7 +118,7 @@ export interface Watch {
   open: (id: string) => void
 }
 
-function Incoming({ r, run, off, watch }: { r: HelpIncoming; run: Run; off: boolean; watch: Watch }) {
+function Incoming({ r, run, off, locked, watch }: { r: HelpIncoming; run: Run; off: boolean; locked: boolean; watch: Watch }) {
   const [confidence, setConfidence] = useState('medium')
   const [tone, status] = {
     open: ['blue', 'Open'],
@@ -118,9 +131,9 @@ function Incoming({ r, run, off, watch }: { r: HelpIncoming; run: Run; off: bool
   const says = r.state === 'chosen' ? 'asks for your help' : r.state === 'drafted' ? 'is waiting for your report' : 'asks the team'
   const stop = () => void run('cancel', { id: r.id })
   return (
-    <Card who={r.from} says={says} tone={tone} status={status} r={r}>
-      {r.need ? <Exact text={r.need} full={r.state === 'chosen'} /> : <p className="muted">Allow approvals on this computer to read it here.</p>}
-      {r.state === 'chosen' && <p className="muted">Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.</p>}
+    <Card who={r.from} says={says} tone={tone} status={status} r={r} needs={incomingGroup(r) === 'Needs you'} over={incomingGroup(r) === 'Done'} preview={r.need ?? ''}>
+      {r.need ? <Exact text={r.need} full={r.state === 'chosen'} /> : <p className="muted">Allow approvals above to read and answer this.</p>}
+      {r.state === 'chosen' && !locked && <p className="muted">Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.</p>}
       {r.state === 'drafted' && r.report && (
         <>
           <small className="muted">Your report</small>
@@ -128,45 +141,61 @@ function Incoming({ r, run, off, watch }: { r: HelpIncoming; run: Run; off: bool
           <p className="muted">Approving sends this text to {r.from}.</p>
         </>
       )}
-      {r.state === 'drafted' && !r.report && <p className="muted">Allow approvals on this computer to read your report and send it.</p>}
       {r.state === 'approved' && !watch.session && <p className="muted">Start it here to watch your agent work: it asks you before it acts, and you can stop it.</p>}
       {r.state === 'approved' && !watch.session && <Tell text={`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`} />}
       {r.state === 'offered' && <p className="muted">Waiting for {r.from} to choose.</p>}
-      <div className="row">
-        {r.state === 'chosen' && (
-          <>
-            <button type="button" className="primary" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash }).then((done) => done && watch.start())}>Approve and start</button>
-            <button type="button" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash })}>Approve only</button>
-          </>
-        )}
-        {watch.session ? (
-          <button type="button" className="primary" onClick={() => watch.open(watch.session!)}>Watch the session</button>
-        ) : (
-          r.state === 'approved' && <button type="button" className="primary" onClick={watch.start}>Start and watch</button>
-        )}
-        {r.state === 'drafted' && <button type="button" className="primary" disabled={off || !r.reportHash} onClick={() => void run('approve', { id: r.id, what: 'report', hash: r.reportHash })}>Send report</button>}
-        {r.state === 'open' && (
-          <>
-            <button type="button" className="primary" disabled={off} onClick={() => void run('offer', { id: r.id, confidence })}>Offer to help</button>
-            <select aria-label="How sure are you" value={confidence} onChange={(e) => setConfidence(e.target.value)}>
-              <option value="high">high confidence</option>
-              <option value="medium">medium confidence</option>
-              <option value="low">low confidence</option>
-            </select>
-          </>
-        )}
-        {r.state === 'drafted' ? (
-          <Twice label="Discard report" disabled={off} run={stop} />
-        ) : (
-          r.state !== 'sent' && <button type="button" disabled={off} onClick={stop}>{r.state === 'open' ? 'Not for me' : 'Decline'}</button>
-        )}
-      </div>
+      {!locked && (
+        <div className="row">
+          {r.state === 'chosen' && (
+            <>
+              <button type="button" className="primary" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash }).then((done) => done && watch.start())}>Approve and start</button>
+              <button type="button" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash })}>Approve only</button>
+            </>
+          )}
+          {watch.session ? (
+            <button type="button" className={r.state === 'sent' ? '' : 'primary'} onClick={() => watch.open(watch.session!)}>Watch the session</button>
+          ) : (
+            r.state === 'approved' && <button type="button" className="primary" onClick={watch.start}>Start and watch</button>
+          )}
+          {r.state === 'drafted' && <button type="button" className="primary" disabled={off || !r.reportHash} onClick={() => void run('approve', { id: r.id, what: 'report', hash: r.reportHash })}>Send report</button>}
+          {r.state === 'open' && (
+            <>
+              <button type="button" className="primary" disabled={off} onClick={() => void run('offer', { id: r.id, confidence })}>Offer to help</button>
+              <select aria-label="How sure are you" value={confidence} onChange={(e) => setConfidence(e.target.value)}>
+                <option value="high">high confidence</option>
+                <option value="medium">medium confidence</option>
+                <option value="low">low confidence</option>
+              </select>
+            </>
+          )}
+          {r.state === 'drafted' ? (
+            <Twice label="Discard report" disabled={off} run={stop} />
+          ) : (
+            r.state !== 'sent' && <button type="button" disabled={off} onClick={stop}>{r.state === 'open' ? 'Not for me' : 'Decline'}</button>
+          )}
+        </div>
+      )}
     </Card>
   )
 }
 
+type Page = 'requests' | 'skills' | 'setup'
+
+/** A setting that is on or off, as in Settings. */
+function Switch({ label, hint, on, set, disabled }: { label: string; hint?: ReactNode; on: boolean; set: (on: boolean) => void; disabled?: boolean }) {
+  return (
+    <label className="setting">
+      <span className="setting-text">
+        <span className="setting-label">{label}</span>
+        {hint && <span className="setting-hint">{hint}</span>}
+      </span>
+      <input type="checkbox" role="switch" className="switch" aria-label={label} checked={on} disabled={disabled} onChange={(e) => set(e.target.checked)} />
+    </label>
+  )
+}
+
 /** What you help with and who may ask: saved as you change it, as on the web page. */
-function Settings({ data, run, off, server }: { data: HelpData; run: Run; off: boolean; server?: string }) {
+function Settings({ data, run, off, server, page }: { data: HelpData; run: Run; off: boolean; server?: string; page: Page }) {
   const s = data.settings
   const [typed, setTyped] = useState('')
   const [picking, setPicking] = useState(false)
@@ -188,81 +217,107 @@ function Settings({ data, run, off, server }: { data: HelpData; run: Run; off: b
   }
   const offered = [...new Set([...s.capabilities, ...data.reported.filter((r) => r.state === 'offered').map((r) => r.tag)])]
   const askers = s.askers ? `${s.askers.length} ${s.askers.length === 1 ? 'person' : 'people'} you chose` : 'Everyone in this team'
+  const notifyToken = () => void run('notify').then((r) => setToken((r as { token?: string })?.token ?? ''))
+  const typedOnly = s.capabilities.filter((c) => !data.reported.some((r) => r.tag === c))
   return (
-    <section className="help-settings" aria-label="Helping teammates">
-      <h2>Helping teammates</h2>
-      <p>{offered.length ? `You help with ${offered.join(', ')}. ${askers} can ask.` : 'You are not offering help to teammates.'}</p>
-      <label className="muted" htmlFor="help-add">What your agent can help with</label>
-      <div className="help-chips">
-        {s.capabilities.map((c) => (
-          <button type="button" key={c} disabled={off} aria-label={`Remove ${c}`} onClick={() => save({ capabilities: s.capabilities.filter((x) => x !== c) })}>{c} ×</button>
-        ))}
-      </div>
-      <form className="row" onSubmit={(e) => (e.preventDefault(), add())}>
-        <input id="help-add" value={typed} maxLength={40} disabled={off} placeholder="Type one, e.g. figma, and press Enter" onChange={(e) => setTyped(e.target.value)} />
-        <button type="submit" disabled={off}>Add</button>
-      </form>
-      <p className="muted">With none listed or offered, nobody can ask you. Changes save as you make them. <span role="status">{saved ? 'Saved' : ''}</span></p>
-      {data.reported.length > 0 && <p className="muted">Your agent says it can help with</p>}
-      {data.reported.map((r) => (
-        <div className="help-skill" key={r.tag}>
-          <span>{r.tag} <small className="muted">{r.state === 'offered' ? (r.live ? 'offered · a session has it now' : 'offered · when a session has it') : r.state === 'never' ? 'hidden' : 'not offered yet'}</small></span>
-          {r.state !== 'offered' && <button type="button" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'offered' })}>Offer</button>}
-          {r.state !== 'never' && <button type="button" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'never' })}>Hide</button>}
-        </div>
-      ))}
-      <fieldset disabled={off}>
-        <legend className="muted">Who can ask you</legend>
-        <label><input type="radio" checked={!choosing} onChange={() => (setPicking(false), save({ askers: null }))} /> Everyone in this team</label>
-        <label><input type="radio" checked={choosing} onChange={() => setPicking(true)} /> Only people I choose</label>
-        {choosing &&
-          data.teammates.map((p) => (
-            <label key={p.id} className="help-person">
-              <input
-                type="checkbox"
-                checked={!!s.askers?.includes(p.id)}
-                // Nobody ticked would mean nobody can ask: the last one stays.
-                disabled={s.askers?.length === 1 && s.askers[0] === p.id}
-                onChange={(e) => save({ askers: e.target.checked ? [...(s.askers ?? []), p.id] : (s.askers ?? []).filter((x) => x !== p.id) })}
-              />{' '}
-              {p.name}
-            </label>
-          ))}
-        {choosing && !s.askers && <p className="muted">Pick at least one person.</p>}
-        <label><input type="checkbox" checked={s.reads} onChange={(e) => save({ reads: e.target.checked })} /> Let my agent read a request before I approve it</label>
-        <label><input type="checkbox" checked={s.prompts} onChange={(e) => save({ prompts: e.target.checked })} /> Ask me to approve inside my assistant’s app</label>
-        <p className="muted">With that on, anything that can read that app’s sign-in could answer for you.</p>
-      </fieldset>
-
-      <h3>Notifications in Claude Code</h3>
-      <p className="muted">A small hook on your computer checks the server every 20 seconds and wakes an open session when a teammate needs you. It needs Node. {data.notify ? `On until ${new Date(data.notify.until).toLocaleDateString()}.` : 'Off.'}</p>
-      {token && server && (
-        <>
-          <p className="muted">Run this, then paste the token when it asks:</p>
-          <code className="help-code">{`curl -fsS ${server}/notify.mjs -o agentdeck-notify.mjs && node agentdeck-notify.mjs install ${server}`}</code>
-          <p className="muted">The token, shown once:</p>
-          <code className="help-code">{token}</code>
-        </>
-      )}
-      <div className="row">
-        {data.notify ? (
-          <>
-            <Twice label="Get a new token" disabled={off} run={() => void run('notify').then((r) => setToken((r as { token?: string })?.token ?? ''))} />
-            <Twice label="Turn off" disabled={off} run={() => void run('notify/off').then(() => setToken(''))} />
-          </>
-        ) : (
-          <button type="button" disabled={off} onClick={() => void run('notify').then((r) => setToken((r as { token?: string })?.token ?? ''))}>Get a token</button>
-        )}
+    <>
+      <div hidden={page !== 'skills'} className="help-page">
+        <ToolPanel icon="sparkles" title="Skills" about={offered.length ? `${askers} can ask you about ${offered.join(', ')}.` : 'You are not offering help. Add something here, or switch on what your agent reports.'} actions={<span role="status" className="muted">{saved ? 'Saved' : ''}</span>}>
+          <div className="help-list">
+            {data.reported.map((r) => (
+              <Switch
+                key={r.tag}
+                label={r.tag}
+                hint={r.state === 'offered' ? (r.live ? 'Offered. A session has it now.' : 'Offered when a session has it.') : 'Your agent says it can help with this.'}
+                on={r.state === 'offered'}
+                disabled={off}
+                set={(on) => void run('skill', { tag: r.tag, state: on ? 'offered' : 'never' })}
+              />
+            ))}
+            {typedOnly.map((c) => (
+              <div className="setting" key={c}>
+                <span className="setting-text">
+                  <span className="setting-label">{c}</span>
+                  <span className="setting-hint">Added by you.</span>
+                </span>
+                <button type="button" className="ghost" disabled={off} aria-label={`Remove ${c}`} onClick={() => save({ capabilities: s.capabilities.filter((x) => x !== c) })}>Remove</button>
+              </div>
+            ))}
+            <form className="help-add" onSubmit={(e) => (e.preventDefault(), add())}>
+              <input aria-label="What your agent can help with" value={typed} maxLength={40} disabled={off} placeholder="Add something, e.g. figma" onChange={(e) => setTyped(e.target.value)} />
+              <button type="submit" disabled={off}>Add</button>
+            </form>
+          </div>
+        </ToolPanel>
+        <ToolPanel icon="users" title="Who can ask you" about="And what your agent may do before you approve.">
+          <div className="help-list">
+            <fieldset disabled={off} aria-label="Who can ask you">
+              <label className="help-choice"><input type="radio" name="askers" checked={!choosing} onChange={() => (setPicking(false), save({ askers: null }))} /> Everyone in this team</label>
+              <label className="help-choice"><input type="radio" name="askers" checked={choosing} onChange={() => setPicking(true)} /> Only people I choose</label>
+              {choosing &&
+                data.teammates.map((p) => (
+                  <label key={p.id} className="help-choice help-person">
+                    <input
+                      type="checkbox"
+                      checked={!!s.askers?.includes(p.id)}
+                      // Nobody ticked would mean nobody can ask: the last one stays.
+                      disabled={s.askers?.length === 1 && s.askers[0] === p.id}
+                      onChange={(e) => save({ askers: e.target.checked ? [...(s.askers ?? []), p.id] : (s.askers ?? []).filter((x) => x !== p.id) })}
+                    />{' '}
+                    {p.name}
+                  </label>
+                ))}
+              {choosing && !s.askers && <p className="muted">Pick at least one person.</p>}
+            </fieldset>
+            <Switch label="Let my agent read a request before I approve it" hint="So it can say how confident it is." on={s.reads} disabled={off} set={(reads) => save({ reads })} />
+            <Switch label="Ask me to approve inside my assistant’s app" hint="Anything that can read that app’s sign-in could then answer for you." on={s.prompts} disabled={off} set={(prompts) => save({ prompts })} />
+          </div>
+        </ToolPanel>
       </div>
 
-      {data.apps.length > 0 && <h3>Apps that can approve</h3>}
-      {data.apps.map((a) => (
-        <div className="help-skill" key={a.id}>
-          <span>{a.name} <small className="muted">allowed {new Date(a.createdAt).toLocaleDateString()}</small></span>
-          <Twice label="Remove" disabled={off} run={() => void run('app/remove', { id: a.id })} />
-        </div>
-      ))}
-    </section>
+      <div hidden={page !== 'setup'} className="help-page">
+        <ToolPanel
+          icon="bell"
+          title="Notifications in Claude Code"
+          about={`A small hook on your computer checks the server every 20 seconds and wakes an open session. It needs Node. ${data.notify ? `On until ${new Date(data.notify.until).toLocaleDateString()}.` : 'Off.'}`}
+          actions={
+            data.notify ? (
+              <>
+                <Twice label="Get a new token" disabled={off} run={notifyToken} />
+                <Twice label="Turn off" disabled={off} run={() => void run('notify/off').then(() => setToken(''))} />
+              </>
+            ) : (
+              <button type="button" disabled={off} onClick={notifyToken}>Get a token</button>
+            )
+          }
+        >
+          {token && server ? (
+            <div className="help-list">
+              <p className="muted">Run this, then paste the token when it asks:</p>
+              <code className="help-code">{`curl -fsS ${server}/notify.mjs -o agentdeck-notify.mjs && node agentdeck-notify.mjs install ${server}`}</code>
+              <Copy text={`curl -fsS ${server}/notify.mjs -o agentdeck-notify.mjs && node agentdeck-notify.mjs install ${server}`} label="Copy command" />
+              <p className="muted">The token, shown once:</p>
+              <code className="help-code">{token}</code>
+              <Copy text={token} label="Copy token" />
+            </div>
+          ) : null}
+        </ToolPanel>
+        <ToolPanel icon="shield" title="Apps that can approve" about="Computers allowed to approve with their own key.">
+          <div className="help-list">
+            {data.apps.map((a) => (
+              <div className="setting" key={a.id}>
+                <span className="setting-text">
+                  <span className="setting-label">{a.name}</span>
+                  <span className="setting-hint">Allowed {new Date(a.createdAt).toLocaleDateString()}</span>
+                </span>
+                <Twice label="Remove" disabled={off} run={() => void run('app/remove', { id: a.id })} />
+              </div>
+            ))}
+            {data.apps.length === 0 && <p className="muted">None yet.</p>}
+          </div>
+        </ToolPanel>
+      </div>
+    </>
   )
 }
 
@@ -338,6 +393,7 @@ function AllowApprovals({ code, allow }: { code: string; allow: () => Promise<vo
 
 function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
   const { data, run, allow, code, error, setError, busy, moved } = useTeam(team, reload, setWaiting, [team.data?.asked, team.data?.toHelp])
+  const [page, setPage] = useState<Page>('requests')
   const start = async (request: string) => {
     setError('')
     try {
@@ -353,42 +409,68 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     }
   }
   const watch = (request: string): Watch => ({ session: sessions.find((s) => s.help?.request === request)?.id, start: () => void start(request), open: onOpen })
-  if (!data) return <p className="error" role="alert">{team.error}</p>
+  if (!data)
+    return (
+      <div className="help-page">
+        <p className="error" role="alert">{team.error}</p>
+        <button type="button" onClick={() => void reload()}>Try again</button>
+      </div>
+    )
   const off = busy || !data.canApprove
   const cards: [HelpGroup, ReactNode][] = [
     ...data.asked.map((r): [HelpGroup, ReactNode] => [askedGroup(r), <Asked key={r.id} r={r} run={run} off={off || moved} />]),
-    ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} watch={watch(r.id)} />])
+    ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} locked={!data.canApprove} watch={watch(r.id)} />])
   ]
   const fresh = data.reported.filter((r) => r.state === 'new')
+  const waiting = needsYou(data)
   return (
     <>
+      <div className="tabs tools-tabs" role="tablist" aria-label="Help">
+        {(
+          [
+            ['requests', 'users', 'Requests'],
+            ['skills', 'sparkles', 'What you help with'],
+            ['setup', 'bell', 'Notifications and apps']
+          ] as const
+        ).map(([id, icon, name]) => (
+          <button type="button" role="tab" key={id} aria-selected={page === id} className={page === id ? 'on' : ''} onClick={() => setPage(id)}>
+            <Icon name={icon} size={14} />
+            {name}
+            {id === 'requests' && waiting > 0 && <span className="tab-badge">{waiting}</span>}
+          </button>
+        ))}
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
-      {!data.canApprove && (
-        <AllowApprovals code={code} allow={allow} />
-      )}
-      {fresh.map((r) => (
-        <div className="help-new" key={r.tag}>
-          <span>Your agent can also help with <strong>{r.tag}</strong></span>
-          <button type="button" className="primary" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'offered' })}>Offer</button>
-          <button type="button" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'never' })}>Hide</button>
-        </div>
-      ))}
-      {cards.length === 0 ? (
-        <p className="muted">No requests yet. To get help, tell your agent: “Ask the team to help with…”. To give help, add what you can do below.</p>
-      ) : (
-        <div className="help-columns">
-          {(['Needs you', 'In progress', 'Done'] as const).map((name) => {
-            const these = cards.filter((c) => c[0] === name).map((c) => c[1])
-            return (
-              <section key={name} aria-label={name}>
-                <h2>{name} <span className="muted">{these.length}</span></h2>
-                {these.length ? these : <p className="muted">{name === 'Needs you' ? 'Nothing waits for you.' : name === 'In progress' ? 'Nothing in progress.' : 'Nothing finished yet.'}</p>}
-              </section>
-            )
-          })}
-        </div>
-      )}
-      <Settings data={data} run={run} off={off} server={team.server} />
+      {!data.canApprove && <AllowApprovals code={code} allow={allow} />}
+      <div hidden={page !== 'requests'} className="help-page">
+        {fresh.map((r) => (
+          <div className="help-new" key={r.tag}>
+            <Icon name="sparkles" size={15} />
+            <span>Your agent can also help with <strong>{r.tag}</strong></span>
+            <button type="button" className="primary" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'offered' })}>Offer</button>
+            <button type="button" disabled={off} onClick={() => void run('skill', { tag: r.tag, state: 'never' })}>Hide</button>
+          </div>
+        ))}
+        {cards.length === 0 && (
+          <div className="panel help-empty">
+            <Icon name="users" size={22} className="accent" />
+            <strong>No requests yet</strong>
+            <p className="muted">To get help, tell your agent “Ask the team to help with…”. To give help, say what you can do under What you help with.</p>
+          </div>
+        )}
+        {cards.length > 0 && <Tell text="Ask the team to help with…" />}
+        {(['Needs you', 'In progress', 'Done'] as const).map((name) => {
+          const these = cards.filter((c) => c[0] === name).map((c) => c[1])
+          if (!these.length) return null
+          return (
+            <section key={name} aria-label={name}>
+              <h2>{name} <span className="muted">{these.length}</span></h2>
+              <div className="panel help-rows">{these}</div>
+            </section>
+          )
+        })}
+      </div>
+      <Settings data={data} run={run} off={off} server={team.server} page={page} />
     </>
   )
 }
@@ -437,14 +519,14 @@ export function HelpReport({ session, teams, reload, setWaiting }: { session: Se
       <div className="row">
         <button type="button" className="primary" disabled={off || !r.reportHash || unread} onClick={() => void run('approve', { id: r.id, what: 'report', hash: r.reportHash })}>Send report</button>
         <Twice label="Discard report" disabled={off} run={() => void run('cancel', { id: r.id })} />
-        <small className="muted">{unread ? 'Scroll to the end of the report to send it.' : 'To change it, tell the agent what to fix.'}</small>
+        <small className="muted">{unread ? 'Scroll to the end of the report to send it.' : session.status === 'exited' ? 'Resume the session to change it.' : 'To change it, tell the agent what to fix.'}</small>
       </div>
     </section>
   )
 }
 
 /** The app's Help screen: one team at a time, the same requests and settings as the team's web page. */
-export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = () => {}, team: asked }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void; team?: string } & Partial<Sessions>) {
+export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = () => {}, team: asked, loaded = true }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void; team?: string; loaded?: boolean } & Partial<Sessions>) {
   const [chosen, setChosen] = useState('')
   // A notification opens the team it was about.
   useEffect(() => {
@@ -452,20 +534,24 @@ export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = ()
   }, [asked])
   const team = teams.find((t) => t.id === chosen) ?? teams[0]
   return (
-    <div className="help-view">
-      <h1>Help</h1>
-      <p className="muted">What your agent asked for, and what teammates ask of you.</p>
-      {teams.length > 1 && (
-        <div className="tabs" role="group" aria-label="Team">
-          {teams.map((t) => (
-            <button type="button" key={t.id} className={t === team ? 'on' : ''} aria-current={t === team ? 'page' : undefined} onClick={() => setChosen(t.id)}>
-              {t.name}
-              {!!t.data && needsYou(t.data) > 0 && <span className="tab-badge">{needsYou(t.data)}</span>}
-            </button>
-          ))}
+    <div className="dash tools help-view">
+      <div className="dash-head">
+        <div>
+          <h1>Help</h1>
+          <p className="muted">What your agent asked for, and what teammates ask of you.</p>
         </div>
-      )}
-      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} sessions={sessions} onOpen={onOpen} /> : <p className="muted">Help needs a team on an AgentDeck team server that is up to date.</p>}
+        {teams.length > 1 && (
+          <div className="tabs" role="group" aria-label="Team">
+            {teams.map((t) => (
+              <button type="button" key={t.id} className={t === team ? 'on' : ''} aria-current={t === team ? 'page' : undefined} onClick={() => setChosen(t.id)}>
+                {t.name}
+                {!!t.data && needsYou(t.data) > 0 && <span className="tab-badge">{needsYou(t.data)}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} sessions={sessions} onOpen={onOpen} /> : <p className="muted" role="status">{loaded ? 'Help needs a team on an AgentDeck team server that is up to date.' : 'Loading…'}</p>}
     </div>
   )
 }
