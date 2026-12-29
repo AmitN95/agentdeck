@@ -67,6 +67,17 @@ describe("the team server's repository rules", () => {
     expect([...new Set(inRules(4).match(/\$\d+/g))]).toEqual(['$4', '$5', '$6'])
   })
 
+  it('finds a key stored with capitals, as `covers` does', async () => {
+    const { covers, inRules, ruleValues } = await load()
+    const pool = d1(openD1())
+    await pool.query('insert into repo_rules (pattern, created_by) values ($1, $2)', ['github.com/Example/App', 'x'])
+    for (const rules of [['github.com/example/app'], ['github.com/example/*']]) {
+      expect(covers(rules, 'github.com/Example/App')).toBe(true)
+      const { rows } = await pool.query(`select repo from (select pattern as repo from repo_rules) x where ${inRules(1)}`, ruleValues(rules))
+      expect(rows).toEqual([{ repo: 'github.com/Example/App' }])
+    }
+  })
+
   it('finds what the rules cover, and nothing without its values', async () => {
     const { inRules, ruleValues } = await load()
     const keys = ['github.com/acme/shop', 'github.com/acme/shop2', 'github.com/my_org/a', 'github.com/myxorg/a', 'github.com/my_org']

@@ -36,10 +36,11 @@ export function both(team, own) {
 /**
  * SQL: whether `repo` is under the rules in parameter `$n` and the two after it, whose values are `ruleValues`. A query about
  * several repositories is one fixed text with this in it, the same whoever asks: what somebody sees is only ever a value.
+ * Repo keys are compared in lowercase, as `covers` does: a row holds the key as it was sent.
  * A function declaration and not a constant, because mcp.mjs, which this file imports, uses it while it loads.
  */
 export function inRules(n) {
-  return `($${n} or repo = any($${n + 1}) or exists (select 1 from unnest($${n + 2}::text[]) as o(value) where substr(repo, 1, length(o.value)) = o.value and length(repo) > length(o.value)))`
+  return `($${n} or lower(repo) = any($${n + 1}) or exists (select 1 from unnest($${n + 2}::text[]) as o(value) where substr(lower(repo), 1, length(o.value)) = o.value and length(repo) > length(o.value)))`
 }
 
 /** Rules as the three values `inRules` reads: whether it is every repository (null), exact repo keys, and what the keys of an owner rule start with ('host/owner/'). */
