@@ -4,3 +4,5 @@
 745313eb4b3329bf80efae36a875322dfe0aff32:src/main/hardening.test.ts:generic-api-key:207
 # A made-up AWS key id in a test of what a repository name may not carry (help.server.test.ts). The test now builds it at run time.
 9f3b26bb6f242e71dc0f07aac10737f9cf79fde3:src/main/team/help.server.test.ts:aws-access-token:318
+# A made-up id in the test that an id after "secret:" is not taken for a password (secrets.server.test.ts). The test now makes it at run time.
+47b7ed746db391590bacbf08791426c37bea5f42:src/main/team/secrets.server.test.ts:generic-api-key:86

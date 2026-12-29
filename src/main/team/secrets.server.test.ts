@@ -86,7 +86,7 @@ describe('keys and passwords', () => {
   })
 
   it('takes a name, a placeholder or code for what it is, and finds keys under longer names', () => {
-    for (const fine of ['sk-learn-pipeline-for-the-classification', 'sk-add-new-feature-flag-support-now', 'postgres://user:password@localhost:5432/db', 'https://user:${TOKEN}@github.com/a/b', 'const token = getAccessTokenFromHeader2(req)', 'secret: 8c1f6a2e-0b7d-4c3a-9a51-2f0d6e4b9c11', 'token = config.auth2.sessionTokenValue', 'Bearer <token from the vault>'])
+    for (const fine of ['sk-learn-pipeline-for-the-classification', 'sk-add-new-feature-flag-support-now', 'postgres://user:password@localhost:5432/db', 'https://user:${TOKEN}@github.com/a/b', 'const token = getAccessTokenFromHeader2(req)', `secret: ${randomUUID()}`, 'token = config.auth2.sessionTokenValue', 'Bearer <token from the vault>'])
       expect(findSecret(fine), fine).toBeNull()
     const hex = '0f3a9c1d7b2e4f6a8c0d1e3f5a7b9c2d'
     for (const secret of [`CLIENT_SECRET=${hex}`, `GITHUB_TOKEN=${hex}`, `DB_PASSWORD: ${hex}`, `SECRET_KEY="${hex}"`, `password: ${hex}.`, `glpat-${'a1B2'.repeat(5)}`, `npm_${'a1B2'.repeat(9)}`, `Authorization: Bearer ${hex}`, `https://hooks.slack.com/services/T0000000000/B0000000000/${'a1B2'.repeat(6)}`])

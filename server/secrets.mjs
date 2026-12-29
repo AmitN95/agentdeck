@@ -12,7 +12,8 @@ const SHAPES = [
   [/\bsk-(?=[a-z_-]{0,30}[A-Z0-9])[A-Za-z0-9_-]{20,}/, 'an API key'],
   [/\bglpat-[A-Za-z0-9_-]{20}/, 'a GitLab token'],
   [/\bnpm_[A-Za-z0-9]{36}/, 'an npm token'],
-  [/\bhooks\.slack\.com\/services\/T[A-Za-z0-9]{6,}\/B[A-Za-z0-9]{6,}\/[A-Za-z0-9]{20,}/, 'a Slack webhook'],
+  // The path alone: it is what carries the secret, and it is looked for anywhere in a text.
+  [/\/services\/T[A-Za-z0-9]{6,}\/B[A-Za-z0-9]{6,}\/[A-Za-z0-9]{20,}/, 'a Slack webhook'],
   [/\bBearer (?=[A-Za-z._~+/-]{0,60}\d)[A-Za-z0-9._~+/-]{25,}/, 'an access token'],
   [/\b[sr]k_live_[A-Za-z0-9]{16}/, 'a live payment key'],
   [/\bAIza[0-9A-Za-z_-]{35}/, 'a Google API key'],
