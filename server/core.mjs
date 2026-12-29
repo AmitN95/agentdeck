@@ -7,10 +7,10 @@ import { mcp } from './mcp.mjs'
 import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refusal, RepoRules } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
-import { MAX_LISTED, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
+import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict } from './review.mjs'
+import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
@@ -246,6 +246,8 @@ export function failedSignIns(max = 30) {
   }
 }
 
+const MOST_HISTORY_DAYS = 36_500
+
 /**
  * A team server for a host to run. Only `pool` is required.
  *
@@ -266,6 +268,7 @@ export function failedSignIns(max = 30) {
  * pages: the board's page, { '/board': { type, text } }.
  * historyDays: delete activity history (see forgetOlder in work.mjs) older than this, 30 or more, when cleanUp runs. Without
  *   it everything is kept.
+ * lessonMaximums: the most an admin can set the lesson limits to ({ lessonsPerMinute, lessonsPerDay, suggestionsWaiting }).
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
  * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
@@ -284,6 +287,7 @@ export function teamServer({
   ticketsOnly = false,
   reposOf,
   historyDays,
+  lessonMaximums: maximumsGiven,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -302,6 +306,7 @@ export function teamServer({
   if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
   const repoRules = new RepoRules(pool)
   const keepDays = historyDaysOf(historyDays)
+  const maximums = lessonMaximums(maximumsGiven)
 
   /** What the host answered about one person, checked: a wrong answer is an error, never "every repository". */
   const ownRules = (given) => {
@@ -384,6 +389,27 @@ export function teamServer({
     const { rows } = await pool.query("select value from team_settings where key = 'second_person'")
     return rows[0]?.value === 'on'
   }
+
+  /** How many days of activity history the team's creator chose to keep: null when they chose nothing. */
+  async function teamHistoryDays() {
+    const { rows } = await pool.query("select value from team_settings where key = 'history_days'")
+    const days = Number(rows[0]?.value)
+    return wholeIn(days, MIN_HISTORY_DAYS, MOST_HISTORY_DAYS) ? days : null
+  }
+
+  /** The days kept in fact: the shorter of the host's and the creator's, or null to keep everything. */
+  async function daysKept() {
+    const set = [keepDays, await teamHistoryDays()].filter(Boolean)
+    return set.length ? Math.min(...set) : null
+  }
+
+  const limitsAnswer = async () => ({
+    limits: await lessonLimits(pool, maximums),
+    maximums,
+    historyDays: await teamHistoryDays(),
+    hostHistoryDays: keepDays,
+    minHistoryDays: MIN_HISTORY_DAYS
+  })
 
   /** A lesson's optional details as sent, or a 400 naming the bad one. */
   async function metaOf(input, who) {
@@ -726,7 +752,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -752,6 +778,38 @@ export function teamServer({
       if (!(await pool.query(`select 1 from ${APPROVED[what][0]} where id = $1 and status = 'superseded'`, [vid])).rowCount) throw new HttpError(404, 'no such old version')
       await putInForce(what, vid, who.name)
       return { ok: true }
+    },
+
+    'GET /v1/settings/limits': async (_req, _url, who) => {
+      if (who.role !== 'admin') throw new HttpError(403, 'only an admin can see the limits')
+      return limitsAnswer()
+    },
+
+    // The lesson limits are an admin's to change. How long history is kept is the creator's alone, because shortening it
+    // deletes what is older. null goes back to the standard limit, or to keeping everything.
+    'POST /v1/settings/limits': async (req, _url, who) => {
+      if (who.role !== 'admin') throw new HttpError(403, 'only an admin can change the limits')
+      const given = await body(req)
+      const changes = []
+      for (const [name, { key }] of Object.entries(LIMITS)) {
+        const value = given[name]
+        if (value === undefined) continue
+        if (value !== null && !wholeIn(value, 1, maximums[name])) throw new HttpError(400, `${name} must be a whole number from 1 to ${maximums[name]}`)
+        changes.push([key, value])
+      }
+      const days = given.historyDays
+      if (days !== undefined) {
+        if (!who.owner) throw new HttpError(403, "only the team's creator can change how long history is kept")
+        const most = keepDays ?? MOST_HISTORY_DAYS
+        if (days !== null && !wholeIn(days, MIN_HISTORY_DAYS, most)) throw new HttpError(400, `historyDays must be a whole number from ${MIN_HISTORY_DAYS} to ${most}`)
+        changes.push(['history_days', days])
+      }
+      if (!changes.length) throw new HttpError(400, 'nothing to change')
+      for (const [key, value] of changes) {
+        if (value === null) await pool.query('delete from team_settings where key = $1', [key])
+        else await pool.query('insert into team_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, String(value)])
+      }
+      return limitsAnswer()
     },
 
     // Who approves suggested lessons: the admins (default) or every member. Opening it up is the creator's call alone,
@@ -893,7 +951,7 @@ export function teamServer({
       // A restore is not held to the limits: the admin overwriting, or adding back a lesson from before yesterday (the
       // app restores the ones a team no longer has without `replace`).
       const restoring = l.replace === true || (who.role === 'admin' && Date.parse(lesson.createdAt) < Date.now() - 86_400_000)
-      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested')
+      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested', maximums)
       if (room?.refused) throw new HttpError(429, room.refused)
       let stored = false
       try {
@@ -1098,6 +1156,7 @@ export function teamServer({
 
   const handleMcp = mcp({
     pool,
+    maximums,
     signIns,
     log,
     lessons,
@@ -1273,7 +1332,8 @@ export function teamServer({
      */
     async cleanUp() {
       const gone = await pool.query("delete from presence where updated_at < now() - interval '1 day'")
-      if (keepDays) await forgetOlder(pool, keepDays)
+      const days = await daysKept()
+      if (days) await forgetOlder(pool, days)
       return gone
     }
   }

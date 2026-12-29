@@ -176,7 +176,7 @@ const day = (d) => new Date(d).toISOString().slice(0, 10)
  * was asked at, when the host knows it, and `ran` is filled with the names of the tools that did what was asked, never what was given to them.
  * `whyNot`, `maySee`, `mayClaim`, `acceptedOnly`, `within` and `lessonsFor` say which repositories the team accepts and this person sees (see core.mjs).
  */
-export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, whyNot, maySee, mayClaim, acceptedOnly, within, lessonsFor, hostMembers = false, ticketsOnly = false }) {
+export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, whyNot, maximums, maySee, mayClaim, acceptedOnly, within, lessonsFor, hostMembers = false, ticketsOnly = false }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   /** A repository this person may use here, or a tool error saying why not. */
@@ -352,7 +352,7 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
       const lesson = { id: randomUUID(), repo: key, text: need(a.text, 'text', 4000), author: who.name, agent: 'mcp', session: `${optionalLine(a.task, 'task') ?? 'remote agent'} via ${oneLine(client)}` }
       const { meta, error } = lessonMeta({ title: a.title, source: a.source, commit: a.commit, topics: a.topics })
       if (error) throw new ToolError(`Not saved: ${error}.`)
-      const room = await takeLesson(pool, who.id ?? 'admin', true)
+      const room = await takeLesson(pool, who.id ?? 'admin', true, maximums)
       if (room.refused) throw new ToolError(`Not saved: ${room.refused}.`)
       let stored = false
       try {

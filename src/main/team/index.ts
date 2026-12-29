@@ -4,7 +4,7 @@ import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicPresence } from '../atomic'
-import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails } from '../../shared/types'
+import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
 import { PRESENCE_TTL_MS, type TeamBackend } from './backend'
@@ -422,6 +422,21 @@ export class Team {
     const s = this.server()
     if (!s) throw new Error('Only a team server can ask for a second person')
     await s.setSecondPerson(on)
+  }
+
+  /** A team server's lesson limits and history retention. */
+  async limits(): Promise<TeamLimits> {
+    return this.limitsServer().limits()
+  }
+
+  async setLimits(change: TeamLimitsChange): Promise<TeamLimits> {
+    return this.limitsServer().setLimits(change)
+  }
+
+  private limitsServer() {
+    const s = this.server()
+    if (!s) throw new Error('Only a team server has these settings')
+    return s
   }
 
   /**

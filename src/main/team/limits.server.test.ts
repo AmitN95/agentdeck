@@ -8,7 +8,7 @@ import { teamServer } from '../../../server/core.mjs'
 // @ts-expect-error: the server is plain JavaScript
 import { d1 } from '../../../server/d1.mjs'
 // @ts-expect-error: the server is plain JavaScript
-import { DAILY_LESSONS, LESSONS_A_MINUTE, MAX_WAITING, replacedAs, takeLesson } from '../../../server/review.mjs'
+import { DAILY_LESSONS, LESSONS_A_MINUTE, MAX_WAITING, lessonMaximums, replacedAs, takeLesson } from '../../../server/review.mjs'
 // @ts-expect-error: a test helper in plain JavaScript
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
 import { join } from './test/join'
@@ -223,5 +223,68 @@ describe('a lesson an admin writes over', () => {
     const actors = Object.fromEntries((await t.history()).map((e) => [(e as unknown as { id: string }).id, e.actor]))
     // A restore keeps the names in the backup.
     expect(actors).toEqual({ [now.id]: 'Dana Cohen', [old.id]: 'Somebody Else', [restored.id]: 'Somebody Else' })
+  })
+})
+
+describe('limits an admin sets', () => {
+  afterEach(() => vi.useRealTimers())
+  const settings = '/v1/settings/limits'
+
+  it('are followed by the app and over MCP, and null goes back to the standard ones', async () => {
+    const t = team()
+    const dana = await t.member('Dana')
+    expect((await t.call('GET', settings)).body).toMatchObject({ limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 })
+    expect((await t.call('POST', settings, { lessonsPerDay: 2, suggestionsWaiting: 1 })).body).toMatchObject({ limits: { lessonsPerMinute: 30, lessonsPerDay: 2, suggestionsWaiting: 1 } })
+    const save = (over: object = {}) => t.call('POST', '/v1/learnings', lesson(over), dana.token)
+    expect((await save({ status: 'suggested' })).status).toBe(200)
+    expect((await save({ status: 'suggested' })).body).toEqual({ error: 'you have 1 suggested lessons waiting; some need to be reviewed first' })
+    expect((await save()).status).toBe(200)
+    const mcp = await t.call('POST', '/mcp', tool('save_lesson', { repo: REPO, text: 'third today' }), dana.token)
+    expect(mcp.body.result).toMatchObject({ isError: true })
+    expect((await save()).body).toEqual({ error: 'you reached the limit of 2 lessons a day; it starts again at midnight UTC' })
+    expect((await t.call('POST', settings, { lessonsPerDay: null, suggestionsWaiting: null })).body).toMatchObject({ limits: { lessonsPerDay: 1000, suggestionsWaiting: 200 } })
+    expect((await save()).status).toBe(200)
+  })
+
+  it('never pass what the host allows, and a wrong value changes nothing', async () => {
+    const t = team({ lessonMaximums: { lessonsPerDay: '50', lessonsPerMinute: '', suggestionsWaiting: undefined } })
+    expect((await t.call('GET', settings)).body).toMatchObject({ limits: { lessonsPerDay: 50 }, maximums: { lessonsPerDay: 50, lessonsPerMinute: 1000, suggestionsWaiting: 5000 } })
+    for (const bad of [{ lessonsPerDay: 51 }, { lessonsPerDay: 0 }, { lessonsPerMinute: 1.5 }, { lessonsPerMinute: '10' }, { lessonsPerMinute: 10, lessonsPerDay: 51 }, {}]) {
+      expect((await t.call('POST', settings, bad)).status).toBe(400)
+    }
+    expect((await t.call('GET', settings)).body.limits.lessonsPerMinute).toBe(30)
+    expect(() => lessonMaximums({ lessonsPerDay: 'many' })).toThrow('lessonsPerDay must be a whole number')
+  })
+
+  it('are for admins, and history days for the team’s creator', async () => {
+    const t = team()
+    const dana = await t.member('Dana')
+    const lee = await t.member('Lee')
+    expect((await t.call('POST', '/v1/members/role', { id: lee.id, role: 'admin' })).status).toBe(200)
+    expect((await t.call('GET', settings, undefined, dana.token)).status).toBe(403)
+    expect((await t.call('POST', settings, { lessonsPerDay: 5 }, dana.token)).status).toBe(403)
+    expect((await t.call('POST', settings, { lessonsPerDay: 5 }, lee.token)).status).toBe(200)
+    expect((await t.call('POST', settings, { historyDays: 90 }, lee.token)).status).toBe(403)
+    expect((await t.call('POST', settings, { historyDays: 29 })).status).toBe(400)
+    expect((await t.call('POST', settings, { historyDays: 90 })).body.historyDays).toBe(90)
+    expect((await t.call('POST', settings, { historyDays: null })).body.historyDays).toBeNull()
+  })
+
+  it('keeps history for the shorter of the creator’s days and the host’s', async () => {
+    const kept = async (host: number | undefined, chosen: number | null) => {
+      const t = team({ historyDays: host })
+      if (chosen) expect((await t.call('POST', settings, { historyDays: chosen })).status).toBe(200)
+      const old = new Date(Date.now() - 60 * 86_400_000).toISOString()
+      await t.pool.query('insert into session_work (session, repo, member, user_name, agent, tickets, updated_at) values ($1, $2, $3, $3, $3, $4, $5)', ['s1', REPO, 'admin', [], old])
+      await t.server.cleanUp()
+      return (await t.pool.query('select session from session_work', [])).rows.length === 1
+    }
+    expect(await kept(undefined, null)).toBe(true)
+    expect(await kept(undefined, 30)).toBe(false)
+    expect(await kept(90, null)).toBe(true)
+    expect(await kept(90, 30)).toBe(false)
+    expect(await kept(45, null)).toBe(false)
+    // Longer than the host keeps is refused.
+    expect((await team({ historyDays: 45 }).call('POST', settings, { historyDays: 90 })).status).toBe(400)
   })
 })

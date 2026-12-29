@@ -1081,6 +1081,9 @@ export interface Api {
   /** Team creator: who may approve and reject suggested lessons on a team server. */
   setReviewBy(teamId: string, who: 'admin' | 'members'): Promise<void>
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
+  /** A team server's lesson limits and history retention, for its admins. */
+  teamLimits(teamId: string): Promise<TeamLimits>
+  setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
   reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
@@ -1209,6 +1212,23 @@ export interface TeamsView {
   user: string
   teams: TeamSummary[]
 }
+
+export type LessonLimit = 'lessonsPerMinute' | 'lessonsPerDay' | 'suggestionsWaiting'
+
+export interface TeamLimits {
+  /** In force now. */
+  limits: Record<LessonLimit, number>
+  /** The most the host lets an admin set. */
+  maximums: Record<LessonLimit, number>
+  /** Days of activity history the team's creator chose to keep; null when they chose nothing. */
+  historyDays: number | null
+  /** Set by whoever runs the server; history is never kept longer. */
+  hostHistoryDays: number | null
+  minHistoryDays: number
+}
+
+/** null goes back to the standard limit, or to keeping everything. */
+export type TeamLimitsChange = Partial<Record<LessonLimit, number | null>> & { historyDays?: number | null }
 
 export interface TeamInfo {
   team: string

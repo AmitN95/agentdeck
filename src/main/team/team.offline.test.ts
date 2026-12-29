@@ -16,6 +16,7 @@ let rejectAll = false
 /** How many more lessons the server takes before it asks to slow down. */
 let room = Infinity
 let paced = 0
+let settings: unknown
 let lessons: Learning[] = []
 let presence: Array<Record<string, unknown>> = []
 let hits = 0
@@ -46,6 +47,7 @@ beforeAll(async () => {
       if (u.pathname === '/v1/presence' && req.method === 'DELETE') return (presence = presence.filter((p) => !body.includes(p.id))), reply(200, { ok: true })
       if (u.pathname === '/v1/presence') return reply(200, presence)
       if (u.pathname === '/v1/repos') return reply(200, { rules: [] })
+      if (u.pathname === '/v1/settings/limits') return req.method === 'POST' ? ((settings = body), reply(200, {})) : reply(200, { saved: settings })
       reply(404, { error: 'not found' })
     })
   })
@@ -111,6 +113,13 @@ describe('a team server that goes offline', () => {
     room = Infinity
     expect(await t.flush()).toBe(0)
     expect(lessons.map((l) => l.text)).toEqual(['one', 'two', 'three', 'four'])
+  })
+
+  it('reads and changes a team server’s limits through it', async () => {
+    const t = member()
+    await t.setLimits({ lessonsPerDay: 5 })
+    expect(await t.limits()).toEqual({ saved: { lessonsPerDay: 5 } })
+    await expect(new Team(dirs()).limits()).rejects.toThrow('Only a team server')
   })
 
   it('keeps what is still unreachable in the outbox across a restart', async () => {

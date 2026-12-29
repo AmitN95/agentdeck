@@ -162,6 +162,19 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 
 **Updating an existing server.** Members' apps swap their old token for a rotating sign-in the first time they connect. Update the apps first: an app from before this cannot join with the new codes. Agent and feed tokens older than their limit stop working at once, so make new ones for CI. On D1 hosts, apply `server/migrations/d1/0003_sso.sql` and `0004_sessions.sql`.
 
+## Limits
+
+Admins change these in the desktop app, under the team's **Sharing rules**. An empty box is the standard value.
+
+| Limit, per person | Standard | Most | Variable for a lower maximum (Docker) |
+| --- | --- | --- | --- |
+| Lessons added a minute | 30 | 1,000 | `MAX_LESSONS_PER_MINUTE` |
+| Lessons added a day (UTC) | 1,000 | 100,000 | `MAX_LESSONS_PER_DAY` |
+| Suggestions waiting for review | 200 | 5,000 | `MAX_SUGGESTIONS_WAITING` |
+
+With `teamServer`, pass `lessonMaximums: { lessonsPerMinute, lessonsPerDay, suggestionsWaiting }`. The team's creator can
+also set how many days of activity history are kept (30 or more), never longer than `HISTORY_DAYS` when that is set.
+
 ## Activity history
 
 A team server keeps everything unless you say otherwise. To delete activity history after a while, set `HISTORY_DAYS` to

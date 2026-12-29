@@ -1,6 +1,7 @@
 // AgentDeck team server: shared learnings and live session presence for a team, on Node and Postgres.
 // Env: DATABASE_URL, TEAM_TOKEN (admin token(s), comma-separated), TEAM_NAME (shown in the app), PORT (default 8787), DATABASE_SSL, DATABASE_POOL,
-// HISTORY_DAYS (delete activity history older than this; unset keeps it all).
+// HISTORY_DAYS (delete activity history older than this; unset keeps it all),
+// MAX_LESSONS_PER_MINUTE, MAX_LESSONS_PER_DAY and MAX_SUGGESTIONS_WAITING (the most an admin can set those limits to).
 // What it does is in core.mjs; this file only gives it a database, a port and its settings.
 import { ssoSettings } from './sso.mjs'
 import { lifetimes } from './sessions.mjs'
@@ -36,6 +37,7 @@ const team = teamServer({
   webhookUrl: process.env.WEBHOOK_URL,
   webhookSecret: process.env.WEBHOOK_SECRET,
   historyDays: process.env.HISTORY_DAYS,
+  lessonMaximums: { lessonsPerMinute: process.env.MAX_LESSONS_PER_MINUTE, lessonsPerDay: process.env.MAX_LESSONS_PER_DAY, suggestionsWaiting: process.env.MAX_SUGGESTIONS_WAITING },
   oauthRedirects: (process.env.OAUTH_REDIRECTS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
   pages: boardPages()
 })

@@ -7,7 +7,7 @@ import { Copy } from './Copy'
 import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
 import type { ReviewAsk } from '../../shared/asks'
-import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
+import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView, LessonLimit, TeamLimits, TeamLimitsChange } from '../../shared/types'
 
 type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string; section?: Section } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
@@ -641,6 +641,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           <>
             <RepoLock teamId={team.id} admin={!!admin} />
             <ReviewPolicy teamId={team.id} owner={!!info.owner} current={info.reviewBy ?? 'admin'} second={info.secondPerson} />
+            {admin && info.features?.includes('limits') && <TeamLimitsSettings teamId={team.id} owner={!!info.owner} />}
           </>
         )}
 
@@ -925,5 +926,89 @@ function ReviewPolicy({ teamId, owner, current, second }: { teamId: string; owne
       )}
       {error && <div className="error">{error}</div>}
     </>
+  )
+}
+
+const LIMIT_FIELDS: { name: LessonLimit; label: string }[] = [
+  { name: 'lessonsPerMinute', label: 'Lessons a person can add a minute' },
+  { name: 'lessonsPerDay', label: 'Lessons a person can add a day' },
+  { name: 'suggestionsWaiting', label: 'Suggestions a person can have waiting for review' }
+]
+
+/**
+ * The server's limits: admins set the lesson ones, only the creator sets how long activity history is kept, because
+ * keeping less deletes what is older.
+ */
+function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean }) {
+  const [now, setNow] = useState<TeamLimits>()
+  const [form, setForm] = useState<Record<LessonLimit | 'historyDays', string>>()
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  const show = (t: TeamLimits) => {
+    setNow(t)
+    setForm({
+      lessonsPerMinute: String(t.limits.lessonsPerMinute),
+      lessonsPerDay: String(t.limits.lessonsPerDay),
+      suggestionsWaiting: String(t.limits.suggestionsWaiting),
+      historyDays: t.historyDays ? String(t.historyDays) : ''
+    })
+  }
+  useEffect(() => {
+    window.api.teamLimits(teamId).then(show, (e) => setError(cleanError(e)))
+  }, [teamId])
+  if (!now || !form) return error ? <div className="error">{error}</div> : null
+
+  // Only what was changed is sent, so a limit nobody touched keeps following the standard one.
+  const change: TeamLimitsChange = {}
+  for (const { name } of LIMIT_FIELDS) if (form[name] !== String(now.limits[name])) change[name] = form[name] === '' ? null : Number(form[name])
+  const days = form.historyDays === '' ? null : Number(form.historyDays)
+  if (days !== now.historyDays) change.historyDays = days
+  const kept = [now.historyDays, now.hostHistoryDays].filter((d): d is number => !!d)
+  const deletes = !!change.historyDays && (!kept.length || change.historyDays < Math.min(...kept))
+  const edit = (name: keyof typeof form, value: string) => {
+    setSaved(false)
+    setError('')
+    setForm({ ...form, [name]: value })
+  }
+  return (
+    <form
+      className="team-limits"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setError('')
+        window.api.setTeamLimits(teamId, change).then(
+          (t) => {
+            show(t)
+            setSaved(true)
+          },
+          (err) => setError(cleanError(err))
+        )
+      }}
+    >
+      <h3>
+        <Icon name="gear" size={15} />
+        Limits
+      </h3>
+      <p className="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
+      {LIMIT_FIELDS.map(({ name, label }) => (
+        <label key={name}>
+          {label} <input type="number" min={1} max={now.maximums[name]} value={form[name]} onChange={(e) => edit(name, e.target.value)} />
+        </label>
+      ))}
+      <label>
+        Days of activity history to keep{' '}
+        <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? undefined} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
+      </label>
+      <p className="muted">
+        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Empty keeps everything.'} Lessons and the decision history are always kept.
+        {owner ? '' : ' Only the team’s creator can change the days.'}
+      </p>
+      {deletes && <p className="error">Activity older than {change.historyDays} days will be deleted within an hour. This cannot be undone.</p>}
+      <button type="submit" disabled={!Object.keys(change).length}>
+        {deletes ? 'Save and delete older activity' : 'Save limits'}
+      </button>
+      {saved && <span className="muted"> Saved.</span>}
+      {error && <div className="error">{error}</div>}
+    </form>
   )
 }
