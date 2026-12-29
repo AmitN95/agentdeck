@@ -189,6 +189,8 @@ code { font: 12px ui-monospace, 'SF Mono', Menlo, Consolas, monospace; user-sele
 .setting input[type='number'] { flex: none; width: 120px; }
 .setting select { font: inherit; color: inherit; background: var(--well); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 .setting.check { justify-content: flex-start; }
+.setting.pair > span:first-child { flex: 1; }
+.setting.pair.head > span + span { flex: none; width: 120px; }
 .setting.check span small { display: block; }
 input:disabled, select:disabled { opacity: 0.45; }
 .save { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; }

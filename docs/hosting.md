@@ -197,6 +197,35 @@ database backup made before.
 Sessions that stopped reporting are removed from the live list after a day, as before. The activity export and the
 totals on the board reach back only as far as what is kept.
 
+## Several teams on one server
+
+A workplace with more than one team can run them on one server. The server you have today becomes its first team, with
+the same address, members, invites and data.
+
+**How it works.** Each further team lives at its own address, `https://your-server/t/<name>`, with its own tables: its
+own members, lessons, board, repositories, settings and history. On Postgres that is one schema per team
+(`team_<name>`), so no query of one team can read another's rows, and a sign-in from one team means nothing in another.
+An invite carries the team's address, so the desktop app, agents and the web console work with it as they do today.
+
+**Who does what.**
+
+- The **server owner** (the holder of `TEAM_TOKEN`) creates and closes teams, and sets the server-wide standard values
+  and maximums. In the web console of the first team: **Settings → Teams on this server**. The owner can sign in to
+  every team's console with the same code, and invites each team's first admin there.
+- Each **team's admins** set their own limits, within the server's maximums. A limit they leave empty follows the
+  server's standard value.
+
+Server-wide settings: lessons a person can add in a minute and in a day, suggestions waiting, and days of history.
+The environment variables (`MAX_LESSONS_PER_DAY`, `HISTORY_DAYS` and the others) still cap everything.
+
+Closing a team stops its address from answering and keeps its data. Nothing here deletes a team.
+
+**Only the first team** has single sign-on, the Slack digest and the webhook, because each is one environment setting.
+Failed sign-ins are counted for the whole server, not per team.
+
+**Hosts that embed `core.mjs`** get one team, as before, until they use `teamsServer` from `teams.mjs` and give it a
+storage for each team (`open(name)`): on D1, a database per team with the same migrations.
+
 ## Updating a server
 
 `cd server && ./upgrade.sh` backs up the database (to `~/.agentdeck/server-backups`), gets the newer files, restarts and

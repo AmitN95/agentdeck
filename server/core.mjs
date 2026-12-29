@@ -8,6 +8,7 @@ import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refus
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
 import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
+import { serverRoutes } from './teams.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
 import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
@@ -216,7 +217,7 @@ const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
-  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers'])
+  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -274,6 +275,8 @@ const MOST_HISTORY_DAYS = 36_500
  * pages: the board's page, { '/board': { type, text } }.
  * historyDays: delete activity history (see forgetOlder in work.mjs) older than this, 30 or more, when cleanUp runs. Without
  *   it everything is kept.
+ * serverSettings(): for a server with several teams (teams.mjs), { defaults, maximums } it sets for all of them.
+ * serverAdmin: the same server's teams and settings, for the creator to manage. Only the first team is given it.
  * lessonMaximums: the most an admin can set the lesson limits to ({ lessonsPerMinute, lessonsPerDay, suggestionsWaiting }).
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
@@ -294,6 +297,8 @@ export function teamServer({
   reposOf,
   historyDays,
   lessonMaximums: maximumsGiven,
+  serverSettings,
+  serverAdmin,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -312,7 +317,15 @@ export function teamServer({
   if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
   const repoRules = new RepoRules(pool)
   const keepDays = historyDaysOf(historyDays)
-  const maximums = lessonMaximums(maximumsGiven)
+  const ownMaximums = lessonMaximums(maximumsGiven)
+
+  /** The maximums and standard values in force: the host's, lowered by what a server with several teams sets for all. */
+  async function inForce() {
+    const set = (await serverSettings?.()) ?? { defaults: {}, maximums: {} }
+    const maximums = Object.fromEntries(Object.entries(ownMaximums).map(([name, most]) => [name, Math.min(most, set.maximums[name] ?? most)]))
+    const days = [keepDays, set.maximums.historyDays].filter(Boolean)
+    return { maximums, standards: set.defaults, mostDays: days.length ? Math.min(...days) : null, standardDays: set.defaults.historyDays ?? null }
+  }
 
   /** What the host answered about one person, checked: a wrong answer is an error, never "every repository". */
   const ownRules = (given) => {
@@ -403,20 +416,26 @@ export function teamServer({
     return wholeIn(days, MIN_HISTORY_DAYS, MOST_HISTORY_DAYS) ? days : null
   }
 
-  /** The days kept in fact: the shorter of the host's and the creator's, or null to keep everything. */
+  /** The days kept in fact: the team's choice or the server's standard, never above the maximum. Null keeps everything. */
   async function daysKept() {
-    const set = [keepDays, await teamHistoryDays()].filter(Boolean)
+    const { mostDays, standardDays } = await inForce()
+    const set = [mostDays, (await teamHistoryDays()) ?? standardDays].filter(Boolean)
     return set.length ? Math.min(...set) : null
   }
 
-  const limitsAnswer = async () => ({
-    limits: await lessonLimits(pool, maximums),
-    maximums,
-    // What is kept in fact: the host may have lowered its days since the creator chose.
-    historyDays: (await teamHistoryDays()) && (await daysKept()),
-    hostHistoryDays: keepDays,
-    minHistoryDays: MIN_HISTORY_DAYS
-  })
+  const limitsAnswer = async () => {
+    const { maximums, mostDays, standardDays } = await inForce()
+    return {
+      limits: await lessonLimits(pool, inForce),
+      maximums,
+      // What is kept in fact: the maximum may have been lowered since the creator chose.
+      historyDays: ((await teamHistoryDays()) ?? standardDays) && (await daysKept()),
+      hostHistoryDays: mostDays,
+      // What a team that chooses nothing gets, where the server sets one for all its teams.
+      standardHistoryDays: standardDays && Math.min(standardDays, mostDays ?? standardDays),
+      minHistoryDays: MIN_HISTORY_DAYS
+    }
+  }
 
   /**
    * The context sets, skills or tools one person sees (everything but replaced ones for an admin, else the approved ones
@@ -588,6 +607,7 @@ export function teamServer({
   }
 
   const routes = {
+    ...(serverAdmin ? serverRoutes(serverAdmin, body, HttpError) : {}),
     ...teamBoard.routes,
     ...lessons.routes,
     ...askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: adminTokens.length > 0 }),
@@ -807,6 +827,7 @@ export function teamServer({
     'POST /v1/settings/limits': async (req, _url, who) => {
       if (who.role !== 'admin') throw new HttpError(403, 'only an admin can change the limits')
       const given = await body(req)
+      const { maximums, mostDays } = await inForce()
       const changes = []
       for (const [name, { key }] of Object.entries(LIMITS)) {
         const value = given[name]
@@ -817,7 +838,7 @@ export function teamServer({
       const days = given.historyDays
       if (days !== undefined) {
         if (!who.owner) throw new HttpError(403, "only the team's creator can change how long history is kept")
-        const most = keepDays ?? MOST_HISTORY_DAYS
+        const most = mostDays ?? MOST_HISTORY_DAYS
         if (days !== null && !wholeIn(days, MIN_HISTORY_DAYS, most)) throw new HttpError(400, `historyDays must be a whole number from ${MIN_HISTORY_DAYS} to ${most}`)
         changes.push(['history_days', days])
       }
@@ -968,7 +989,7 @@ export function teamServer({
       // A restore is not held to the limits: the admin overwriting, or adding back a lesson the team no longer has (the app
       // says `restore`; an older one is known by a date before yesterday).
       const restoring = l.replace === true || (who.role === 'admin' && (l.restore === true || Date.parse(lesson.createdAt) < Date.now() - 86_400_000))
-      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested', maximums)
+      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested', inForce)
       if (room?.refused) throw new HttpError(429, room.refused)
       let stored = false
       try {
@@ -1173,7 +1194,7 @@ export function teamServer({
 
   const handleMcp = mcp({
     pool,
-    maximums,
+    maximums: inForce,
     signIns,
     log,
     lessons,

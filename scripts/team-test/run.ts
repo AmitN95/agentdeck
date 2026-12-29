@@ -458,6 +458,23 @@ if (process.env.SKIP_DOCKER) {
         await req(owner, '/v1/claims/release', 'POST', { ticket: why })
       }
 
+      // Several teams on one server (Postgres: a schema each). A host that embeds the server, as on D1, has one.
+      {
+        const owner = 'test-team-token-0123456789'
+        const at = (path: string, token = owner, body?: unknown) =>
+          fetch(`${server}${path}`, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } })
+        if ((await at('/v1/server')).status === 200) {
+          const name = `t${Date.now().toString(36)}-e2e`
+          check((await at('/v1/server/teams', owner, { slug: name, name: 'Second' })).status === 200, 'teams: the owner adds a team')
+          check(((await (await at(`/t/${name}/v1/whoami`)).json()) as { team: string }).team === 'Second', 'teams: it answers at its own address')
+          const theirs = await redeemed(`${server}/t/${name}`, (await (await at(`/t/${name}/v1/members`, owner, { name: 'grace' })).json()) as { id: string; token: string })
+          check((await at(`/t/${name}/v1/whoami`, theirs.token)).status === 200 && (await at('/v1/whoami', theirs.token)).status === 401, 'teams: a sign-in works only in its own team')
+          check(((await (await at(`/t/${name}/v1/learnings?repo=github.com/acme/shop`)).json()) as unknown[]).length === 0, 'teams: a new team sees nothing of the first')
+          check(!JSON.stringify(await (await at('/v1/members')).json()).includes('grace'), 'teams: the first team does not list its people')
+          check((await at('/v1/server/teams/close', owner, { slug: name, closed: true })).status === 200 && (await at(`/t/${name}/v1/whoami`)).status === 404, 'teams: a closed team stops answering')
+        }
+      }
+
       // Hostile input: refused with a reason, and the server stays up.
       {
         const { connect } = await import('node:net')

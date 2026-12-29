@@ -146,6 +146,9 @@ Each deploy script checks your tools and sign-in, asks before creating anything,
 
 ### Connect remote agents over MCP
 
+**Several teams?** One server can hold them all, each with its own people, lessons and settings
+([how](docs/hosting.md#several-teams-on-one-server)).
+
 **No app needed:** with just a team server, people can use it from claude.ai or Claude Code by adding its address and
 pasting their invite code. See [Use your team without the app](docs/connect.md).
 

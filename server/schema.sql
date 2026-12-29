@@ -355,3 +355,16 @@ create table if not exists oauth_codes (
   challenge    text not null,
   expires_at   timestamptz not null
 );
+
+-- A server with several teams (teams.mjs): the further teams, and what the owner sets for all of them. Only the first
+-- team's copy of these is used.
+create table if not exists server_teams (
+  slug        text primary key,
+  name        text not null,
+  closed      boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create table if not exists server_settings (
+  key         text primary key,
+  value       text not null
+);

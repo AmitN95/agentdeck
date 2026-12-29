@@ -1224,6 +1224,8 @@ export interface TeamLimits {
   historyDays: number | null
   /** Set by whoever runs the server; history is never kept longer. */
   hostHistoryDays: number | null
+  /** What a team that chooses nothing keeps, on a server that sets one for all its teams. */
+  standardHistoryDays?: number | null
   minHistoryDays: number
 }
 

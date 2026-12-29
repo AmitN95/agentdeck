@@ -450,7 +450,14 @@ function refused(message = '') {
 async function loadSettings() {
   me = await api('v1/whoami')
   const [repos, savers, limits] = await Promise.all([api('v1/repos'), api('v1/savers'), api('v1/settings/limits')])
-  settings = { rules: repos.rules, savers: savers.savers, limits }
+  // Only the owner of a server that can hold several teams has these; a further team's console answers 404.
+  const server = me.owner
+    ? await api('v1/server').catch((e) => {
+        if (e.status === 404) return null
+        throw e
+      })
+    : null
+  settings = { rules: repos.rules, savers: savers.savers, limits, server }
 }
 
 /**
@@ -496,6 +503,7 @@ function drawSettings(limitsToo = false) {
   $('review-by').disabled = $('second-person').disabled = !me.owner
 
   fillLimits(!limitsToo)
+  drawServer(!limitsToo)
   drawSavers()
 }
 
@@ -543,6 +551,63 @@ function drawSavers() {
 }
 
 /** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
+let serverFilled = {}
+
+function drawServer(keepTyped) {
+  const { server } = settings
+  $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
+  if (!server?.teams) return
+  $('teams').replaceChildren(
+    ...server.teams.map((t) => {
+      const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed })
+      // A new tab with its own sign-in: this one stays as it is.
+      const open = el('a', '', t.path)
+      open.href = `${t.path}/board`
+      open.target = '_blank'
+      open.rel = 'noreferrer'
+      return el('div', 'member', el('span', 'who', el('span', '', t.name), t.closed ? el('small', 'muted', 'closed, its data is kept') : open), t.closed ? action('Reopen', '', close) : confirmed('Close', close, 'Stop this team: sure?'))
+    })
+  )
+  const form = $('server-settings').elements
+  for (const kind of ['defaults', 'maximums']) {
+    for (const name of [...LIMIT_NAMES, 'historyDays']) {
+      const box = `${kind}.${name}`
+      const value = String(server[kind][name] ?? '')
+      if (!keepTyped || form[box].value === serverFilled[box]) form[box].value = value
+      serverFilled[box] = value
+      form[box].max = server.most[name]
+      form[box].placeholder = name === 'historyDays' ? 'All' : 'Built in'
+    }
+  }
+  serverChanged()
+}
+
+function serverChange() {
+  const form = $('server-settings').elements
+  const change = {}
+  for (const kind of ['defaults', 'maximums']) {
+    for (const name of [...LIMIT_NAMES, 'historyDays']) {
+      const typed = form[`${kind}.${name}`].value
+      if (typed === String(settings.server[kind][name] ?? '')) continue
+      change[kind] = { ...change[kind], [name]: typed === '' ? null : Number(typed) }
+    }
+  }
+  return change
+}
+
+/** Setting a number of days for every team deletes history, so it takes a second press. */
+let sureForAll = false
+
+function serverChanged() {
+  sureForAll = false
+  const change = serverChange()
+  const days = [change.defaults?.historyDays, change.maximums?.historyDays].filter(Boolean)
+  $('server-warning').textContent = days.length ? `Teams can lose activity older than ${Math.min(...days)} days within an hour. This cannot be undone.` : ''
+  $('server-warning').hidden = !days.length
+  $('save-server').textContent = 'Save for every team'
+  $('save-server').disabled = !Object.keys(change).length
+}
+
 function limitsChange() {
   const { limits, historyDays } = settings.limits
   const form = $('limits').elements
@@ -559,8 +624,9 @@ let sureToDelete = false
 function limitsChanged() {
   sureToDelete = false
   const change = limitsChange()
-  const { historyDays, hostHistoryDays, minHistoryDays } = settings.limits
-  const days = change.historyDays
+  const { historyDays, hostHistoryDays, minHistoryDays, standardHistoryDays } = settings.limits
+  // An emptied box falls back to the server's standard, which can be shorter than what the team keeps now.
+  const days = change.historyDays === null ? standardHistoryDays : change.historyDays
   const kept = [historyDays, hostHistoryDays].filter(Boolean)
   // No warning for a number that cannot be saved.
   const deletes = !!days && Number.isInteger(days) && days >= minHistoryDays && days <= (hostHistoryDays ?? 36_500) && (!kept.length || days < Math.min(...kept))
@@ -572,7 +638,7 @@ function limitsChanged() {
 }
 
 function subtitle() {
-  if (view === 'settings') return 'Changes apply to the whole team.'
+  if (view === 'settings') return settings?.server?.teams ? 'Changes apply to this team, unless they say every team.' : 'Changes apply to the whole team.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
@@ -720,6 +786,20 @@ $('add-repo').addEventListener('submit', async (e) => {
 })
 $('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }))
 $('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }))
+$('add-team').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (await set('v1/server/teams', { slug: $('team-slug').value.trim(), name: $('team-name').value.trim() })) $('add-team').reset()
+})
+$('server-settings').addEventListener('input', () => (($('server-saved').textContent = ''), serverChanged()))
+$('server-settings').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (!sureForAll && !$('server-warning').hidden) {
+    sureForAll = true
+    $('save-server').textContent = 'Delete older activity: sure?'
+    return
+  }
+  if (await set('v1/server/settings', serverChange())) $('server-saved').textContent = 'Saved.'
+})
 $('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
 $('limits').addEventListener('submit', async (e) => {
   e.preventDefault()

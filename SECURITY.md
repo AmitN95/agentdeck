@@ -44,6 +44,9 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- On a server with several teams, each team's data is kept apart (its own schema on Postgres) and its sign-ins work only
+  there. The holder of `TEAM_TOKEN` can sign in to every team, and anyone with access to the database can read them all:
+  teams that must not trust the same operator need their own server.
 - A token saver runs on your computer with the same rights as the agent that calls it, like any command on your `PATH`. Read
   the script on the Token savers screen before switching one on; the screen shows its sha256 to compare with the file in
   `.agentdeck/bin`. A team admin who switches one on for the team chooses only from the scripts built into each member's

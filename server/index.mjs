@@ -6,7 +6,7 @@
 import { ssoSettings } from './sso.mjs'
 import { lifetimes } from './sessions.mjs'
 import { readFileSync } from 'node:fs'
-import { teamServer } from './core.mjs'
+import { teamsServer } from './teams.mjs'
 import { boardPages, listen } from './http.mjs'
 import { postgres } from './postgres.mjs'
 import { sendDigest, slackSettings } from './slack.mjs'
@@ -25,8 +25,10 @@ if (!adminTokens.length) {
 const pool = await postgres({ url: DATABASE_URL, max: Number(process.env.DATABASE_POOL ?? 10), ssl: process.env.DATABASE_SSL })
 const slack = slackSettings(process.env)
 const oidc = ssoSettings(process.env)
-const team = teamServer({
+const team = teamsServer({
   pool,
+  // Each further team keeps its own schema, with a few connections of its own.
+  open: (name) => postgres({ url: DATABASE_URL, max: 3, ssl: process.env.DATABASE_SSL, schema: `team_${name.replaceAll('-', '_')}` }),
   adminTokens,
   oidc,
   life: lifetimes(process.env),

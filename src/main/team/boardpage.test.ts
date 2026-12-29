@@ -590,6 +590,54 @@ describe('the Settings tab', () => {
     expect(posted().at(-1)).toEqual(['v1/settings/limits', { lessonsPerMinute: 10 }])
   })
 
+  it('warns when emptying the days box falls back to a shorter server standard', async () => {
+    await signIn(creator, { 'v1/settings/limits': { ...LIMITS, historyDays: 365, standardHistoryDays: 90 } })
+    await show()
+    enter('historyDays', '')
+    expect(document.getElementById('history-warning')!.textContent).toContain('older than 90 days')
+  })
+
+  it('gives the server’s owner the teams on it and what applies to every one', async () => {
+    const SERVER = { teams: [{ slug: 'platform', name: 'Platform', closed: false, path: 't/platform' }, { slug: 'old', name: 'Old', closed: true, path: 't/old' }], defaults: { lessonsPerDay: 500 }, maximums: {}, most: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000, historyDays: 36500 } }
+    await signIn(creator, { 'v1/server': SERVER })
+    await show()
+    await settle()
+    const teams = document.getElementById('teams')!
+    expect(teams.textContent).toContain('Platform')
+    expect(teams.textContent).toContain('closed, its data is kept')
+    expect(teams.querySelector('a')!.getAttribute('href')).toBe('t/platform/board')
+    const [close, reopen] = [...teams.querySelectorAll('button')]
+    close.click()
+    await settle()
+    expect(close.textContent).toBe('Stop this team: sure?')
+    close.click()
+    await settle()
+    expect(reopen.textContent).toBe('Reopen')
+    teams.querySelectorAll('button')[1].click()
+    for (let i = 0; i < 6; i++) await settle()
+    const box = (name: string) => document.querySelector<HTMLInputElement>(`#server-settings [name="${name}"]`)!
+    const type = (name: string, value: string) => {
+      box(name).value = value
+      box(name).dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    expect(box('defaults.lessonsPerDay').value).toBe('500')
+    type('defaults.lessonsPerDay', '')
+    type('maximums.historyDays', '90')
+    await fire('server-settings', 'submit')
+    expect(posted().filter(([p]) => p === 'v1/server/settings')).toEqual([])
+    expect(document.getElementById('save-server')!.textContent).toBe('Delete older activity: sure?')
+    await fire('server-settings', 'submit')
+    ;(document.getElementById('team-name') as HTMLInputElement).value = 'Mobile'
+    ;(document.getElementById('team-slug') as HTMLInputElement).value = 'mobile'
+    await fire('add-team', 'submit')
+    expect(posted()).toEqual([
+      ['v1/server/teams/close', { slug: 'platform', closed: true }],
+      ['v1/server/teams/close', { slug: 'old', closed: false }],
+      ['v1/server/settings', { defaults: { lessonsPerDay: null }, maximums: { historyDays: 90 } }],
+      ['v1/server/teams', { slug: 'mobile', name: 'Mobile' }]
+    ])
+  })
+
   it('does not show a change made offline as saved', async () => {
     await signIn(creator)
     await show()

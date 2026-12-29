@@ -88,11 +88,15 @@ export function lessonMaximums(given = {}) {
   return out
 }
 
-/** The limits in force: what an admin chose, else the standard one, and never above the host's maximum. */
-export async function lessonLimits(db, maximums = lessonMaximums()) {
+/**
+ * The limits in force: what a team's admin chose, else the standard one, and never above the maximum. `rules` is the
+ * host's maximums, or a function answering { maximums, standards } where a server sets its own for all its teams.
+ */
+export async function lessonLimits(db, rules = lessonMaximums()) {
+  const { maximums, standards = {} } = typeof rules === 'function' ? await rules() : { maximums: rules }
   const { rows } = await db.query('select key, value from team_settings where key = any($1)', [Object.values(LIMITS).map((l) => l.key)])
   const kept = new Map(rows.map((r) => [r.key, Number(r.value)]))
-  return Object.fromEntries(Object.entries(LIMITS).map(([name, l]) => [name, Math.min(kept.get(l.key) || l.standard, maximums[name])]))
+  return Object.fromEntries(Object.entries(LIMITS).map(([name, l]) => [name, Math.min(kept.get(l.key) || standards[name] || l.standard, maximums[name])]))
 }
 
 /**
