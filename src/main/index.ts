@@ -1414,7 +1414,7 @@ function refreshMenu(force = false): void {
       return cur ? sessionItems(cur, menuState(cur), sessionActions(cur), true) : null
     },
     sessionCount: () => sessions.list().length,
-    checkForUpdates: () => (command({ type: 'settings', tab: 'general' }), void updates?.check()),
+    checkForUpdates: () => (command({ type: 'settings', tab: 'updates' }), void updates?.check()),
     openLogs,
     copyDiagnostics: () => void diagnostics().then((text) => clipboard.writeText(text))
   })
@@ -1505,13 +1505,13 @@ app.whenReady().then(() => {
   updates = new Updates((s, prev) => {
     send('updates:status', s)
     if (s.state === 'ready' && prev.state !== 'ready')
-      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings' } })
+      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings', tab: 'updates' } })
     if (s.state === 'available' && prev.state !== 'available')
       notify({
         kind: 'update',
         title: `AgentDeck ${s.version} is out`,
         body: s.mode === 'auto' ? 'Update when you are ready: Settings → Updates.' : 'Download it from the release page (Settings → Updates).',
-        command: { type: 'settings' }
+        command: { type: 'settings', tab: 'updates' }
       })
   })
   void updates.setAuto(settings.autoUpdate)
