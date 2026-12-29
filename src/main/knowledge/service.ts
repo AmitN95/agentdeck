@@ -1,14 +1,14 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { staysInside } from '../safe-write'
 import { dirname, join } from 'node:path'
-import type { AgentId, KnowledgeStatus, Settings } from '../../shared/types'
+import type { AgentId, Decision, KnowledgeStatus, Settings } from '../../shared/types'
 import { ollamaUrl, type Extras } from '../commands'
 import { quoteArg, which } from '../platform'
 import { excludeInRepo } from '../git'
 import { installMcpScript } from '../mcpscript'
 import { ollamaEmbedder } from './embed'
 import { ingestInbox } from './inbox'
-import { importItems, lessonItems, referenceItems, type LessonLike, type Reference } from './lessons'
+import { decisionItems, importItems, lessonItems, referenceItems, type LessonLike, type Reference } from './lessons'
 import type { Hit } from './vault'
 import { nameOf } from './indexes'
 import type { Note } from './note'
@@ -32,6 +32,8 @@ export interface Who {
  */
 export class KnowledgeService {
   private seen: Set<string>
+  /** The vault `seen` was filled for: another folder starts empty, so it is given everything again. */
+  private seenFor?: string
   /** Notes already shared with a team (by id). */
   private shared: Set<string>
   /** Decision notes already written to the project's decision history (by id). */
@@ -48,13 +50,14 @@ export class KnowledgeService {
   ) {
     this.stateFile = join(home, 'knowledge-state.json')
     this.mcpDir = join(home, 'mcp')
-    let st: { seen?: string[]; shared?: string[]; audited?: string[] } = {}
+    let st: { vault?: string; seen?: string[]; shared?: string[]; audited?: string[] } = {}
     try {
       st = JSON.parse(readFileSync(this.stateFile, 'utf8')) as typeof st
     } catch {
       /* first run */
     }
     this.seen = new Set(st.seen ?? [])
+    this.seenFor = st.vault
     this.shared = new Set(st.shared ?? [])
     this.audited = new Set(st.audited ?? [])
   }
@@ -135,13 +138,24 @@ export class KnowledgeService {
 
   private persist(): void {
     mkdirSync(dirname(this.stateFile), { recursive: true })
-    writeFileSync(this.stateFile, JSON.stringify({ seen: [...this.seen].slice(-50_000), shared: [...this.shared].slice(-50_000), audited: [...this.audited].slice(-50_000) }))
+    writeFileSync(this.stateFile, JSON.stringify({ vault: this.seenFor, seen: [...this.seen].slice(-50_000), shared: [...this.shared].slice(-50_000), audited: [...this.audited].slice(-50_000) }))
+  }
+
+  /** The vault to import into. A different folder than last time forgets what the last one was given. */
+  private target(): Vault | null {
+    const v = this.vault()
+    if (!v || v.check()) return null
+    const dir = this.settings().knowledgeDir
+    // State written before this was kept belongs to the folder in use.
+    if (this.seenFor !== undefined && this.seenFor !== dir) this.seen = new Set()
+    this.seenFor = dir
+    return v
   }
 
   /** Approved team lessons for a project become notes (once each); returns how many were added. Suggested ones wait for a person. */
   async importLessons(team: string, lessons: LessonLike[]): Promise<number> {
-    const v = this.vault()
-    if (!v || v.check()) return 0
+    const v = this.target()
+    if (!v) return 0
     const r = await importItems(v, lessonItems(team, lessons), this.seen)
     this.seen = r.seen
     this.persist()
@@ -150,9 +164,20 @@ export class KnowledgeService {
 
   /** Team tools and skills become reference notes (once each). */
   async importReferences(refs: Reference[]): Promise<number> {
-    const v = this.vault()
-    if (!v || v.check() || !refs.length) return 0
+    const v = this.target()
+    if (!v || !refs.length) return 0
     const r = await importItems(v, referenceItems(refs), this.seen)
+    this.seen = r.seen
+    this.persist()
+    return r.added
+  }
+
+  /** Decisions written into a project's history become notes (once each). Your own note is not copied again. */
+  async importDecisions(team: string, history: Decision[]): Promise<number> {
+    const v = this.target()
+    if (!v) return 0
+    const own = new Set(v.notes().map((n) => n.id))
+    const r = await importItems(v, decisionItems(team, history.filter((d) => !own.has(d.subject))), this.seen)
     this.seen = r.seen
     this.persist()
     return r.added
@@ -183,7 +208,7 @@ export class KnowledgeService {
   pendingDecisions(): Note[] {
     const v = this.vault()
     if (!v || v.check()) return []
-    return v.notes().filter((n) => n.type === 'decision' && n.project && n.status === 'active' && !n.source.startsWith('agentdeck-retro:') && !this.audited.has(n.id))
+    return v.notes().filter((n) => n.type === 'decision' && n.project && n.status === 'active' && !n.source.startsWith('agentdeck-') && !this.audited.has(n.id))
   }
 
   markAudited(id: string): void {

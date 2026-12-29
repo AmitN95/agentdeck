@@ -1,6 +1,7 @@
 # AgentDeck features
 
-Everything the app does, in detail. New here? Start with the [README](../README.md).
+Everything the app does, in detail. New here? Start with the [README](../README.md). The app is optional: with only a
+team server you can [work from Claude directly](connect.md).
 
 **Working together**
 - **Ask a teammate to review** (self-hosted team servers): a session with a pull request has **Ask for review** in its header. The teammate you pick gets a notification and finds it under **Reviews asked of you** on their Overview, on any team they are in; **Done** removes it. It carries the repository, the pull request's address and the session's shared title, and is only sent when you press it. The server takes only a pull request (GitHub, also Enterprise) or merge request (GitLab) address in the repository named; a session whose pull request AgentDeck knows only as a compare page (it has no GitHub CLI) does not offer it. An existing server needs updating (re-run its setup or deploy script; D1 hosts apply `migrations/d1/0002_review_asks.sql`).
@@ -108,6 +109,7 @@ Everything the app does, in detail. New here? Start with the [README](../README.
 **Knowledge vault**
 - Point Settings at an **Obsidian vault** (or any folder) and agents write fixes, gotchas and decisions there as plain Markdown notes, so what they learn outlives the session and you can read it without any agent.
 - Connected it late? **Build from past work** drafts notes from the conversations your agents already had on your projects (Claude Code and Codex, including ones you ran outside AgentDeck in those folders). It tells you how many model calls that takes on your account before anything is sent, leaves out agent chatter and anything holding a secret, and writes only the drafts you keep.
+- **Built from your history:** choosing the folder writes every approved lesson and recorded project decision your teams already have, for every repository, not only the ones you have a session open on. **Sync now** does it again and adds only what is new. A new folder gets everything again; a note you delete stays deleted.
 - Agents get three tools (`knowledge_search`, `knowledge_get`, `knowledge_save`) in Claude Code, Codex and local models. Duplicates are folded, related notes are linked, and index notes make the vault browsable.
 - Search by keyword, or by meaning with an optional local Ollama model (`bge-m3`, multilingual). The vault is off until you choose a folder, and it is an extra copy: every lesson is always saved to your team's store (or this computer) first, and a lesson an agent writes into the vault is saved there too. Nothing else leaves your computer unless you mark a note `share: team`; team lessons, tools and skills come back as reference notes. See [`docs/design/knowledge-vault.md`](design/knowledge-vault.md).
 - Suggesting a lesson for the team never needed this folder: every local session already has `save_lesson`/`team_lessons` for its own team (see Suggested lessons above). `knowledge_save` is a second, independent, still-optional way to suggest one — as a note you can also read in Obsidian.

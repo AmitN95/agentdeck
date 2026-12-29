@@ -4,8 +4,25 @@ const STOP = new Set(
   'a an and are as at be but by for from has have i if in into is it its of on or that the their then there these this to was were will with you your we our not no do does did can should would'.split(' ')
 )
 
+// Every saved note is compared with all the others, so the same texts are split again and again: building a vault from
+// a long history spent most of its time there. Callers do not change what they get back.
+const words = new Map<string, string[]>()
+const runs = new Map<string, Set<string>>()
+function remembered<T>(memo: Map<string, T>, text: string, make: (text: string) => T): T {
+  let v = memo.get(text)
+  if (v === undefined) {
+    if (memo.size >= 20_000) memo.clear()
+    memo.set(text, (v = make(text)))
+  }
+  return v
+}
+
 /** Lowercase words of any script; short and common words dropped. Identifiers like `pg_dump` split into parts too. */
 export function tokens(text: string): string[] {
+  return remembered(words, text, split)
+}
+
+function split(text: string): readonly string[] & string[] {
   const out: string[] = []
   for (const w of text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_.-]*/gu) ?? []) {
     const word = w.replace(/[._-]+$/, '')
@@ -75,8 +92,8 @@ export function similarity(a: string, b: string): number {
     for (let i = 0; i + 2 < t.length; i++) out.add(`${t[i]} ${t[i + 1]} ${t[i + 2]}`)
     return out
   }
-  const x = grams(a)
-  const y = grams(b)
+  const x = remembered(runs, a, grams)
+  const y = remembered(runs, b, grams)
   if (!x.size || !y.size) return 0
   let both = 0
   for (const g of x) if (y.has(g)) both++
