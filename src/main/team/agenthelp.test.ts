@@ -71,6 +71,8 @@ describe('help tools for a local session', () => {
   it('says why when the server cannot take it', async () => {
     answers({ status: 403, body: { error: 'this sign-in only reads' } })
     await expect(helpTool(team(), ctx.repo, 'list_helpers', {})).rejects.toThrow('403: this sign-in only reads')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>', { status: 502 })))
+    await expect(helpTool(team(), ctx.repo, 'list_helpers', {})).rejects.toThrow('502: no answer')
     await expect(helpTool(team({ agentToken: vi.fn(async () => null) }), ctx.repo, 'list_helpers', {})).rejects.toThrow('too old')
   })
 })
