@@ -57,7 +57,7 @@ describe('the app’s Help screen', () => {
     }
     await step(card('Check the S3 bill'), 'Show the team', ['open', { id: 'a1', hash: 'h1' }])
     await step(card('Draw an icon'), 'Ask Noa', ['choose', { id: 'a2', member: 'n' }])
-    await step(card('Export the SVG'), 'Approve', ['approve', { id: 't2', what: 'task', hash: 'h4' }])
+    await step(card('Export the SVG'), 'Approve only', ['approve', { id: 't2', what: 'task', hash: 'h4' }])
     await step(card('It is Checkout v3'), 'Send report', ['approve', { id: 't3', what: 'report', hash: 'r5' }])
     fireEvent.change(card(/error state/).getByLabelText('How sure are you'), { target: { value: 'low' } })
     await step(card(/error state/), 'Offer to help', ['offer', { id: 't1', confidence: 'low' }])
@@ -99,7 +99,7 @@ describe('the app’s Help screen', () => {
   it('cannot approve until the web page allows this computer, and shows the code to compare', async () => {
     const off = data({ canApprove: false, toHelp: [{ ...base, id: 't2', from: 'Lior', state: 'chosen' }] })
     const { api, setWaiting } = shown([{ id: 't', name: 'Acme', data: off }])
-    expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Approve and start' }) as HTMLButtonElement).disabled).toBe(true)
     press(screen, 'Allow approvals')
     expect(await screen.findByText('AB12-CD34-AB12-CD34')).toBeTruthy()
     expect(api.helpAllow).toHaveBeenCalledWith('t')
@@ -120,6 +120,38 @@ describe('the app’s Help screen', () => {
     render(<Probe />)
     await waitFor(() => expect(document.querySelector('output')!.textContent).toBe('6'))
     fireEvent.click(screen.getByRole('button', { name: 'Down' }))
+    expect(screen.getByRole('alert').textContent).toBe('Cannot reach down.test')
+  })
+})
+
+describe('watching the helper work', () => {
+  const approved = data({ toHelp: [{ ...base, id: 't4', from: 'Tal', state: 'approved', need: 'Copy the text', hash: 'h' }] })
+
+  it('starts a session, asking for the folder when none matches, and goes to it', async () => {
+    const helpStart = vi.fn(async (_t: string, _r: string, folder?: string) => (folder ? { session: 's1' } : { pick: 'github.com/acme/shop' }))
+    stubApi({ helpStart, pickRepo: vi.fn(async () => '/code/shop') })
+    const onOpen = vi.fn()
+    render(<HelpView teams={[{ id: 't', name: 'Acme', data: approved }]} reload={async () => {}} setWaiting={() => {}} sessions={[]} onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Start and watch' }))
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('s1'))
+    expect(helpStart).toHaveBeenLastCalledWith('t', 't4', '/code/shop')
+  })
+
+  it('goes to the session already doing it', () => {
+    stubApi()
+    const onOpen = vi.fn()
+    render(<HelpView teams={[{ id: 't', name: 'Acme', data: approved }]} reload={async () => {}} setWaiting={() => {}} sessions={[{ id: 's9', help: { request: 't4' } }]} onOpen={onOpen} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Watch the session' }))
+    expect(onOpen).toHaveBeenCalledWith('s9')
+    expect(screen.queryByRole('button', { name: 'Start and watch' })).toBeNull()
+  })
+})
+
+describe('opening Help from a notification', () => {
+  it('shows the team it was about', () => {
+    stubApi()
+    const teams = [{ id: 't', name: 'Acme', data: data() }, { id: 'u', name: 'Down', error: 'Cannot reach down.test' }]
+    render(<HelpView teams={teams} reload={async () => {}} setWaiting={() => {}} team="u" />)
     expect(screen.getByRole('alert').textContent).toBe('Cannot reach down.test')
   })
 })

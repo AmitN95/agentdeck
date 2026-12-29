@@ -38,7 +38,7 @@ import { ProfileHub, profileSkill } from './profiles'
 import { profileCommands } from '../shared/profiles'
 import type { ProfilesView } from '../shared/types'
 import { cleanSkill, linkSkills, localSkills, readSkillDir, skillsIndex, writeTeamSkills } from './skills'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
 import { damaged, writeOwnFile } from './safe-write'
 import { devEnv } from './dev-env'
 import { LinearClient, LinearKeys, status as linearStatus, ticketsPrompt } from './linear'
@@ -61,7 +61,7 @@ import type { Reference } from './knowledge/lessons'
 import { LessonsService } from './team/lessons'
 import { HOME, WORKTREES } from './store'
 import { InitialContext } from './initialcontext'
-import { HelpApprovals, helpDo, helpTeams } from './team/help'
+import { HelpApprovals, helpDo, helpMcp, helpNotes, helpPrompt, helpTeams } from './team/help'
 import type { HelpAction } from '../shared/help'
 import { hostname } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -1287,6 +1287,66 @@ ipcMain.handle('help:allow', async (_e, teamId: string) => {
   await shell.openExternal(`${url.replace(/#.*$/, '')}#${new URLSearchParams({ approve: hash, name: hostname() })}`)
   return code
 })
+// Requests arrive as notifications, once per step, also across restarts.
+const helpSeenFile = join(HOME, 'help-seen.json')
+let helpSeen: Set<string>
+try {
+  helpSeen = new Set(JSON.parse(readFileSync(helpSeenFile, 'utf8')) as string[])
+} catch {
+  helpSeen = new Set()
+}
+async function tellAboutHelp(): Promise<void> {
+  // A helping session that was deleted leaves its token file behind.
+  const dir = join(HOME, 'help-sessions')
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (!sessions.list().some((s) => `${s.id}.json` === f && !s.resolved)) rmSync(join(dir, f), { force: true })
+  const notes = helpNotes(await helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals), helpSeen)
+  if (!notes.length) return
+  for (const note of notes) notify(note)
+  writeFileSync(helpSeenFile, JSON.stringify([...helpSeen].slice(-500)), { mode: 0o600 })
+}
+setInterval(() => void tellAboutHelp().catch((e) => logError(LOGS, 'help', e)), 30_000).unref()
+
+// The helper's work runs in an ordinary session, on screen, so its person can watch, answer and stop it.
+sessions.helpMcpFile = async (s) => {
+  const team = teams.get(s.teamId)
+  const dir = join(HOME, 'help-sessions')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const file = join(dir, `${s.id}.json`)
+  // Kept for a week: the server holds only a person's newest tokens, and a new one at every restart would push out others.
+  if (existsSync(file) && Date.now() - statSync(file).mtimeMs < 7 * 86_400_000) return file
+  const token = await team.agentToken()
+  if (!token) return null
+  writeFileSync(file, helpMcp((await team.helpUrl()).replace(/\/board(#.*)?$/, ''), token), { mode: 0o600 })
+  return file
+}
+// One at a time per request: starting takes a while, and a second click must not start a second agent.
+const helpStarting = new Map<string, Promise<{ session: string } | { pick: string }>>()
+ipcMain.handle('help:start', (_e, teamId: string, requestId: string, folder?: string) => {
+  const running = helpStarting.get(requestId) ?? startHelp(teamId, requestId, folder).finally(() => helpStarting.delete(requestId))
+  helpStarting.set(requestId, running)
+  return running
+})
+async function startHelp(teamId: string, requestId: string, folder?: string): Promise<{ session: string } | { pick: string }> {
+  const team = helpSource(teamId)
+  const running = sessions.list().find((s) => s.help?.request === requestId)
+  if (running) return { session: running.id }
+  const data = (await helpTeams([team], helpApprovals))[0]?.data
+  const item = data?.toHelp.find((r) => r.id === requestId)
+  if (item?.state !== 'approved') throw new Error('Approve it first: only approved help is started.')
+  let repo = ''
+  for (const path of folder ? [String(folder)] : [...sessions.list().map((s) => s.repo), ...projects.saved()]) {
+    if ((await repoKey(path).catch(() => '')) === item.repo) {
+      repo = path
+      break
+    }
+  }
+  if (!repo) {
+    if (folder) throw new Error(`That folder is not a clone of ${item.repo}.`)
+    return { pick: item.repo }
+  }
+  const s = await sessions.create({ repo, agent: 'claude', title: `Help for ${item.from}`, teamId: team.id, privateTitle: true }, { prompt: helpPrompt(item.id), help: { request: item.id, from: item.from } })
+  return { session: s.id }
+}
 ipcMain.handle('team:releaseTicket', (_e, teamId: string, ticket: string) => teams.get(String(teamId)).releaseTicket(String(ticket)))
 ipcMain.handle('sessions:learnings', (_e, id: string) => sessions.learnings(id))
 ipcMain.handle('sessions:sendNews', (_e, id: string) => sessions.sendNews(id))

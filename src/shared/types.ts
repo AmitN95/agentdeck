@@ -54,6 +54,8 @@ export interface Session {
   agent: AgentId
   repo: string
   branch: string
+  /** This session does a part of a teammate's task that you approved (team help). */
+  help?: { request: string; from: string }
   /** The branch existed before this session (opened from a branch or pull request). */
   borrowed?: boolean
   baseBranch: string
@@ -817,7 +819,7 @@ export interface LoginSupport {
 export type AppCommand =
   | { type: 'session-action'; id: string; action: 'rename' | 'learning' | 'changes' | 'archived' | 'split' }
   | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' }
-  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string }
+  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string } | { type: 'help'; id?: string; team?: string }
 
 /** One team found in a backup file, and the lessons it holds. */
 export interface BackupFileTeam {
@@ -1168,6 +1170,8 @@ export interface Api {
   helpDo(teamId: string, action: import('./help').HelpAction, body?: unknown): Promise<unknown>
   /** Opens the web page that lets this computer approve, and returns the code to compare. */
   helpAllow(teamId: string): Promise<string>
+  /** Opens a session that does approved help, for you to watch. `pick`: choose the repository's folder first. */
+  helpStart(teamId: string, requestId: string, folder?: string): Promise<{ session: string } | { pick: string }>
   teamPresence(): Promise<Presence[]>
   /** Your Atomic Chat conversations of the last week, read from this computer. */
   atomicChats(): Promise<AtomicChat[]>

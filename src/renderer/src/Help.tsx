@@ -97,7 +97,14 @@ function Asked({ r, run, off }: { r: HelpAsked; run: Run; off: boolean }) {
   )
 }
 
-function Incoming({ r, run, off }: { r: HelpIncoming; run: Run; off: boolean }) {
+/** Starting the helper's session, or going to the one already doing it. */
+export interface Watch {
+  session?: string
+  start: () => void
+  open: (id: string) => void
+}
+
+function Incoming({ r, run, off, watch }: { r: HelpIncoming; run: Run; off: boolean; watch: Watch }) {
   const [confidence, setConfidence] = useState('medium')
   const [tone, status] = {
     open: ['blue', 'Open'],
@@ -121,10 +128,21 @@ function Incoming({ r, run, off }: { r: HelpIncoming; run: Run; off: boolean }) 
         </>
       )}
       {r.state === 'drafted' && !r.report && <p className="muted">Allow approvals on this computer to read your report and send it.</p>}
-      {r.state === 'approved' && <Tell text={`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`} />}
+      {r.state === 'approved' && !watch.session && <p className="muted">Start it here to watch your agent work: it asks you before it acts, and you can stop it.</p>}
+      {r.state === 'approved' && !watch.session && <Tell text={`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`} />}
       {r.state === 'offered' && <p className="muted">Waiting for {r.from} to choose.</p>}
       <div className="row">
-        {r.state === 'chosen' && <button type="button" className="primary" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash })}>Approve</button>}
+        {r.state === 'chosen' && (
+          <>
+            <button type="button" className="primary" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash }).then((done) => done && watch.start())}>Approve and start</button>
+            <button type="button" disabled={off || !r.hash} onClick={() => void run('approve', { id: r.id, what: 'task', hash: r.hash })}>Approve only</button>
+          </>
+        )}
+        {watch.session ? (
+          <button type="button" className="primary" onClick={() => watch.open(watch.session!)}>Watch the session</button>
+        ) : (
+          r.state === 'approved' && <button type="button" className="primary" onClick={watch.start}>Start and watch</button>
+        )}
         {r.state === 'drafted' && <button type="button" className="primary" disabled={off || !r.reportHash} onClick={() => void run('approve', { id: r.id, what: 'report', hash: r.reportHash })}>Send report</button>}
         {r.state === 'open' && (
           <>
@@ -247,7 +265,12 @@ function Settings({ data, run, off, server }: { data: HelpData; run: Run; off: b
   )
 }
 
-function Team({ team, reload, setWaiting }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void }) {
+interface Sessions {
+  sessions: { id: string; help?: { request: string } }[]
+  onOpen: (id: string) => void
+}
+
+function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('')
@@ -281,6 +304,21 @@ function Team({ team, reload, setWaiting }: { team: HelpTeam; reload: () => Prom
       setBusy(false)
     }
   }
+  const start = async (request: string) => {
+    setError('')
+    try {
+      let got = await window.api.helpStart(team.id, request)
+      if ('pick' in got) {
+        const folder = await window.api.pickRepo()
+        if (!folder) return
+        got = await window.api.helpStart(team.id, request, folder)
+      }
+      if ('session' in got) onOpen(got.session)
+    } catch (e) {
+      setError(cleanError(e as Error))
+    }
+  }
+  const watch = (request: string): Watch => ({ session: sessions.find((s) => s.help?.request === request)?.id, start: () => void start(request), open: onOpen })
   const allow = async () => {
     setError('')
     try {
@@ -296,7 +334,7 @@ function Team({ team, reload, setWaiting }: { team: HelpTeam; reload: () => Prom
   const moved = settled !== shape
   const cards: [HelpGroup, ReactNode][] = [
     ...data.asked.map((r): [HelpGroup, ReactNode] => [askedGroup(r), <Asked key={r.id} r={r} run={run} off={off || moved} />]),
-    ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} />])
+    ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} watch={watch(r.id)} />])
   ]
   const fresh = data.reported.filter((r) => r.state === 'new')
   return (
@@ -344,8 +382,12 @@ function Team({ team, reload, setWaiting }: { team: HelpTeam; reload: () => Prom
 }
 
 /** The app's Help screen: one team at a time, the same requests and settings as the team's web page. */
-export function HelpView({ teams, reload, setWaiting }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void }) {
+export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = () => {}, team: asked }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void; team?: string } & Partial<Sessions>) {
   const [chosen, setChosen] = useState('')
+  // A notification opens the team it was about.
+  useEffect(() => {
+    if (asked) setChosen(asked)
+  }, [asked])
   const team = teams.find((t) => t.id === chosen) ?? teams[0]
   return (
     <div className="help-view">
@@ -361,7 +403,7 @@ export function HelpView({ teams, reload, setWaiting }: { teams: HelpTeam[]; rel
           ))}
         </div>
       )}
-      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} /> : <p className="muted">Help needs a team on an AgentDeck team server that is up to date.</p>}
+      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} sessions={sessions} onOpen={onOpen} /> : <p className="muted">Help needs a team on an AgentDeck team server that is up to date.</p>}
     </div>
   )
 }

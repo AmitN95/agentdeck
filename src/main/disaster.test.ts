@@ -129,6 +129,14 @@ describe('disaster: the session list is lost', () => {
     expect(found.note).toMatchObject({ agent: 'codex', title: 'Secret fix', hidden: true, teamId: 'acme' })
   })
 
+  it('brings a helping session back as one, so it still asks before it acts', async () => {
+    const { home, session } = setup()
+    noteSession({ ...session, agent: 'claude', help: { request: 'ab-12', from: 'Lior' } } as Session)
+    expect((await lostSessions(join(home, 'worktrees'), []))[0].note.help).toEqual({ request: 'ab-12', from: 'Lior' })
+    noteSession({ ...session, agent: 'claude', help: { request: '$(x)', from: 'Lior' } } as Session)
+    expect((await lostSessions(join(home, 'worktrees'), []))[0].note.help).toBeUndefined()
+  })
+
   it('does not believe a note that was tampered with', async () => {
     const { home, repo, session } = setup()
     noteSession({ ...session, agent: 'rm -rf', baseBranch: '--upload-pack=x', model: '--yolo' } as unknown as Session)

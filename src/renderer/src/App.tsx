@@ -94,6 +94,7 @@ export function App() {
   const [teams, setTeams] = useState<TeamsView | null>(null)
   const suggested = useReviewCount()
   const help = useHelp()
+  const [helpTeam, setHelpTeam] = useState<string>()
   const [teammates, setTeammates] = useState<Presence[]>([])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -153,6 +154,7 @@ export function App() {
         } else if (c.type === 'step-session') stepRef.current(c.by)
         else if (c.type === 'next-for-you') nextRef.current()
         else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
+        else if (c.type === 'help') (setHelpTeam(c.team), setView('help'))
       }),
     []
   )
@@ -485,6 +487,7 @@ export function App() {
             if (c.type === 'open-session') openSession(c.id)
             else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
             else if (c.type === 'tools') setView('tools')
+            else if (c.type === 'help') (setHelpTeam(c.team), setView('help'))
             else if (c.type === 'review') openTools('review')
             else if (c.type === 'settings') (setSettingsTab(c.tab === 'data' ? 'data' : undefined), setShowSettings(true))
             else setView('sessions')
@@ -500,7 +503,7 @@ export function App() {
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'help' ? (
-          <HelpView teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} />
+          <HelpView teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpTeam} sessions={sessions} onOpen={openSession} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (

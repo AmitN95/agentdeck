@@ -70,6 +70,9 @@ Security fixes go into the latest release on `main`.
   reordering characters are removed; text that looks like a key or token is refused. None of this guarantees safety:
   read before you approve. Still trusted: the server's owner and the team's creator (who can make a sign-in code for
   anyone), and any program that can drive your signed-in browser.
+- **A helping session** (app) reads a teammate's text through the team server's tools with an agent token written to a
+  private file for that session. It is started in the default permission mode and the text is quoted to it as
+  information, but your Claude Code allow rules still apply: watch it, and keep broad allow rules off.
 - A host that embeds the team server can sign browsers in itself (`browserUser`). The server then trusts its answer, so it
   must come from a sign-in the host checks on every request.
 - On a server with several teams, each team's data is kept apart (its own schema on Postgres) and its sign-ins work only

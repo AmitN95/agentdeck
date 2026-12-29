@@ -48,6 +48,7 @@ const api: Api = {
   helpTeams: () => ipcRenderer.invoke('help:list'),
   helpDo: (teamId, action, body) => ipcRenderer.invoke('help:do', teamId, action, body),
   helpAllow: (teamId) => ipcRenderer.invoke('help:allow', teamId),
+  helpStart: (teamId, requestId, folder) => ipcRenderer.invoke('help:start', teamId, requestId, folder),
   learnings: (id) => ipcRenderer.invoke('sessions:learnings', id),
   sendNews: (id) => ipcRenderer.invoke('sessions:sendNews', id),
   showInMain: (command) => ipcRenderer.send('main:show', command),

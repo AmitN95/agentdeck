@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { HelpAction } from '../../shared/help'
-import { HelpApprovals, helpDo, helpTeams, type HelpSource, type Vault } from './help'
+import type { HelpAction, HelpTeam } from '../../shared/help'
+import { HelpApprovals, helpDo, helpMcp, helpNotes, helpPrompt, helpTeams, type HelpSource, type Vault } from './help'
 
 const dirs: string[] = []
 const file = () => {
@@ -101,5 +101,38 @@ describe('help through the app', () => {
     await helpDo(team, keys, 'notify', undefined)
     expect(team.helpCall).toHaveBeenLastCalledWith('/notify', keys.secret('t', AT), {})
     expect(() => helpDo(team, keys, '../members' as HelpAction, {})).toThrow('Unknown action')
+  })
+})
+
+describe('telling the person about help', () => {
+  const base = { repo: 'github.com/acme/shop', tags: ['figma'], expiresAt: new Date().toISOString() }
+  const data = {
+    toHelp: [
+      { ...base, id: 'a', from: 'Dana', state: 'open', need: 'SECRET TEXT' },
+      { ...base, id: 'b', from: 'Lior', state: 'chosen', need: 'SECRET TEXT' },
+      { ...base, id: 'c', from: 'Gil', state: 'drafted' },
+      { ...base, id: 'd', from: 'Tal', state: 'approved' }
+    ],
+    asked: [
+      { ...base, id: 'e', need: 'x', state: 'waiting', offers: [] },
+      { ...base, id: 'f', need: 'x', state: 'open', offers: [{ member_id: 'n', name: 'Noa', state: 'offered' }] },
+      { ...base, id: 'g', need: 'x', state: 'open', offers: [{ member_id: 'n', name: 'Noa', state: 'sent' }] }
+    ]
+  } as unknown as HelpTeam['data']
+
+  it('says each step once, with no teammate’s words', () => {
+    const seen = new Set<string>()
+    const notes = helpNotes([{ id: 't', name: 'Acme', data }, { id: 'u', name: 'Down', error: 'x' }], seen)
+    expect(notes.map((n) => n.command.id)).toEqual(['a', 'b', 'c', 'e', 'f', 'g'])
+    expect(notes[1]).toEqual({ kind: 'team', title: 'Lior asks for your help: approve it?', body: 'figma · Acme. Open Help.', command: { type: 'help', id: 'b', team: 't' } })
+    expect(JSON.stringify(notes)).not.toContain('SECRET')
+    expect(helpNotes([{ id: 't', name: 'Acme', data }], seen)).toEqual([])
+  })
+
+  it('starts a helping session with our words, and the team server’s tools for it alone', () => {
+    const prompt = helpPrompt('12-ab"; rm')
+    expect(prompt).toContain('I approved helping a teammate.')
+    expect(prompt).toContain('request_id 12-abrm ')
+    expect(JSON.parse(helpMcp('https://team.test/', 'adt_made_up'))).toEqual({ mcpServers: { 'agentdeck-team': { type: 'http', url: 'https://team.test/mcp', headers: { Authorization: 'Bearer adt_made_up' } } } })
   })
 })

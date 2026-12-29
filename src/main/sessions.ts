@@ -60,10 +60,11 @@ function contextDir(teamId: string, repoKey: string): string {
 
 
 export { agentCommand, hasClaudeConversation } from './commands'
+import { helpPrompt } from './team/help'
 import { copyIncluded } from './worktree-files'
 import { freeSlot, portEnv } from './ports'
 import { CHECK_LOG, SUBTASKS_FILE, TEAMWORK_FILE, BOARD_FILE, type Host } from './orchestrator'
-import { agentCommand, remoteName, ollamaEnv, ollamaModels } from './commands'
+import { agentCommand, remoteName, ollamaEnv, ollamaModels, hasClaudeConversation } from './commands'
 import { atomicDown } from './atomic'
 import { availableModels, ensureModel, stopEngineSoon, type Endpoint } from './atomic-engine'
 import { preparePi } from './pi'
@@ -276,7 +277,7 @@ export class SessionManager extends EventEmitter {
   private changed(): void {
     // Kept beside each worktree, so a lost session list can be rebuilt as it was.
     for (const s of this.sessions) {
-      const note = JSON.stringify([s.title, s.teamId, s.hidden, s.privateTitle, s.model, s.baseBranch])
+      const note = JSON.stringify([s.title, s.teamId, s.hidden, s.privateTitle, s.model, s.baseBranch, s.help])
       if (this.noted.get(s.id) === note) continue
       noteSession(s)
       this.noted.set(s.id, note)
@@ -310,6 +311,8 @@ export class SessionManager extends EventEmitter {
 
   /** First messages for agents not yet started (a Linear ticket); used once, never saved. */
   private firstPrompt = new Map<string, string>()
+  /** Writes the MCP config a helping session needs (index.ts has the team). */
+  helpMcpFile?: (session: Session) => Promise<string | null>
 
   /** Your profiles, and how one of your agents is put into a session (set by the app). */
   profiles?: {
@@ -317,7 +320,7 @@ export class SessionManager extends EventEmitter {
     addAgent: (s: Session, agentId: string) => Promise<string>
   }
 
-  async create(input: NewSessionInput, from?: { prompt: string; ticket?: NonNullable<Session['ticket']>; moreTickets?: Session['moreTickets'] }): Promise<Session> {
+  async create(input: NewSessionInput, from?: { prompt: string; ticket?: NonNullable<Session['ticket']>; moreTickets?: Session['moreTickets']; help?: Session['help'] }): Promise<Session> {
     const repo = await g.repoRoot(input.repo)
     const profile = input.profile && usesClaude(input.agent) ? this.profiles?.hub.find(input.profile) : undefined
     if (input.profile && usesClaude(input.agent) && !profile) throw new Error('That profile no longer exists.')
@@ -375,7 +378,8 @@ export class SessionManager extends EventEmitter {
     await copyIncluded(repo, worktree).catch((e) => console.error('.worktreeinclude:', e))
 
     // Link the shared context folder into the worktree and keep it out of git.
-    this.teams.assign(key, teamId)
+    // Helping once does not change which team your own sessions on this repository go to.
+    if (!from?.help) this.teams.assign(key, teamId)
     await g.excludeInRepo(repo, '.agentdeck')
     linkDir(contextDir(teamId, key), join(worktree, '.agentdeck'))
     this.onContext?.(key)
@@ -403,6 +407,7 @@ export class SessionManager extends EventEmitter {
       ...(model && { model }),
       ...(input.agent === 'claude' && (input.remoteControl ?? this.remoteDefault()) && { remoteControl: true }),
       ...(from?.ticket && { ticket: from.ticket }),
+      ...(from?.help && { help: from.help }),
       ...(from?.moreTickets && { moreTickets: from.moreTickets }),
       ...((input.reviewAgent || profile?.reviewer) && input.agent !== 'shell' && { reviewAgent: { id: input.reviewAgent || profile!.reviewer } }),
       ...(profile && { profile: { id: profile.id, name: profile.title } }),
@@ -635,6 +640,8 @@ export class SessionManager extends EventEmitter {
     delete session.remotePending
     let prompt = this.firstPrompt.get(session.id)
     this.firstPrompt.delete(session.id)
+    // A helping session that never got as far as a conversation is told its task again.
+    if (session.help && !prompt && !(session.ran && hasClaudeConversation(session.worktree))) (prompt = helpPrompt(session.help.request)), (resume = false)
     const team = session.agent === 'shell' ? undefined : this.teams.get(session.teamId)
     const extras =
       session.agent === 'shell'
@@ -660,7 +667,16 @@ export class SessionManager extends EventEmitter {
     }
     // Codex and Gemini take no system prompt: a new conversation is told in its first message.
     if (review && !usesClaude(session.agent) && !(resume && session.ran)) prompt = prompt ? `${prompt}\n\n${review}` : `${review} Wait for my task.`
-    const merged = { flags: [launch?.flags, extras?.flags, lessonExtras?.flags].filter(Boolean).join(' '), hint: [extras?.hint, lessonExtras?.hint, usesClaude(session.agent) ? review : ''].filter(Boolean).join(' ') }
+    // Helping a teammate: the team server's tools, and the agent asks before it acts, so you can watch and stop it.
+    let helping = ''
+    if (session.help) {
+      const file = await this.helpMcpFile?.(session).catch((e: Error) => {
+        this.emit('data', session.id, `\x1b[33mThe team server's tools are missing: ${e.message}\x1b[0m\r\n`)
+        return null
+      })
+      helping = `${file ? `--mcp-config ${quoteArg(file)} ` : ''}--permission-mode default`
+    }
+    const merged = { flags: [launch?.flags, extras?.flags, lessonExtras?.flags, helping].filter(Boolean).join(' '), hint: [extras?.hint, lessonExtras?.hint, usesClaude(session.agent) ? review : ''].filter(Boolean).join(' ') }
     const initial = this.deliverInitial(session)
     const cmd =
       session.agent === 'shell' ? undefined : agentCommand(session.agent, bin, resume && !!session.ran, session.worktree, prompt, session.model, merged, initial, session.remoteControl ? session.title : undefined)
@@ -872,7 +888,7 @@ export class SessionManager extends EventEmitter {
     const prompt = handoffPrompt(s, sessionRecap(s), { commits, files, uncommitted: status.trim().length > 0 })
     await this.stop(id)
     this.notes.delete(id)
-    this.firstPrompt.set(id, prompt)
+    this.firstPrompt.set(id, s.help ? `${helpPrompt(s.help.request)}\n\n${prompt}` : prompt)
     s.handoffs = (s.handoffs ?? 0) + 1
     // A new conversation: not --continue / resume.
     await this.spawn(s, false)
@@ -1211,6 +1227,8 @@ export class SessionManager extends EventEmitter {
           agent: l.note.agent ?? 'claude',
           ...(l.note.model && { model: l.note.model }),
           ...(l.note.profile && { profile: l.note.profile }),
+          // A recovered helping session keeps its tools and asks before it acts, as before.
+          ...(l.note.help && { help: l.note.help }),
           repo: l.repo,
           branch: l.branch,
           // A branch AgentDeck did not name is never deleted with the session.
