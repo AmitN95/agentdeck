@@ -81,5 +81,9 @@ describe('safe handoff', () => {
     expect(awaitingChoice('\x1b[1mDo you want to make this edit?\x1b[0m\n❯ 1. Yes')).toBe(true)
     expect(awaitingChoice('Overwrite? [y/N] (y/N)')).toBe(true)
     expect(awaitingChoice('> ready for your next message')).toBe(false)
+    // Codex: missing one of these means the wrap-up text is typed into the prompt and approves it.
+    expect(awaitingChoice('Would you like to run the following command?\n  $ rm -rf build\n› 1. Yes, proceed (y)\n  2. No (esc)')).toBe(true)
+    expect(awaitingChoice('Would you like to make the following edits?')).toBe(true)
+    expect(awaitingChoice('Would you like to grant these permissions?')).toBe(true)
   })
 })

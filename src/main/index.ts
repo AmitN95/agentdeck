@@ -1,6 +1,7 @@
+import './safe-path'
 import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
-import type { ReviewAsk } from '../shared/asks'
+import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
@@ -9,7 +10,7 @@ import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, shell, nativeTheme, screen } from 'electron'
-import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
+import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
 import { atomicDown } from './atomic'
@@ -38,7 +39,7 @@ import { ProfileHub, profileSkill } from './profiles'
 import { profileCommands } from '../shared/profiles'
 import type { ProfilesView } from '../shared/types'
 import { cleanSkill, linkSkills, localSkills, readSkillDir, skillsIndex, writeTeamSkills } from './skills'
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { damaged, writeOwnFile } from './safe-write'
 import { devEnv } from './dev-env'
 import { LinearClient, LinearKeys, status as linearStatus, ticketsPrompt } from './linear'
@@ -49,7 +50,7 @@ import { installMenu } from './menu'
 import { BackupScheduler, readBackupFile, setAgentSource, setProfileSource, setSkillSource, setToolSource, apply as applyImport, collect, count, incomplete, preview, review, snapshot, stamp, writePrivate } from './backup'
 import { writeBackup, type BackupSkill } from '../shared/lessons'
 import { pingText, sendPing } from './ping'
-import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note } from './notify'
+import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note, refusedNote } from './notify'
 import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
 import { saversView, setTeamSaver, syncTeamSavers } from './savers/teams'
@@ -61,6 +62,10 @@ import type { Reference } from './knowledge/lessons'
 import { LessonsService } from './team/lessons'
 import { HOME, WORKTREES } from './store'
 import { InitialContext } from './initialcontext'
+import { HelpApprovals, helpDo, helpMcp, helpNotes, helpPrompt, helpTeams } from './team/help'
+import type { HelpAction } from '../shared/help'
+import { hostname } from 'node:os'
+import { createHash } from 'node:crypto'
 import { PERSONAL, Teams } from './team/registry'
 import { iconPath, kitDir } from './kit'
 import { prerequisites, startLocalServer } from './team/setup'
@@ -463,6 +468,12 @@ const send = (channel: string, ...args: unknown[]) => {
   if (channel === 'sessions' || channel === 'settings') overviewWin?.webContents.send(channel, ...args)
 }
 const inbox = new Inbox(join(HOME, 'notices.json'), (items) => send('notices', items))
+// A lesson a team will never take leaves its queue: the bell keeps it, even while the app is quitting.
+teams.tellRefused((team, what, text, why) => {
+  const note = refusedNote(team.name, what, text, why)
+  if (quitting) inbox.add(note)
+  else notify(note)
+})
 ipcMain.handle('notices:list', () => inbox.list())
 ipcMain.handle('notices:read', (_e, id?: unknown) => inbox.read(typeof id === 'string' ? id : undefined))
 ipcMain.handle('notices:dismiss', (_e, id?: unknown) => inbox.dismiss(typeof id === 'string' ? id : undefined))
@@ -1004,6 +1015,7 @@ ipcMain.handle('knowledge:dir', async () => {
 })
 ipcMain.handle('knowledge:sync', async () => {
   await sessions.refreshAllLearnings()
+  await sessions.backfillVault()
   await knowledge.sync()
   await referenceNotes()
   await sessions.refreshDigests()
@@ -1060,7 +1072,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
   if (prev.atomicShare !== next.atomicShare) void shareChats().catch(() => undefined)
-  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
+  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.backfillVault()).then(() => sessions.refreshDigests()), 0)
   if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
   if (prev.autoUpdate !== next.autoUpdate) void updates?.setAuto(next.autoUpdate)
@@ -1115,7 +1127,10 @@ ipcMain.handle('sessions:insights', () => sessions.insights())
 ipcMain.handle('review:count', () => sessions.reviewCount())
 ipcMain.handle('review:by', (_e, id: string, who: 'admin' | 'members') => teams.get(id).setReviewBy(who === 'members' ? 'members' : 'admin'))
 ipcMain.handle('review:second', (_e, id: string, on: boolean) => teams.get(id).setSecondPerson(on === true))
+ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
+ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
+ipcMain.handle('review:erase', (_e, teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => sessions.erase(teamId, repo, kind, id))
 ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details))
 ipcMain.handle('tools:list', () => finder.view())
 ipcMain.handle('tools:scan', () => finder.scan())
@@ -1133,7 +1148,14 @@ ipcMain.handle('team:sso', async (_e, server: string) => {
 ipcMain.handle('team:leave', async (_e, id: string) => {
   // The team's lessons disappear from this computer: keep a private copy first (Settings → Lessons → Import restores it).
   if (teams.has(id) && id !== 'personal') await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch(() => undefined)
-  if (teams.has(id) && id !== 'personal') await teams.get(id).signOut()
+  if (teams.has(id) && id !== 'personal') {
+    // This computer may no longer approve for a team it left. Best effort: the server may be out of reach.
+    const source = helpSource(id)
+    const key = helpApprovals.secret(source.id, source.helpServer())
+    if (key) await source.helpCall('/app/remove', key, { id: createHash('sha256').update(key).digest('hex').slice(0, 16) }).catch(() => undefined)
+    helpApprovals.forget(source.id)
+    await teams.get(id).signOut()
+  }
   teams.leave(id)
   if (id !== 'personal') initialContext.forget(id)
   return teamsChanged()
@@ -1197,8 +1219,10 @@ async function reviewServer(sessionId: string) {
 ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
 ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
   const { s, server } = await reviewServer(id)
-  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
-  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+  // The repository the pull request is in: from a fork, that is not the one the session's folder was cloned from.
+  const repo = pullRequestRepo(s.pr)
+  if (!s.pr || !repo || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo, pr: s.pr, title: sharedTitle(s) })
 })
 ipcMain.handle('asks:list', () => reviewAsks())
 ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))
@@ -1209,6 +1233,7 @@ ipcMain.handle('team:repos:remove', (_e, id: string, pattern: string) => teams.g
 ipcMain.handle('team:invite', (_e, id: string, name: string) => teams.get(id).invite(name))
 ipcMain.handle('team:reinvite', (_e, id: string, memberId: string) => teams.get(id).reinvite(String(memberId)))
 ipcMain.handle('team:revoke', (_e, id: string, memberId: string) => teams.get(id).revoke(memberId))
+ipcMain.handle('team:erase-member', (_e, id: string, memberId: string) => teams.get(id).eraseMember(String(memberId)))
 ipcMain.handle('team:role', (_e, id: string, memberId: string, role: string) =>
   teams.get(id).setRole(String(memberId), role === 'admin' ? 'admin' : 'member')
 )
@@ -1247,6 +1272,97 @@ ipcMain.handle('team:openBoard', async (_e, teamId: string) => {
   if (!/^https?:\/\//.test(url)) throw new Error('This team server has no web address.')
   await shell.openExternal(url)
 })
+ipcMain.handle('team:openHelp', async (_e, teamId: string) => {
+  const url = await teams.get(String(teamId)).helpUrl()
+  if (!/^https?:\/\//.test(url)) throw new Error('This team server has no web address.')
+  await shell.openExternal(url)
+})
+// Team help in the app. Approving takes this computer's own secret, encrypted by the system keychain (team/help.ts).
+const helpApprovals = new HelpApprovals(join(HOME, 'help-approvals.json'), safeStorage, {
+  keep: process.platform === 'darwin',
+  // Whoever starts the app this way can drive its windows, and so press Approve.
+  unsafe: () => (app.isPackaged && (app.commandLine.hasSwitch('remote-debugging-port') || app.commandLine.hasSwitch('remote-debugging-pipe')) ? 'AgentDeck was started with remote debugging, so approvals are off here. Quit it and open it normally.' : null)
+})
+const helpSource = (id: string) => {
+  const t = teams.get(String(id))
+  return { id: t.id, name: t.name, helpInApp: () => t.helpInApp(), helpUrl: () => t.helpUrl(), helpServer: () => t.helpServer(), helpCall: <T,>(path: string, approval: string | undefined, body?: unknown) => t.helpCall<T>(path, approval, body) }
+}
+ipcMain.handle('help:list', () => helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals))
+ipcMain.handle('help:do', (_e, teamId: string, action: HelpAction, body: unknown) => helpDo(helpSource(teamId), helpApprovals, action, body))
+/** Opens the web page to switch approvals on, and returns the code it has to show. */
+ipcMain.handle('help:allow', async (_e, teamId: string) => {
+  const url = await teams.get(String(teamId)).helpUrl()
+  if (!/^https?:\/\//.test(url)) throw new Error('This team server has no web address.')
+  const { hash, code } = helpApprovals.offer(teams.get(String(teamId)).id, teams.get(String(teamId)).helpServer())
+  await shell.openExternal(`${url.replace(/#.*$/, '')}#${new URLSearchParams({ approve: hash, name: hostname() })}`)
+  return code
+})
+// Requests arrive as notifications, once per step, also across restarts.
+const helpSeenFile = join(HOME, 'help-seen.json')
+let helpSeen: Set<string>
+try {
+  helpSeen = new Set(JSON.parse(readFileSync(helpSeenFile, 'utf8')) as string[])
+} catch {
+  helpSeen = new Set()
+}
+async function tellAboutHelp(): Promise<void> {
+  // A helping session that was deleted leaves its token file behind.
+  const dir = join(HOME, 'help-sessions')
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (!sessions.list().some((s) => f.startsWith(`${s.id}.`) && !s.resolved)) rmSync(join(dir, f), { force: true })
+  const notes = helpNotes(await helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals), helpSeen)
+  if (!notes.length) return
+  for (const note of notes) notify(note)
+  writeFileSync(helpSeenFile, JSON.stringify([...helpSeen].slice(-500)), { mode: 0o600 })
+}
+setInterval(() => void tellAboutHelp().catch((e) => logError(LOGS, 'help', e)), 30_000).unref()
+
+// The helper's work runs in an ordinary session, on screen, so its person can watch, answer and stop it.
+sessions.helpMcpFile = async (s) => {
+  const team = teams.get(s.teamId)
+  const dir = join(HOME, 'help-sessions')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  // Named by the week and reused within it: the server holds only a person's newest tokens, and a new one at every
+  // restart would push out others.
+  const file = join(dir, `${s.id}.${Math.floor(Date.now() / (7 * 86_400_000))}.json`)
+  try {
+    readFileSync(file)
+    return file
+  } catch {
+    /* none yet */
+  }
+  const token = await team.agentToken()
+  if (!token) return null
+  writeFileSync(file, helpMcp((await team.helpUrl()).replace(/\/board(#.*)?$/, ''), token), { mode: 0o600 })
+  return file
+}
+// One at a time per request: starting takes a while, and a second click must not start a second agent.
+const helpStarting = new Map<string, Promise<{ session: string } | { pick: string }>>()
+ipcMain.handle('help:start', (_e, teamId: string, requestId: string, folder?: string) => {
+  const running = helpStarting.get(requestId) ?? startHelp(teamId, requestId, folder).finally(() => helpStarting.delete(requestId))
+  helpStarting.set(requestId, running)
+  return running
+})
+async function startHelp(teamId: string, requestId: string, folder?: string): Promise<{ session: string } | { pick: string }> {
+  const team = helpSource(teamId)
+  const running = sessions.list().find((s) => s.help?.request === requestId)
+  if (running) return { session: running.id }
+  const data = (await helpTeams([team], helpApprovals))[0]?.data
+  const item = data?.toHelp.find((r) => r.id === requestId)
+  if (item?.state !== 'approved') throw new Error('Approve it first: only approved help is started.')
+  let repo = ''
+  for (const path of folder ? [String(folder)] : [...sessions.list().map((s) => s.repo), ...projects.saved()]) {
+    if ((await repoKey(path).catch(() => '')) === item.repo) {
+      repo = path
+      break
+    }
+  }
+  if (!repo) {
+    if (folder) throw new Error(`That folder is not a clone of ${item.repo}.`)
+    return { pick: item.repo }
+  }
+  const s = await sessions.create({ repo, agent: 'claude', title: `Help for ${item.from}`, teamId: team.id, privateTitle: true }, { prompt: helpPrompt(item.id), help: { request: item.id, from: item.from } })
+  return { session: s.id }
+}
 ipcMain.handle('team:releaseTicket', (_e, teamId: string, ticket: string) => teams.get(String(teamId)).releaseTicket(String(ticket)))
 ipcMain.handle('sessions:learnings', (_e, id: string) => sessions.learnings(id))
 ipcMain.handle('sessions:sendNews', (_e, id: string) => sessions.sendNews(id))
@@ -1414,7 +1530,7 @@ function refreshMenu(force = false): void {
       return cur ? sessionItems(cur, menuState(cur), sessionActions(cur), true) : null
     },
     sessionCount: () => sessions.list().length,
-    checkForUpdates: () => (command({ type: 'settings', tab: 'general' }), void updates?.check()),
+    checkForUpdates: () => (command({ type: 'settings', tab: 'updates' }), void updates?.check()),
     openLogs,
     copyDiagnostics: () => void diagnostics().then((text) => clipboard.writeText(text))
   })
@@ -1505,13 +1621,13 @@ app.whenReady().then(() => {
   updates = new Updates((s, prev) => {
     send('updates:status', s)
     if (s.state === 'ready' && prev.state !== 'ready')
-      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings' } })
+      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings', tab: 'updates' } })
     if (s.state === 'available' && prev.state !== 'available')
       notify({
         kind: 'update',
         title: `AgentDeck ${s.version} is out`,
         body: s.mode === 'auto' ? 'Update when you are ready: Settings → Updates.' : 'Download it from the release page (Settings → Updates).',
-        command: { type: 'settings' }
+        command: { type: 'settings', tab: 'updates' }
       })
   })
   void updates.setAuto(settings.autoUpdate)

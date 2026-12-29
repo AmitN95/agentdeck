@@ -18,7 +18,7 @@ it('asks the chosen teammate, and is not offered without a pull request or a tea
   expect(await screen.findByRole('status')).toHaveProperty('textContent', 'Asked Omer.')
   expect(askReview).toHaveBeenCalledWith('a', 'u2')
   cleanup()
-  for (const s of [{ ...session, pr: undefined }, { ...session, teamId: 'personal' }, { ...session, hidden: true }]) expect(render(<AskReview session={s} />).container.textContent).toBe('')
+  for (const s of [{ ...session, pr: undefined }, { ...session, pr: 'https://github.com/a/b/compare/main...x?expand=1' }, { ...session, teamId: 'personal' }, { ...session, hidden: true }]) expect(render(<AskReview session={s} />).container.textContent).toBe('')
 })
 
 it('lists what was asked of you and drops what is done', async () => {

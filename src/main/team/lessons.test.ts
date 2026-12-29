@@ -34,7 +34,7 @@ describe('LessonsService', () => {
     expect(cfg.args[0]).toBe(join(home, 'mcp', 'lessons-mcp.js'))
     expect(readFileSync(cfg.args[0], 'utf8')).toBe('console.log("server")')
     const line = agentCommand('claude', '/bin/claude', false, home, 'do it', undefined, e).replace(/^& /, '')
-    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt ".*save_lesson.*" 'do it'$/)
+    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt '.*save_lesson.*' 'do it'$/)
     expect((await make().extras({ ...who, agent: 'ollama' }))!.flags).toContain('--mcp-config')
   })
 

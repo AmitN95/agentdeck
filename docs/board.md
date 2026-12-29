@@ -4,7 +4,7 @@ A self-hosted team server (Docker, Google Cloud, AWS, Railway) serves a board in
 update the server, then choose **Team → Open team board** in AgentDeck. Anyone with a member token or invite code can also
 open `<server>/board` and paste it. Supabase teams don't have the board.
 
-The same page is the team's console, with **Lessons**, **People**, **Tokens** and **Connect** beside the board: see
+The same page is the team's console, with **Lessons**, **People**, **Tokens**, **Settings** (admins only) and **Connect** beside the board: see
 [Run a team this way](connect.md#run-a-team-this-way-admin).
 
 ## What it shows
@@ -21,6 +21,8 @@ A live session also shows its model, when known.
 
 Only sessions started from a ticket (Linear or GitHub issue) and shared with the team appear. It shows no titles, branch
 names, prompts, replies or code.
+
+A session’s pull request and token counts are taken only from the person whose app is listing that session.
 
 Pull request state comes from each person's AgentDeck, which reads it with their `gh`. It updates while their app runs.
 
@@ -52,4 +54,4 @@ a network you trust, as for the app itself.
 
 ## For other tools
 
-`GET /v1/board` returns what the page shows. [`GET /v1/events`](events.md) is the history.
+`GET /v1/board` returns what the page shows. [`GET /v1/events`](events.md) is the history. A server can be set to [delete older history](hosting.md#activity-history); what the board shows (the last 30 days) is never affected.

@@ -1,3 +1,4 @@
+import type { Decision } from '../../shared/types'
 import { cleanTags, oneLine, type NoteType } from './note'
 import { tokens } from './search'
 import type { Context, Vault } from './vault'
@@ -64,6 +65,8 @@ export async function importItems(vault: Vault, items: Item[], seen: Set<string>
       continue
     }
     if (!it.title) continue
+    // A long history takes a while: let the app answer in between.
+    await new Promise((r) => setImmediate(r))
     const ctx: Context = {
       project: oneLine(it.project),
       author: oneLine(it.author),
@@ -98,6 +101,25 @@ export function lessonItems(team: string, lessons: LessonLike[]): Item[] {
     team,
     created: l.createdAt
   }))
+}
+
+/** Project decisions from the history → notes (type decision). The history's other entries are about lessons. */
+export function decisionItems(team: string, history: Pick<Decision, 'kind' | 'subject' | 'repo' | 'text' | 'actor' | 'agent' | 'session' | 'at'>[]): Item[] {
+  return history.filter((d) => d.kind === 'decision' && !d.text.startsWith('Erased by ')).map((d) => {
+    const [first, ...rest] = d.text.trim().split('\n')
+    return {
+      source: `agentdeck-decision:${d.subject}`,
+      title: lessonTitle(first),
+      body: rest.join('\n').trim() || first,
+      type: 'decision' as const,
+      project: d.repo,
+      author: d.actor,
+      agent: d.agent ?? '',
+      session: d.session ?? '',
+      team,
+      created: d.at
+    }
+  })
 }
 
 export const importLessons = (vault: Vault, team: string, lessons: LessonLike[], seen: Set<string>) => importItems(vault, lessonItems(team, lessons), seen)

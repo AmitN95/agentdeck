@@ -285,6 +285,14 @@ describe('team list', () => {
 
 describe('team screen: the board', () => {
   beforeEach(() => void (at = 'now'))
+  it('opens the team’s Help page', async () => {
+    const openHelp = vi.fn(() => Promise.reject(new Error('no web address')))
+    open({ info: { ...info('member'), features: ['claims', 'help'] }, api: { openHelp } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team Help' }))
+    expect(openHelp).toHaveBeenCalled()
+    expect((await screen.findByRole('alert')).textContent).toContain('no web address')
+  })
+
   it('opens it, and shares token counts only when asked', async () => {
     const openBoard = vi.fn(() => Promise.reject(new Error('no web address')))
     const setSettings = vi.fn(() => Promise.resolve({}))
@@ -295,5 +303,43 @@ describe('team screen: the board', () => {
     expect(setSettings).toHaveBeenCalledWith({ shareTokens: true })
     await userEvent.click(screen.getByRole('button', { name: 'Open team board' }))
     expect((await screen.findByRole('alert')).textContent).toContain('no web address')
+  })
+})
+
+describe('joining by invite code', () => {
+  const code = (u: string, ssh?: string) => `adk1_${btoa(JSON.stringify({ u, t: 'x', k: 'selfhosted', n: 'A', ...(ssh && { s: { host: ssh } }) }))}`
+
+  it('says where the code leads before you join, and when the way there is not encrypted', async () => {
+    stubApi({ teams: vi.fn(() => Promise.resolve(view)) })
+    const user = userEvent.setup()
+    render(<TeamDialog onClose={() => {}} />)
+    await user.click(await screen.findByRole('button', { name: /Add a team/ }))
+    await user.click(await screen.findByRole('button', { name: /Join a team/ }))
+    const box = screen.getByLabelText('Invite code')
+    await user.type(box, code('http://teams.example.com:8787'))
+    expect(screen.getByText(/Connects to teams\.example\.com:8787\..*plain HTTP/)).toBeTruthy()
+    await user.clear(box)
+    await user.type(box, code('https://teams.example.com'))
+    expect(screen.getByText('Connects to teams.example.com.')).toBeTruthy()
+    await user.clear(box)
+    await user.type(box, code('http://127.0.0.1:8787', 'studio.local'))
+    expect(screen.getByText('Connects over SSH to studio.local.')).toBeTruthy()
+  })
+})
+
+describe('team screen: a removed member’s data', () => {
+  beforeEach(() => void (at = 'people'))
+
+  it('is erased only on request, after saying what goes and what stays', async () => {
+    const eraseMember = vi.fn(() => Promise.resolve())
+    open({ info: { ...info('admin'), features: ['erase'] }, members: [member('Dana', 'member', true)], api: { eraseMember } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Erase data…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase data…' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Erase Dana’s data?' })
+    expect(within(dialog).getByText(/Their name stays on lessons/)).toBeTruthy()
+    expect(eraseMember).not.toHaveBeenCalled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Erase data' }))
+    expect(eraseMember).toHaveBeenCalledWith('t1', 'id-Dana')
   })
 })

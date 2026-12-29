@@ -48,8 +48,7 @@ export const TOOLS = [
         type: { type: 'string', enum: [...AGENT_TYPES], default: 'lesson' },
         tags: { type: 'array', items: { type: 'string' }, maxItems: 8, description: 'Topics, lowercase: postgres, ci, auth.' },
         related: { type: 'array', items: { type: 'string' }, description: 'Names of notes this builds on (related notes are also found automatically).' },
-        supersedes: { type: 'string', description: 'The name of a note this one replaces.' },
-        project: { type: 'string', description: 'Only to write about another project, or "general" for none. Defaults to the current project.' }
+        supersedes: { type: 'string', description: 'The name of a note of this project that this one replaces.' }
       },
       ['title', 'body']
     ),

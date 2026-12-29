@@ -41,7 +41,7 @@ export function KnowledgeSection({ settings, set }: { settings: Settings; set: (
         <span className="setting-text">
           <span className="setting-label">Obsidian vault</span>
           <span className="setting-hint">
-            Agents write fixes, gotchas and decisions here as plain Markdown notes, and team lessons become notes too. Read, search and edit them in Obsidian with no agent at all. Off until you choose a folder; AgentDeck only touches its own AgentDeck folder.
+            Agents write fixes, gotchas and decisions here as plain Markdown notes, and your teams' lessons and decisions become notes too, past ones included. Read, search and edit them in Obsidian with no agent at all. Off until you choose a folder; AgentDeck only touches its own AgentDeck folder.
           </span>
           <span className="setting-hint path">{settings.knowledgeDir || 'Not set'}</span>
           {status?.enabled && !status.problem && (

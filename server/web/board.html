@@ -12,22 +12,31 @@
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
-    <p class="muted">Paste your invite code (admins: the admin code).<br>No code yet? <a href="connect">How to connect</a>.</p>
+    <p class="muted">Paste your invite code (admins: the admin code).<br><span data-invites>No code yet? <a href="connect">How to connect</a>.</span></p>
+    <p id="signin-app" role="status" hidden><strong>The AgentDeck app asks to approve for you.</strong> Sign in to see its code.</p>
     <label for="code" class="sr">Invite code or token</label>
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
-    <p id="signin-error" class="error" role="alert" hidden></p>
+    <button type="button" id="passkey-signin" hidden>Sign in with a passkey</button>
+        <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
 
   <div id="app" class="app" hidden>
     <aside class="sidebar glass">
       <div class="brand"><img src="mark.svg" alt="" width="44" height="44"><span><strong>AgentDeck</strong><small id="team"></small></span></div>
+      <select id="team-switch" class="team-switch" aria-label="Team" hidden></select>
       <nav class="nav" aria-label="View">
         <button type="button" class="repo" data-view="board" aria-pressed="true"></button>
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="help" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
-        <button type="button" class="repo" data-view="connect" aria-pressed="false"></button>
+        <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="account" aria-pressed="false" hidden></button>
+        <p class="group-title" id="server-title" hidden>All teams</p>
+        <button type="button" class="repo" data-view="teams" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="server" aria-pressed="false" hidden></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>
@@ -47,6 +56,7 @@
     <main class="content glass">
       <header class="page">
         <div>
+          <p id="crumb" class="crumb"></p>
           <h1 id="title">Board</h1>
           <p id="subtitle" class="muted"></p>
         </div>
@@ -56,6 +66,14 @@
 
       <section id="view-board">
         <div id="tiles" class="tiles"></div>
+        <div class="toolbar">
+          <div id="people-filter" class="faces" role="group" aria-label="Show one person’s work"></div>
+          <div class="tabs" role="group" aria-label="Layout">
+            <button type="button" data-layout="board" aria-pressed="true">Board</button>
+            <button type="button" data-layout="list" aria-pressed="false">List</button>
+          </div>
+        </div>
+        <div id="list" class="panel" hidden></div>
         <div id="columns" class="columns"></div>
         <div id="empty" class="empty" hidden></div>
       </section>
@@ -64,8 +82,93 @@
         <div class="tabs" role="group" aria-label="Which lessons">
           <button type="button" data-kind="suggested" aria-pressed="true">Waiting for review</button>
           <button type="button" data-kind="approved" aria-pressed="false">Approved</button>
+          <button type="button" data-kind="rejected" aria-pressed="false" hidden>Rejected</button>
         </div>
         <div id="lessons" class="stack"></div>
+      </section>
+
+      <section id="view-help" class="stack" hidden>
+        <div class="panel help-bar"><span id="help-status"></span><button type="button" id="help-change">Change in My account</button></div>
+        <div id="help-new" class="panel" hidden></div>
+        <div id="help-mine"></div>
+      </section>
+
+      <section id="view-teams" class="stack" hidden>
+        <div id="team-cards" class="tiles"></div>
+        <div id="all-columns" class="columns"></div>
+      </section>
+
+      <section id="view-account" class="stack" hidden>
+        <section id="app-ask" class="panel" hidden>
+          <h2>Let the AgentDeck app approve for you?</h2>
+          <p>Allow only if you just pressed “Allow approvals” in AgentDeck and it shows this code:</p>
+          <p class="pair-code" id="app-code"></p>
+          <p class="muted">The app on <strong id="app-name"></strong> will be able to approve, offer and change your help settings as you.</p>
+          <div class="save"><button type="button" class="primary" id="app-yes">Allow</button><button type="button" id="app-no">Not me</button></div>
+        </section>
+        <form id="help-settings" class="panel">
+          <h2>Helping teammates</h2>
+          <label for="help-add" class="muted">What your agent can help with</label>
+          <div id="help-chips" class="chips"></div>
+          <div class="row"><input id="help-add" autocomplete="off" maxlength="40" placeholder="Type one, e.g. figma, and press Enter"><button type="button" id="help-add-button">Add</button></div>
+          <p class="muted">With none listed or offered, nobody can ask you. Changes save as you make them.</p>
+          <div id="help-reported" aria-label="Reported by your agent"></div>
+          <fieldset class="choice"><legend class="muted">Who can ask you</legend>
+            <label><input type="radio" name="help-who" id="help-everyone" value="everyone" checked><span>Everyone in this team</span></label>
+            <label><input type="radio" name="help-who" id="help-some" value="some"><span>Only people I choose</span></label>
+          </fieldset>
+          <fieldset id="help-askers" class="chips" aria-label="People who can ask you" hidden></fieldset>
+          <label class="setting check"><input id="help-reads" type="checkbox"><span>Let my agent read a request before I approve it<small class="muted">So it can say how confident it is.</small></span></label>
+          <label class="setting check"><input id="help-prompts" type="checkbox"><span>Ask me to approve inside my assistant’s app<small class="muted">Anything that can read that app’s sign-in could answer for me.</small></span></label>
+          <div class="save"><span id="help-saved" class="muted" role="status"></span></div>
+        </form>
+ <section id="notify-panel" class="panel">
+          <h2>Notifications in Claude Code</h2>
+          <p class="muted">A small hook on your computer checks the server every 20 seconds and wakes an open session when a teammate needs you. It needs Node.</p>
+          <p id="notify-state" class="muted"></p>
+          <div id="notify-new" hidden>
+            <p class="muted">Run this, then paste the token when it asks:</p>
+            <div class="copy tall"><code id="notify-command"></code><button type="button" data-copy="notify-command">Copy</button></div>
+            <p class="muted">The token, shown once:</p>
+            <div class="copy"><code id="notify-token"></code><button type="button" data-copy="notify-token">Copy</button></div>
+          </div>
+          <div class="save"><button type="button" id="notify-on">Get a token</button><button type="button" id="notify-off" hidden>Turn off</button></div>
+        </section>
+        <section id="apps-panel" class="panel" hidden>
+          <h2>Apps that can approve</h2>
+          <div id="apps"></div>
+        </section>
+        <section id="passkeys-panel" class="panel" hidden>
+          <h2>Passkeys</h2>
+          <p class="muted">Sign in to this page with Touch ID, your phone or a security key, with no invite code.</p>
+          <div id="passkeys"></div>
+          <div class="save"><button type="button" id="add-passkey">Add a passkey</button><span id="passkey-added" class="muted" role="status"></span></div>
+        </section>
+      </section>
+
+      <section id="view-server" class="stack" hidden>
+        <p id="server-error" class="error" role="alert" hidden></p>
+        <section id="teams-panel" class="panel" hidden>
+          <h2>Teams on this server</h2>
+          <p class="muted">Each team has its own people, lessons, board and settings. Open one to manage it, or choose it at the top of the sidebar.</p>
+          <div id="teams"></div>
+          <form id="add-team" class="row">
+            <label for="team-name" class="sr">Team name</label><input id="team-name" autocomplete="off" maxlength="200" required placeholder="Team name">
+            <label for="team-slug" class="sr">Address</label><input id="team-slug" autocomplete="off" maxlength="31" required pattern="[a-z][a-z0-9\-]{1,30}" title="2 to 31 lower case letters, digits and dashes, starting with a letter" placeholder="address, e.g. platform">
+            <button type="submit">Add team</button>
+          </form>
+        </section>
+        <form id="server-settings" class="panel" hidden>
+          <h2>For every team</h2>
+          <p class="muted">A team’s admins can change their own limits, up to the maximum. Where they have not, the standard value applies. Empty a box for the built-in one.</p>
+          <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
+          <div class="setting pair"><span>Lessons a person can add a minute</span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
+          <div class="setting pair"><span>Lessons a person can add a day</span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
+          <div class="setting pair"><span>Suggestions waiting for review</span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
+          <div class="setting pair"><span>Days of activity history</span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
+          <p id="server-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-server">Save for every team</button><span id="server-saved" class="muted" role="status"></span></div>
+        </form>
       </section>
 
       <section id="view-people" class="stack" hidden>
@@ -104,6 +207,45 @@
       </section>
       </section>
 
+      <section id="view-settings" hidden>
+        <p id="settings-error" class="error" role="alert" hidden></p>
+        <p id="settings-loading" class="note">Loading…</p>
+        <div id="settings-panels" class="stack" hidden>
+        <section class="panel">
+          <h2>Repositories</h2>
+          <p id="repo-note" class="muted"></p>
+          <div id="repo-rules"></div>
+          <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/*"><button type="submit">Accept</button></form>
+        </section>
+        <section class="panel">
+          <h2>Approving lessons</h2>
+          <p id="review-note" class="muted"></p>
+          <label class="setting"><span>Who approves suggested lessons</span>
+            <select id="review-by"><option value="admin">Only admins and the creator</option><option value="members">Every member</option></select></label>
+          <label class="setting check"><input id="second-person" type="checkbox"><span>A lesson a person saves also waits, and somebody else approves it</span></label>
+          <label class="setting"><span>Emails, phone and ID numbers in shared text</span>
+            <select id="personal-data"><option value="warn">Warn, and save it</option><option value="block">Refuse it</option><option value="off">Do not check</option></select>
+          </label>
+        </section>
+        <form id="limits" class="panel">
+          <h2>Limits</h2>
+          <p class="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
+          <label class="setting"><span>Lessons a person can add a minute</span><input name="lessonsPerMinute" type="number" min="1"></label>
+          <label class="setting"><span>Lessons a person can add a day</span><input name="lessonsPerDay" type="number" min="1"></label>
+          <label class="setting"><span>Suggestions a person can have waiting for review</span><input name="suggestionsWaiting" type="number" min="1"></label>
+          <label class="setting"><span>Days of activity history to keep</span><input name="historyDays" type="number" placeholder="All"></label>
+          <p id="history-note" class="muted"></p>
+          <p id="history-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-limits">Save limits</button><span id="limits-saved" class="muted" role="status"></span></div>
+        </form>
+        <section class="panel">
+          <h2>Token savers</h2>
+          <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions.</p>
+          <div id="savers"></div>
+        </section>
+        </div>
+      </section>
+
       <section id="view-tokens" hidden>
         <p id="rule" class="note"></p>
         <div id="totals" class="totals"></div>
@@ -124,6 +266,7 @@
     <ol id="events" class="timeline"></ol>
   </dialog>
 
+  <script src="passkey.js"></script>
   <script src="board.js"></script>
   <script src="connect.js"></script>
 </body>

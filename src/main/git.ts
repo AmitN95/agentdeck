@@ -86,6 +86,8 @@ export async function unsaved(path: string, base: string): Promise<{ files: numb
 export function gitInput(cwd: string, args: string[], input: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+    // git may exit before it reads: its own error says why, and the broken pipe must not end the app.
+    child.stdin!.on('error', () => {})
     child.stdin!.end(input)
   })
 }

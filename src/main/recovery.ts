@@ -36,7 +36,7 @@ export interface LostSession {
 const KEEP = 100
 
 /** What a session is beyond its files, kept in the worktree's own git folder (outside the working tree). */
-export type SessionNote = Pick<Session, 'title' | 'agent' | 'baseBranch' | 'teamId' | 'hidden' | 'privateTitle' | 'borrowed' | 'model' | 'profile'>
+export type SessionNote = Pick<Session, 'title' | 'agent' | 'baseBranch' | 'teamId' | 'hidden' | 'privateTitle' | 'borrowed' | 'model' | 'profile' | 'help'>
 
 const noteFile = (worktree: string): string | null => {
   try {
@@ -51,9 +51,9 @@ const noteFile = (worktree: string): string | null => {
 export function noteSession(s: Session): void {
   const file = noteFile(s.worktree)
   if (!file) return
-  const { title, agent, baseBranch, teamId, hidden, privateTitle, borrowed, model, profile } = s
+  const { title, agent, baseBranch, teamId, hidden, privateTitle, borrowed, model, profile, help } = s
   try {
-    writeFileSync(file, JSON.stringify({ title, agent, baseBranch, teamId, hidden, privateTitle, borrowed, model, profile }))
+    writeFileSync(file, JSON.stringify({ title, agent, baseBranch, teamId, hidden, privateTitle, borrowed, model, profile, help }))
   } catch {
     /* the worktree is going away */
   }
@@ -61,6 +61,9 @@ export function noteSession(s: Session): void {
 
 const isProfile = (v: unknown): v is { id: string; name: string } =>
   !!v && typeof v === 'object' && /^[A-Za-z0-9-]{1,64}$/.test(String((v as { id?: unknown }).id)) && typeof (v as { name?: unknown }).name === 'string'
+
+const isHelp = (v: unknown): v is { request: string; from: string } =>
+  !!v && typeof v === 'object' && /^[\w-]{1,64}$/.test(String((v as { request?: unknown }).request)) && typeof (v as { from?: unknown }).from === 'string'
 
 /** The note, checked: anything running in the worktree could have written it. */
 function readNote(worktree: string): Partial<SessionNote> {
@@ -81,7 +84,8 @@ function readNote(worktree: string): Partial<SessionNote> {
     ...(typeof n.hidden === 'boolean' && { hidden: n.hidden }),
     privateTitle: n.privateTitle === true,
     borrowed: n.borrowed === true,
-    ...(isProfile(n.profile) && { profile: { id: n.profile.id, name: n.profile.name.slice(0, 60) } })
+    ...(isProfile(n.profile) && { profile: { id: n.profile.id, name: n.profile.name.slice(0, 60) } }),
+    ...(isHelp(n.help) && { help: { request: n.help.request, from: n.help.from.slice(0, 60) } })
   }
 }
 const list = (home: string) => join(home, 'archived.json')

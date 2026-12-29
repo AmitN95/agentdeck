@@ -96,6 +96,21 @@ afterEach(() => {
 })
 
 describe('signing in', () => {
+  it('keeps a sign-in of its own for each team on the same host', async () => {
+    sessionStorage.setItem('board', 'adb_first')
+    history.replaceState(null, '', '/t/mobile/board')
+    new Function(web('board.js'))()
+    await settle()
+    // Nothing of the first team's is sent to this one, or lost.
+    expect(asked.join(' ')).not.toContain('adb_first')
+    expect(sessionStorage.getItem('board')).toBe('adb_first')
+    history.replaceState(null, '', '/t/mobile/board#code=adl_once')
+    new Function(web('board.js'))()
+    await settle()
+    expect(sessionStorage.getItem('mobile:board')).toBe('adb_session')
+    expect(sessionStorage.getItem('board')).toBe('adb_first')
+  })
+
   it('uses the one-time code from the app and removes it from the address', async () => {
     await open()
     expect(asked).toEqual(['v1/board/session Bearer adl_once', 'v1/board Bearer adb_session'])
@@ -399,5 +414,398 @@ describe('the console, signed in with a code', () => {
     await click(document.querySelector<HTMLElement>('[data-view="lessons"]')!)
     expect($('lessons').textContent).toContain('Run the seed first')
     expect(button('#lessons', 'Approve')).toBeUndefined()
+  })
+})
+
+describe('the Connect tab', () => {
+  const tab = () => document.querySelector<HTMLButtonElement>('[data-view="connect"]')!
+
+  it('is there, except where the host decides who is in the team', async () => {
+    await open()
+    expect(tab().hidden).toBe(false)
+    document.body.innerHTML = web('board.html').split('<body>')[1].split('<script')[0]
+    sessionStorage.clear()
+    server.board = { ...structuredClone(BOARD), hostMembers: true }
+    await open()
+    expect(tab().hidden).toBe(true)
+  })
+
+  it('is not linked from the sign-in page of a server whose host decides', async () => {
+    // @ts-expect-error: the server is plain JavaScript
+    const { teamServer } = await import('../../../server/core.mjs')
+    const pages = { '/board': { type: 'text/html', text: web('board.html') } }
+    const served = async (hostMembers: boolean): Promise<string> => (await (teamServer({ pool: {}, pages, hostMembers }).fetch(new Request('https://team.test/board')) as Promise<Response>)).text()
+    expect(await served(false)).toContain('href="connect"')
+    expect(await served(true)).not.toContain('href="connect"')
+    expect(await served(true)).toContain('data-host-members')
+  })
+
+  it('asks for no invite or admin code where the host decides, and a token opens the board', async () => {
+    document.body.dataset.hostMembers = ''
+    server.fail['v1/web/session'] = 404
+    await open('')
+    const gate = document.querySelector('#signin')!
+    expect(gate.textContent).not.toMatch(/invite|admin code|How to connect/i)
+    expect($('code').getAttribute('placeholder')).toBe('Token')
+    ;($('code') as HTMLInputElement).value = 'host-token'
+    gate.dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    expect($('app').hidden).toBe(false)
+    delete document.body.dataset.hostMembers
+  })
+})
+
+describe('a host that signs browsers in', () => {
+  afterEach(() => delete document.body.dataset.browserSignin)
+
+  it('needs no code: it signs in by itself, stays out after Sign out, and back in with one press', async () => {
+    document.body.dataset.browserSignin = ''
+    server.more = { 'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' }, 'v1/whoami': { role: 'member' }, 'v1/learnings': [] }
+    await open('')
+    await settle()
+    expect($('app').hidden).toBe(false)
+    $('out').click()
+    await settle()
+    expect($('signin').hidden).toBe(false)
+    expect($('code').hidden).toBe(true)
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await settle()
+    expect($('app').hidden).toBe(false)
+  })
+
+  it('says where to sign in when the host does not know the browser', async () => {
+    document.body.dataset.browserSignin = ''
+    server.fail['v1/web/session'] = 401
+    await open('')
+    await settle()
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await settle()
+    expect($('signin-error').textContent).toContain('in this browser first')
+  })
+})
+
+describe('the Settings tab', () => {
+  const LIMITS = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
+  const tab = () => document.querySelector<HTMLButtonElement>('[data-view="settings"]')!
+  const field = (name: string) => document.querySelector<HTMLInputElement>(`#limits [name="${name}"]`)!
+  const enter = (name: string, value: string): void => {
+    field(name).value = value
+    field(name).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const fire = async (id: string, event = 'change'): Promise<void> => {
+    $(id).dispatchEvent(new Event(event, { cancelable: true }))
+    await settle()
+    await settle()
+  }
+  const posted = () => sent.filter((c) => c.method === 'POST' && !c.path.includes('session')).map((c) => [c.path, c.body])
+  const signIn = async (who: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<void> => {
+    server.more = {
+      'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' },
+      'v1/whoami': who,
+      'v1/learnings': [],
+      'v1/repos': { rules: ['github.com/acme/app', 'github.com/acme/*'] },
+      'v1/repos/remove': { rules: [] },
+      'v1/savers': { savers: ['github', 'later'] },
+      'v1/settings/limits': LIMITS,
+      'v1/settings/review': { ok: true },
+      ...more
+    }
+    await open('')
+    type('code', 'inv_abc')
+    await fire('signin', 'submit')
+  }
+  const show = async (): Promise<void> => {
+    tab().click()
+    await settle()
+    await settle()
+  }
+  const creator = { role: 'admin', owner: true, reviewBy: 'admin', secondPerson: false }
+
+  it('is not there for a member', async () => {
+    await signIn({ role: 'member', reviewBy: 'members' })
+    expect(tab().hidden).toBe(true)
+  })
+
+  it('shows what is in force, with All for history that is never deleted', async () => {
+    await signIn(creator)
+    expect(tab().hidden).toBe(false)
+    await show()
+    expect(all('#repo-rules .member').map((r) => r.textContent)).toEqual(['github.com/acme/appRemove', 'github.com/acme/*every repository of this ownerRemove'])
+    expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+    expect(field('lessonsPerDay').value).toBe('1000')
+    expect(field('historyDays').placeholder).toBe('All')
+    expect($<HTMLButtonElement>('save-limits').disabled).toBe(true)
+    expect(all('#savers label').map((l) => [l.textContent, l.querySelector('input')!.checked])).toEqual([
+      ['GitHub pull requests', true],
+      ['Files and context', false],
+      ['Linear issues', false],
+      ['later', true]
+    ])
+  })
+
+  it('sends each change to the server', async () => {
+    await signIn(creator)
+    await show()
+    $<HTMLInputElement>('repo-pattern').value = ' gitlab.com/acme/* '
+    await fire('add-repo', 'submit')
+    expect($<HTMLInputElement>('repo-pattern').value).toBe('')
+    all('#repo-rules button')[0].click()
+    await settle()
+    $<HTMLSelectElement>('review-by').value = 'members'
+    await fire('review-by')
+    $<HTMLInputElement>('second-person').checked = true
+    await fire('second-person')
+    all('#savers input')[1].click()
+    await settle()
+    expect(posted()).toEqual([
+      ['v1/repos', { pattern: 'gitlab.com/acme/*' }],
+      ['v1/repos/remove', { pattern: 'github.com/acme/app' }],
+      ['v1/settings/review', { reviewBy: 'members' }],
+      ['v1/settings/review', { secondPerson: true }],
+      ['v1/savers', { id: 'files', on: true }]
+    ])
+  })
+
+  it('asks before the last repository rule goes', async () => {
+    await signIn(creator, { 'v1/repos': { rules: ['github.com/acme/app'] } })
+    await show()
+    const remove = all('#repo-rules button')[0]
+    remove.click()
+    await settle()
+    expect(remove.textContent).toBe('Accept any repository?')
+    expect(posted()).toEqual([])
+  })
+
+  it('saves only what changed, and warns only before a number of days that can be saved', async () => {
+    await signIn(creator)
+    await show()
+    enter('historyDays', '5')
+    expect($('history-warning').hidden).toBe(true)
+    enter('historyDays', '90')
+    enter('lessonsPerMinute', '')
+    expect($('history-warning').textContent).toContain('older than 90 days will be deleted')
+    expect($('save-limits').textContent).toBe('Save and delete older activity')
+    await fire('limits', 'submit')
+    expect($('save-limits').textContent).toBe('Delete older activity: sure?')
+    expect(posted()).toEqual([])
+    await fire('limits', 'submit')
+    expect(posted()).toEqual([['v1/settings/limits', { lessonsPerMinute: null, historyDays: 90 }]])
+    expect($('limits-saved').textContent).toBe('Saved.')
+  })
+
+  it('does not warn past what the host keeps, and leaves the days to the creator', async () => {
+    await signIn({ role: 'admin', owner: false, reviewBy: 'members' }, { 'v1/settings/limits': { ...LIMITS, historyDays: 60, hostHistoryDays: 90 } })
+    await show()
+    expect(field('historyDays').disabled).toBe(true)
+    expect($<HTMLSelectElement>('review-by').disabled).toBe(true)
+    expect($<HTMLInputElement>('second-person').disabled).toBe(true)
+    expect($('history-note').textContent).toContain('at most 90 days')
+    expect($('history-note').textContent).toContain('Only the team’s creator')
+  })
+
+  it('says why a change was refused, keeps what was typed, and still says it after the board refreshes', async () => {
+    await signIn(creator)
+    await show()
+    server.fail['v1/settings/limits'] = 400
+    enter('lessonsPerDay', '7')
+    await fire('limits', 'submit')
+    expect($('settings-error').textContent).toBe('no')
+    await tick()
+    expect($('settings-error').hidden).toBe(false)
+    expect(field('lessonsPerDay').value).toBe('7')
+    server.fail = { 'v1/settings/review': 403 }
+    $<HTMLSelectElement>('review-by').value = 'members'
+    await fire('review-by')
+    expect($('settings-error').textContent).toBe('no')
+    expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+  })
+
+  it('keeps typed limits and the same boxes through another change', async () => {
+    await signIn(creator)
+    await show()
+    enter('lessonsPerDay', '50')
+    const box = all('#savers input')[1]
+    box.click()
+    await settle()
+    await settle()
+    expect(field('lessonsPerDay').value).toBe('50')
+    expect($<HTMLButtonElement>('save-limits').disabled).toBe(false)
+    expect(all('#savers input')[1]).toBe(box)
+  })
+
+  it('follows a limit somebody else changed, so saving does not undo it', async () => {
+    await signIn(creator)
+    await show()
+    enter('lessonsPerMinute', '10')
+    server.more['v1/settings/limits'] = { ...LIMITS, limits: { ...LIMITS.limits, lessonsPerDay: 500 }, historyDays: 60 }
+    all('#savers input')[1].click()
+    await settle()
+    await settle()
+    expect(field('lessonsPerDay').value).toBe('500')
+    expect(field('historyDays').value).toBe('60')
+    expect(field('lessonsPerMinute').value).toBe('10')
+    await fire('limits', 'submit')
+    expect(posted().at(-1)).toEqual(['v1/settings/limits', { lessonsPerMinute: 10 }])
+  })
+
+  it('warns when emptying the days box falls back to a shorter server standard', async () => {
+    await signIn(creator, { 'v1/settings/limits': { ...LIMITS, historyDays: 365, standardHistoryDays: 90 } })
+    await show()
+    enter('historyDays', '')
+    expect(document.getElementById('history-warning')!.textContent).toContain('older than 90 days')
+  })
+
+  it('gives the server’s owner the teams on it and what applies to every one', async () => {
+    const SERVER = { teams: [{ slug: 'platform', name: 'Platform', closed: false, path: 't/platform' }, { slug: 'old', name: 'Old', closed: true, path: 't/old' }], defaults: { lessonsPerDay: 500 }, maximums: {}, most: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000, historyDays: 36500 } }
+    await signIn(creator, { 'v1/server': SERVER })
+    await show()
+    await settle()
+    const teams = document.getElementById('teams')!
+    expect(teams.textContent).toContain('Platform')
+    expect(teams.textContent).toContain('closed, its data is kept')
+    expect(teams.querySelector('a')!.getAttribute('href')).toBe('t/platform/board')
+    const [close, reopen] = [...teams.querySelectorAll('button')]
+    close.click()
+    await settle()
+    expect(close.textContent).toBe('Stop this team: sure?')
+    close.click()
+    await settle()
+    expect(reopen.textContent).toBe('Reopen')
+    teams.querySelectorAll('button')[1].click()
+    for (let i = 0; i < 6; i++) await settle()
+    const box = (name: string) => document.querySelector<HTMLInputElement>(`#server-settings [name="${name}"]`)!
+    const type = (name: string, value: string) => {
+      box(name).value = value
+      box(name).dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    expect(box('defaults.lessonsPerDay').value).toBe('500')
+    type('defaults.lessonsPerDay', '')
+    type('maximums.historyDays', '90')
+    await fire('server-settings', 'submit')
+    expect(posted().filter(([p]) => p === 'v1/server/settings')).toEqual([])
+    expect(document.getElementById('save-server')!.textContent).toBe('Delete older activity: sure?')
+    await fire('server-settings', 'submit')
+    ;(document.getElementById('team-name') as HTMLInputElement).value = 'Mobile'
+    ;(document.getElementById('team-slug') as HTMLInputElement).value = 'mobile'
+    await fire('add-team', 'submit')
+    expect(posted()).toEqual([
+      ['v1/server/teams/close', { slug: 'platform', closed: true }],
+      ['v1/server/teams/close', { slug: 'old', closed: false }],
+      ['v1/server/settings', { defaults: { lessonsPerDay: null }, maximums: { historyDays: 90 } }],
+      ['v1/server/teams', { slug: 'mobile', name: 'Mobile' }]
+    ])
+  })
+
+  it('goes nowhere for a team name the server would not have', async () => {
+    await signIn(creator)
+    const before = posted().length
+    const option = document.createElement('option')
+    option.value = '../../evil'
+    $('team-switch').append(option)
+    $<HTMLSelectElement>('team-switch').value = option.value
+    $('team-switch').dispatchEvent(new Event('change'))
+    await settle()
+    expect(posted()).toHaveLength(before)
+  })
+
+  it('lets the app approve only when you allow the code it shows', async () => {
+    const hash = 'ab12cd34'.repeat(8)
+    const HELP = { asked: [], toHelp: [], reported: [], apps: [{ id: 'x', name: 'Laptop', createdAt: new Date().toISOString() }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    server.more = { 'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' }, 'v1/whoami': { ...creator, features: ['help'] }, 'v1/help': HELP, 'v1/learnings': [], 'v1/repos': { rules: [] }, 'v1/savers': { savers: [] }, 'v1/settings/limits': LIMITS }
+    await open(`#approve=${hash}&name=Laptop`)
+    expect(document.getElementById('signin-app')!.hidden).toBe(false)
+    expect(location.hash).toContain('approve=')
+    type('code', 'inv_x')
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    for (let i = 0; i < 3; i++) await settle()
+    expect(document.getElementById('app-ask')!.hidden).toBe(false)
+    expect(document.getElementById('app-code')!.textContent).toBe('AB12-CD34-AB12-CD34')
+    expect(document.getElementById('apps')!.textContent).toContain('Laptop')
+    expect(sent.some((c) => c.path === 'v1/help/app')).toBe(false)
+    press('#app-yes')
+    await settle()
+    expect(sent.find((c) => c.path === 'v1/help/app')?.body).toEqual({ hash, name: 'Laptop' })
+  })
+
+  it('offers somebody who only reads nothing the server would refuse', async () => {
+    const HELP = { asked: [], toHelp: [], reported: [{ tag: 'aws', state: 'new', live: true }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { role: 'member', readOnly: true, features: ['help'] } })
+    press('[data-view="help"]')
+    for (let i = 0; i < 3; i++) await settle()
+    expect($('help-status').textContent).toBe('Your sign-in only reads, so you cannot ask for help or offer it.')
+    expect([$('help-change').hidden, $('help-new').hidden, $('help-settings').hidden, $('notify-panel').hidden]).toEqual([true, true, true, true])
+    expect(all('#help-mine button')).toHaveLength(0)
+  })
+
+  it('stops offering another helper once a request is answered', async () => {
+    const asked = (first: string) => [{ id: '1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), offers: [{ member_id: 'a', name: 'Noa', state: first }, { member_id: 'b', name: 'Omer', state: 'offered' }] }]
+    const HELP = { asked: asked('offered'), toHelp: [], reported: [], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    const asks = () => all('#help-mine button').filter((b) => b.textContent?.startsWith('Ask '))
+    expect(asks()).toHaveLength(2)
+    server.more['v1/help'] = { ...HELP, asked: asked('sent') }
+    press('[data-view="help"]')
+    for (let i = 0; i < 3; i++) await settle()
+    expect(asks()).toHaveLength(0)
+  })
+
+  it('asks everyone in the team unless you choose people, and takes capabilities one at a time', async () => {
+    const HELP = { asked: [], toHelp: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    expect($('help-status').textContent).toBe('You help with figma. Everyone in this team can ask.')
+    press('#help-change')
+    for (let i = 0; i < 4; i++) await settle()
+    expect($('view-account').hidden).toBe(false)
+    expect($('help-askers').hidden).toBe(true)
+    $<HTMLInputElement>('help-add').value = 'AWS, Product Spec'
+    press('#help-add-button')
+    // Saved as it is made, with no Save to remember.
+    await settle()
+    expect(posted().at(-1)).toEqual(['v1/help/settings', { capabilities: ['figma', 'aws', 'product-spec'], askers: null, reads: false, prompts: false }])
+    for (let i = 0; i < 3; i++) await settle()
+    press('#help-chips button')
+    await settle()
+    expect(posted().at(-1)![1]).toMatchObject({ capabilities: [] })
+    for (let i = 0; i < 3; i++) await settle()
+    $<HTMLInputElement>('help-some').checked = true
+    $('help-some').dispatchEvent(new Event('change'))
+    expect($('help-askers').hidden).toBe(false)
+    await settle()
+    expect($('help-saved').textContent).toBe('Pick at least one person.')
+    all('#help-askers input')[1].click()
+    await settle()
+    expect(posted().at(-1)![1]).toMatchObject({ askers: ['b'] })
+  })
+
+  it('does not show a change made offline as saved', async () => {
+    await signIn(creator)
+    await show()
+    server.fail = { 'v1/savers': 'offline', 'v1/whoami': 'offline' }
+    const box = all('#savers input')[1] as HTMLInputElement
+    box.click()
+    await settle()
+    await settle()
+    expect(box.checked).toBe(false)
+    expect($('settings-error').hidden).toBe(false)
+  })
+
+  it('shows nothing to change until the settings are read, and says why they could not be', async () => {
+    await signIn(creator)
+    server.fail['v1/repos'] = 500
+    await show()
+    expect($('settings-panels').hidden).toBe(true)
+    expect($('settings-loading').hidden).toBe(true)
+    expect($('settings-error').textContent).toBe('no')
+  })
+
+  it('names the token savers the app has', async () => {
+    const { SAVERS } = await import('../savers')
+    for (const saver of SAVERS) expect(web('board.js')).toContain(`${saver.id}: '${saver.title}'`)
   })
 })

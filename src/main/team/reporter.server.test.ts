@@ -14,11 +14,31 @@ const setup = (claims: unknown[] = []) => {
   const deps = { request, gitOf, dir: mkdtempSync(join(tmpdir(), 'agentdeck-report-')) }
   const calls = () => request.mock.calls.map(([url, init]) => ({ path: new URL(url).pathname, method: init.method, body: init.body && JSON.parse(init.body) }))
   // Asking for lessons is checked on its own, below.
-  const sent = () => calls().filter((c) => c.path !== '/v1/lessons/give')
+  const sent = () => calls().filter((c) => c.path !== '/v1/lessons/give' && c.path !== '/v1/repos')
   return { deps, request, sent, calls }
 }
 
 describe('the hook reporter', () => {
+  it('sends nothing about a repository the team does not accept', async () => {
+    for (const [rules, reported] of [[['github.com/acme/app'], 1], [['github.com/acme/*'], 1], [['github.com/other/*'], 0], [[], 1]] as const) {
+      const { deps, request, sent } = setup()
+      request.mockImplementation(async (url: string) => ({ ok: true, json: async () => (url.endsWith('/v1/repos') ? { rules } : {}) }))
+      await report(event('UserPromptSubmit'), env, deps)
+      await report(event('Stop'), env, deps)
+      expect(sent().filter((c) => c.path === '/v1/presence').length, String(rules)).toBe(reported * 2)
+    }
+  })
+
+  it('reports as before when the list cannot be read', async () => {
+    const { deps, request, sent } = setup()
+    request.mockImplementation(async (url: string) => {
+      if (url.endsWith('/v1/repos')) throw new Error('offline')
+      return { ok: true, json: async () => ({}) }
+    })
+    await report(event('UserPromptSubmit'), env, deps)
+    expect(sent()).toHaveLength(1)
+  })
+
   it('reports state and ticket, and never what was typed', async () => {
     const { deps, sent } = setup()
     await report(event('UserPromptSubmit'), env, deps)
@@ -213,7 +233,7 @@ describe('the team’s lessons', () => {
   it('are not asked for on an event whose answer the agent never reads', async () => {
     const { deps, calls } = server()
     await report(event('PostToolUse'), { ...env, AGENTDECK_TICKET: 'ENG-9' }, deps)
-    expect(calls().map((c) => c.path)).toEqual(['/v1/presence'])
+    expect(calls().map((c) => c.path)).toEqual(['/v1/repos', '/v1/presence'])
   })
 })
 
@@ -237,13 +257,19 @@ describe('in Claude Code on the web', () => {
 
   it('says why a session is not listed', async () => {
     const { deps, request } = setup()
+    // The team's repository list is asked for first.
+    const next = () => request.mockResolvedValueOnce({ ok: true, json: async () => ({}) } as never)
+    next()
     request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     expect(await report(event('SessionStart'), web, deps)).toContain('could not be reached')
+    next()
     request.mockResolvedValueOnce({ ok: false, status: 401, json: async () => ({}) } as never)
     expect(await report(event('SessionStart'), web, deps)).toContain('answered 401')
     // Elsewhere, and on later events, it stays out of the way.
+    next()
     request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     await expect(report(event('UserPromptSubmit'), web, deps)).rejects.toThrow('ECONNREFUSED')
+    next()
     request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     await expect(report(event('SessionStart'), env, deps)).rejects.toThrow('ECONNREFUSED')
   })

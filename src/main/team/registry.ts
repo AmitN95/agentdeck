@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { AtomicChat, Presence, Session, TeamConfig, TeamsView, TicketHolder } from '../../shared/types'
 import { decodeInvite } from './invite'
-import { Team } from './index'
+import { Team, type Refused } from './index'
 
 export const PERSONAL = 'personal'
 
@@ -132,6 +132,19 @@ export class Teams {
     this.save()
   }
 
+  private refused?: (team: Team, ...about: Parameters<Refused>) => void
+
+  /** Who is told when a team refuses something queued for good, for every team, ones joined later too. */
+  tellRefused(tell: (team: Team, ...about: Parameters<Refused>) => void): void {
+    this.refused = tell
+    for (const t of this.teams.values()) this.listen(t)
+  }
+
+  private listen(team: Team): void {
+    const tell = this.refused
+    if (tell) team.onRefused = (...about) => tell(team, ...about)
+  }
+
   /** Adds a team from a full config. Joining a server you are already in updates that team instead. */
   async add(config: TeamConfig): Promise<Team> {
     const same = (t: Team) => t.config.url === config.url && t.config.backend === config.backend && (t.config.ssh?.host ?? '') === (config.ssh?.host ?? '')
@@ -143,6 +156,7 @@ export class Teams {
     const id = newId()
     const dir = join(this.root, id)
     const team = new Team(this.home, dir, id)
+    this.listen(team)
     try {
       await team.setConfig(config)
     } catch (e) {
@@ -165,6 +179,8 @@ export class Teams {
     if (id === PERSONAL || !this.teams.has(id)) return
     this.teams.get(id)?.close()
     rmSync(join(this.root, id), { recursive: true, force: true })
+    // The team's lessons, skills and tools as written out for sessions.
+    rmSync(join(this.home, 'context', id), { recursive: true, force: true })
     this.teams.delete(id)
     for (const [repo, t] of Object.entries(this.registry.repoTeams)) if (t === id) delete this.registry.repoTeams[repo]
     this.save()

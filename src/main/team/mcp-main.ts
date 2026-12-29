@@ -1,4 +1,5 @@
 // Entry of the standalone MCP server an agent starts: node lessons-mcp.js --home <dir> --team-dir <dir> --team-id <id> --repo <repoKey> --agent <id> --session <title>
+import '../safe-path'
 import type { AgentId } from '../../shared/types'
 import { serve } from './mcp'
 import { Team } from './index'

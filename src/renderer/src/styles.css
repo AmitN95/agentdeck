@@ -512,6 +512,9 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--panel); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-weight: 500; }
 .check-row input { margin-top: 3px; }
+.team-limits label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.team-limits label input { flex: none; width: 110px; }
+.team-limits button { margin-top: 12px; align-self: flex-start; width: fit-content; display: block; }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */
 input[type='checkbox']:not(.switch), input[type='radio'] { width: 16px; height: 16px; flex: none; padding: 0; box-shadow: none; accent-color: var(--accent); }
 .check-row { align-items: flex-start; gap: 10px; }
@@ -592,7 +595,7 @@ h2 > .icon, h3 > .icon { color: var(--muted); }
   .toolbar .meta .meta-rest { display: none; }
   .toolbar { gap: 8px; }
 }
-.view-switch button { flex: 1 1 0; min-width: 0; padding: 4px 6px; gap: 4px; font-size: 12.5px; }
+.view-switch button { flex: 1 1 0; min-width: 0; padding: 4px 2px; gap: 4px; font-size: 11.5px; }
 .view-switch button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: none; color: var(--accent); }
 
 /* Linear */
@@ -1161,6 +1164,7 @@ legend .optional { margin-inline-start: 6px; }
 .bell-panel li > div { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bell-panel li strong { font-size: 13px; overflow-wrap: anywhere; }
 .bell-icon { color: var(--muted); }
+.bell-text { display: block; max-height: 110px; overflow-y: auto; margin-top: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 pre.old-version { margin: 4px 0 6px; padding: 8px 10px; max-height: 200px; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: 8px; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Every warning and error message carries the warning triangle, in the message's own color. One rule, so a new message
@@ -1286,6 +1290,15 @@ li.not_checked .run-mark { color: var(--t-amber); }
   .view-switch .tab-badge { top: -5px; left: auto; right: -2px; translate: none; }
 }
 
+/* A narrow sidebar: icons only. The names stay for screen readers, and each button says its name on hover. */
+.view-switch { container-type: inline-size; }
+@container (max-width: 232px) {
+  .view-switch .view-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .view-switch button > .icon { display: inline-block; }
+  .view-switch button { padding-block: 8px; }
+  .view-switch .tab-badge { top: 0; left: auto; right: 2px; translate: none; }
+}
+
 /* Connecting an agent outside AgentDeck: a choice of place, then its numbered steps. */
 .connect-tabs { margin-bottom: 10px; width: fit-content; max-width: 100%; flex-wrap: wrap; }
 .connect-steps { gap: 16px; }
@@ -1398,3 +1411,66 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .member-menu summary { list-style: none; cursor: pointer; padding: 2px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .member-menu summary::-webkit-details-marker { display: none; }
 .member-menu > div { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 3; display: flex; flex-direction: column; gap: 4px; min-width: 150px; padding: 6px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--panel-shadow); }
+
+/* Team help */
+.help-view { flex: 1; min-height: 0; }
+.help-view > .tools-tabs { flex: none; }
+.help-view > .error { position: sticky; top: 0; z-index: 1; }
+.help-page > button, .help-list > button { align-self: flex-start; }
+.help-page, .help-view > .help-allow, .help-view > .error { max-width: 860px; }
+.help-page { display: flex; flex-direction: column; gap: 14px; }
+.help-page[hidden] { display: none; }
+.help-page h2 { margin: 0 0 8px; font-size: 13px; }
+.help-page p { margin: 0; }
+.help-allow { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 14px 16px; margin-bottom: 14px; border-radius: var(--r-l); border: 1px solid color-mix(in srgb, var(--amber) 55%, transparent); background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.help-allow p { margin: 0; max-width: 70ch; }
+.help-pair { font-size: 18px; font-weight: 700; letter-spacing: 0.12em; }
+.help-new { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.help-new span { margin-inline-end: auto; }
+.help-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 20px; }
+.help-rows { padding: 4px; }
+.help-card + .help-card { border-top: 1px solid var(--line); }
+.help-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; background: transparent; border: 0; box-shadow: none; border-radius: 11px; padding: 10px 12px; }
+.help-row:hover:not(:disabled) { background: rgba(var(--ink), 0.05); }
+.help-row:active:not(:disabled) { transform: none; }
+.help-preview { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.help-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.help-dot.amber { background: var(--amber); }
+.help-dot.green { background: var(--green); }
+.help-dot.blue { background: var(--accent); }
+.help-dot.violet { background: var(--t-violet); }
+.help-row .row-main > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-motion='reduce'] .help-chev { transition: none; }
+@media (prefers-reduced-motion: reduce) { .help-chev { transition: none; } }
+.help-state { flex: none; font-size: 11px; font-weight: 650; padding: 2px 9px; border-radius: 999px; background: rgba(var(--ink), 0.07); color: var(--muted); }
+.help-state.amber { color: color-mix(in srgb, var(--amber) 65%, var(--text)); background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.help-state.green { color: color-mix(in srgb, var(--green) 65%, var(--text)); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.help-state.blue { color: color-mix(in srgb, var(--accent) 65%, var(--text)); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.help-state.violet { color: color-mix(in srgb, var(--t-violet) 65%, var(--text)); background: color-mix(in srgb, var(--t-violet) 16%, transparent); }
+.help-chev { flex: none; color: var(--muted); font-size: 18px; transition: transform var(--move) var(--ease); }
+.help-card.open .help-chev { transform: rotate(90deg); }
+.help-body { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; padding: 0 12px 14px 32px; }
+.help-body > .help-exact, .help-body > .help-offer, .help-body > .help-tell { align-self: stretch; }
+.help-body .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.help-body select { width: auto; }
+.help-exact, .help-code { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--well); font: 12px/1.55 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; user-select: text; }
+.help-exact.full { max-height: none; }
+.help-offer { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; border-top: 1px solid var(--line); padding-top: 10px; }
+.help-offer .help-exact { align-self: stretch; }
+.help-tell { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.help-page > .help-tell { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; }
+.help-tell code { overflow-wrap: anywhere; user-select: text; }
+.help-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
+.help-list > .setting + .setting, .help-list > fieldset + .setting { border-top: 1px solid var(--line); }
+.help-list fieldset { display: flex; flex-direction: column; gap: 6px; border: 0; padding: 4px 0 8px; margin: 0; }
+.help-choice { display: flex; gap: 9px; align-items: center; margin: 0; }
+.help-person { padding-inline-start: 26px; }
+.help-add { display: flex; gap: 8px; padding-top: 8px; }
+.help-add input { flex: 1; min-width: 0; margin: 0; }
+.help-add button { flex: none; }
+
+/* A drafted help report, under the helping session's terminal. */
+.help-report { display: flex; flex-direction: column; gap: 10px; margin: 8px 0 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--amber) 55%, transparent); border-radius: var(--r-l); background: var(--sheen), rgba(var(--ink), 0.035); max-height: 55%; min-height: 0; flex: none; overflow: auto; }
+.help-read { max-height: 240px; min-height: 60px; flex: 0 1 auto; overflow: auto; border-radius: 8px; }
+.help-report .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.help-report.done { border-color: var(--line); color: var(--muted); padding-block: 9px; }

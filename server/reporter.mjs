@@ -155,6 +155,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
       method,
       headers: { authorization: `Bearer ${env.AGENTDECK_TOKEN}`, 'content-type': 'application/json' },
       ...(body && { body: JSON.stringify(body) }),
+      redirect: 'error',
       signal: AbortSignal.timeout(2000)
     })
   /** Takes a session off the board and gives back what it claimed. An agent token may not release; the claim lapses. */
@@ -200,6 +201,16 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
   const cwd = input.cwd
   const repo = status && cwd && repoKey(gitOf(cwd, 'remote', 'get-url', 'origin'))
   if (!repo) return pick?.ticket ? `AgentDeck: ${pick.ticket} is noted, but this folder has no git remote, so nothing is reported.` : undefined
+  // As the app does: nothing about a repository the team does not accept leaves this computer. Asked again after a while;
+  // with no answer (offline, or an older server) the last list stands, and the server refuses what it must.
+  if (!last.rules || Date.now() - last.rules.at >= REPEAT_MS) {
+    const list = await api('/v1/repos', 'GET')
+      .then(async (res) => (res.ok ? (await res.json())?.rules : undefined))
+      .catch(() => undefined)
+    if (Array.isArray(list)) keep((last = { ...last, rules: { at: Date.now(), list } }))
+  }
+  if (last.rules?.list.length && !last.rules.list.some((rule) => (String(rule).endsWith('/*') ? repo.startsWith(String(rule).slice(0, -1)) : repo === rule)))
+    return pick?.ticket ? `AgentDeck: ${pick.ticket} is noted, but this team does not accept this repository, so nothing is reported.` : undefined
   const branch = gitOf(cwd, 'branch', '--show-current')
   const ticket = chosen ? (chosen.ticket ?? undefined) : ticketOf(branch, env)
   const seen = `${status} ${reason ?? ''} ${model ?? ''} ${branch} ${ticket ?? ''}`

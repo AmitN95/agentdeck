@@ -1,4 +1,5 @@
 import type { ReviewAsk, Teammate } from './asks'
+import { findSecret } from '../../server/secrets.mjs'
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
@@ -54,6 +55,8 @@ export interface Session {
   agent: AgentId
   repo: string
   branch: string
+  /** This session does a part of a teammate's task that you approved (team help). */
+  help?: { request: string; from: string }
   /** The branch existed before this session (opened from a branch or pull request). */
   borrowed?: boolean
   baseBranch: string
@@ -816,8 +819,8 @@ export interface LoginSupport {
 /** Things the menu bar / tray (or the app menu) asks the window to do. */
 export type AppCommand =
   | { type: 'session-action'; id: string; action: 'rename' | 'learning' | 'changes' | 'archived' | 'split' }
-  | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' }
-  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string }
+  | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' | 'updates' }
+  | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string } | { type: 'help'; id?: string; team?: string }
 
 /** One team found in a backup file, and the lessons it holds. */
 export interface BackupFileTeam {
@@ -897,7 +900,7 @@ export interface Api {
   /** Compares each mapped backup team (backup team id → your team id) with what that team has now. */
   reviewImport(file: string, mapping: Record<string, string>): Promise<ImportReview[]>
   /** Imports: new lessons always; each conflict as decided (keyed by lesson id). */
-  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number }>
+  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }>
   /** Compares the backup's tools with the ones you use now. */
   reviewToolImport(file: string): Promise<ToolImportReview>
   applyToolImport(file: string, choices: Record<string, ToolImportChoice>): Promise<{ added: number; replaced: number; kept: number }>
@@ -1080,9 +1083,14 @@ export interface Api {
   reviewCount(): Promise<number>
   /** Team creator: who may approve and reject suggested lessons on a team server. */
   setReviewBy(teamId: string, who: 'admin' | 'members'): Promise<void>
+  /** A team server's lesson limits and history retention, for its admins. */
+  teamLimits(teamId: string): Promise<TeamLimits>
+  setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
+  /** Erases a lesson's or a history entry's words for good; the record of it stays. */
+  reviewErase(teamId: string, repo: string, kind: 'lesson' | 'history', id: string): Promise<ReviewView>
   reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
   tools(): Promise<ToolsView>
   scanTools(): Promise<ToolsView>
@@ -1129,6 +1137,8 @@ export interface Api {
   /** A new one-time code for someone already in the team. */
   reinviteMember(teamId: string, memberId: string): Promise<string>
   revokeMember(teamId: string, memberId: string): Promise<void>
+  /** Erases what a removed member's account leaves that is about them. */
+  eraseMember(teamId: string, memberId: string): Promise<void>
   /** Creator only: make a member an admin, or an admin a member again. */
   setMemberRole(teamId: string, memberId: string, role: 'admin' | 'member'): Promise<void>
   /** The team's MCP endpoint and your token, for connecting remote agents. Null for Personal and Supabase. */
@@ -1158,6 +1168,15 @@ export interface Api {
   releaseTicket(teamId: string, ticket: string): Promise<void>
   /** Opens the team server's board in the browser, signed in. */
   openBoard(teamId: string): Promise<void>
+  /** The team's Help page in the browser. */
+  openHelp(teamId: string): Promise<void>
+  /** Help in every team that can show it in the app. */
+  helpTeams(): Promise<import('./help').HelpTeam[]>
+  helpDo(teamId: string, action: import('./help').HelpAction, body?: unknown): Promise<unknown>
+  /** Opens the web page that lets this computer approve, and returns the code to compare. */
+  helpAllow(teamId: string): Promise<string>
+  /** Opens a session that does approved help, for you to watch. `pick`: choose the repository's folder first. */
+  helpStart(teamId: string, requestId: string, folder?: string): Promise<{ session: string } | { pick: string }>
   teamPresence(): Promise<Presence[]>
   /** Your Atomic Chat conversations of the last week, read from this computer. */
   atomicChats(): Promise<AtomicChat[]>
@@ -1209,6 +1228,25 @@ export interface TeamsView {
   user: string
   teams: TeamSummary[]
 }
+
+export type LessonLimit = 'lessonsPerMinute' | 'lessonsPerDay' | 'suggestionsWaiting'
+
+export interface TeamLimits {
+  /** In force now. */
+  limits: Record<LessonLimit, number>
+  /** The most the host lets an admin set. */
+  maximums: Record<LessonLimit, number>
+  /** Days of activity history the team's creator chose to keep; null when they chose nothing. */
+  historyDays: number | null
+  /** Set by whoever runs the server; history is never kept longer. */
+  hostHistoryDays: number | null
+  /** What a team that chooses nothing keeps, on a server that sets one for all its teams. */
+  standardHistoryDays?: number | null
+  minHistoryDays: number
+}
+
+/** null goes back to the standard limit, or to keeping everything. */
+export type TeamLimitsChange = Partial<Record<LessonLimit, number | null>> & { historyDays?: number | null }
 
 export interface TeamInfo {
   team: string
@@ -1332,6 +1370,8 @@ export interface ReviewItem extends Learning {
   canReview: boolean
   /** Still waiting to upload to the team: nobody can decide on it yet. */
   queued?: boolean
+  /** You can erase its words for good (a team server's admin). */
+  canErase?: boolean
 }
 
 /** What each agent suggested and what happened to it. */
@@ -1348,7 +1388,7 @@ export interface AgentTally {
 export interface ReviewView {
   suggested: ReviewItem[]
   approved: ReviewItem[]
-  history: (Decision & { teamId: string; teamName: string })[]
+  history: (Decision & { teamId: string; teamName: string; canErase?: boolean })[]
   tally: AgentTally[]
 }
 
@@ -1436,7 +1476,7 @@ export interface RetroState {
 }
 
 /** The name teammates and the team server see. */
-export const sharedTitle = (s: Pick<Session, 'id' | 'title' | 'privateTitle' | 'hidden'>): string => (s.hidden ? `Hidden session ${s.id}` : s.privateTitle ? `Queued task ${s.id}` : s.title)
+export const sharedTitle = (s: Pick<Session, 'id' | 'title' | 'privateTitle' | 'hidden'>): string => (s.hidden ? `Hidden session ${s.id}` : s.privateTitle ? `Queued task ${s.id}` : findSecret(s.title) ? `Session ${s.id}` : s.title)
 
 /** Every ticket a session works on, in order. */
 export const ticketsOf = (s: Pick<Session, 'ticket' | 'moreTickets'>): NonNullable<Session['ticket']>[] => (s.ticket ? [s.ticket, ...(s.moreTickets ?? [])] : [])
@@ -1449,6 +1489,8 @@ export interface Notice {
   kind: NoticeKind
   title: string
   body: string
+  /** Text kept in the notice to be copied: a lesson a team refused, which is nowhere else. */
+  text?: string
   command: AppCommand
   at: number
   read: boolean

@@ -46,7 +46,8 @@ export function TeamTools({ mine, version, onAddTeam }: { mine: TeamTool[]; vers
         </h2>
         <span className="muted">
           Share a tool with a team. The admin approves it; notes then reach every teammate&apos;s sessions on that project, and a command
-          runs on a teammate&apos;s computer only after they read it and trust it.
+          runs on a teammate&apos;s computer only after they read it and trust it. A team server refuses commands that plainly
+          download and run code. It can miss some, so read the whole script before you approve or trust it.
         </span>
       </header>
       <div className="panel-body">

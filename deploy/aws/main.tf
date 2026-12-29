@@ -23,6 +23,20 @@ variable "team_name" {
   type    = string
   default = "AgentDeck team"
 }
+variable "history_days" {
+  type        = string
+  default     = ""
+  description = "Delete activity history older than this many days (30 or more). Empty keeps everything."
+  validation {
+    condition     = var.history_days == "" || can(regex("^([3-9][0-9]|[1-9][0-9]{2,})$", var.history_days))
+    error_message = "history_days is a whole number of days, 30 or more, or empty."
+  }
+}
+variable "database_ca" {
+  type        = string
+  default     = ""
+  description = "RDS certificate authorities (PEM) for this region; deploy.sh fetches them. Empty = encrypted, unchecked."
+}
 variable "db_instance_class" {
   type    = string
   default = "db.t4g.micro"
@@ -257,8 +271,11 @@ resource "aws_ecs_task_definition" "server" {
     image        = var.image
     essential    = true
     portMappings = [{ containerPort = 8787, protocol = "tcp" }]
-    environment = [{ name = "PORT", value = "8787" }, { name = "DATABASE_SSL", value = "require" }, { name = "TEAM_NAME", value = var.team_name },
-      { name = "AGENTDECK_KIND", value = "aws" },
+    environment = [{ name = "PORT", value = "8787" }, { name = "DATABASE_SSL", value = var.database_ca == "" ? "require" : "verify" },
+      { name = "DATABASE_CA", value = var.database_ca }, { name = "TEAM_NAME", value = var.team_name },
+      # CloudFront and then the load balancer each add an address to X-Forwarded-For.
+      { name = "TRUSTED_PROXIES", value = "2" },
+      { name = "AGENTDECK_KIND", value = "aws" }, { name = "HISTORY_DAYS", value = var.history_days },
       # Behind CloudFront the Host header is the load balancer, so invites made over MCP use this URL.
     { name = "PUBLIC_URL", value = "https://${aws_cloudfront_distribution.server.domain_name}" }]
     secrets = [

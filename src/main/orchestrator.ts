@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
+import { userEnv } from './safe-path'
 import { readSaved, writeOwnFile, writeWhole } from './safe-write'
 import { join } from 'node:path'
 import type { NewSessionInput, QueueState, QueueTask, Session, Settings, SwarmMemberState, SwarmView } from '../shared/types'
@@ -61,7 +62,7 @@ export async function fingerprint(worktree: string): Promise<string> {
 
 export function runCheck(command: string, cwd: string, env: Record<string, string>): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
-    execFile(userShell(), shellArgs(command), { cwd, env: { ...process.env, ...env }, timeout: CHECK_TIMEOUT, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) =>
+    execFile(userShell(), shellArgs(command), { cwd, env: { ...userEnv(), ...env }, timeout: CHECK_TIMEOUT, maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) =>
       resolve({ ok: !error, output: `${stdout}\n${stderr}`.slice(-20_000) })
     )
   })

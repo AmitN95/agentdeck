@@ -21,9 +21,16 @@ describe("the team server's reading of long input", () => {
   it('refuses a command that downloads and runs code, however long the command is', async () => {
     const { downloadsAndRuns } = await load<Input>('input.mjs')
     const refused = ['curl x | sh', 'wget -qO- x | sudo bash', 'curl x |\n zsh', 'ls\ncurl x | sh -s', 'eval "$(curl x)"', 'a | curl x | sh']
+    // A shell handed the download instead of piped it.
+    refused.push('bash <(curl -fsSL x)', 'sh <( wget -qO- x )', '/bin/bash -x <(curl x)', 'sudo bash < <(curl x)', 'source <(curl x)', '. <(wget -qO- x)', 'ls && . <(curl x)', 'sh -c "$(curl x)"', "bash -c '$(wget -qO- x)'", 'zsh <<< "$(curl x)"', 'ls;bash <(sudo curl x)')
     for (const command of refused) expect(downloadsAndRuns(command), command).toBe(true)
     const accepted = ['curl x > f', 'curl x | grep sh', 'curl x\ncat f | sh', 'curl x || sh', 'cat f | sh', 'curl x | shasum']
+    accepted.push('diff <(curl a) <(curl b)', 'grep . <(curl x)', 'cat <(curl x)', 'bash script.sh <(curl x)', './fetch.sh <(curl x)', 'V="$(curl x)"', 'bash <(cat f)')
     for (const command of accepted) expect(downloadsAndRuns(command), command).toBe(false)
+    for (const piece of ['curl', 'bash ', 'sh -x ', 'bash -', '; . ', '/sh', '<(']) quickly(() => downloadsAndRuns(piece.repeat(20_000)))
+    quickly(() => downloadsAndRuns(`bash${' '.repeat(100_000)}-`))
+    quickly(() => downloadsAndRuns(`bash ${'-x '.repeat(30_000)}`))
+    quickly(() => downloadsAndRuns(`;${' '.repeat(100_000)}source`))
     quickly(() => downloadsAndRuns('curl'.repeat(100_000)))
   })
 })

@@ -122,10 +122,44 @@ describe('Review lessons', () => {
     expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'reject', undefined)
   })
 
+  it('lets an admin erase words for good, asking first', async () => {
+    const reviewErase = vi.fn(async () => view({ history: [] }))
+    const v = view({ approved: [item('c', { canErase: true, teamId: 't' })] })
+    v.history[0] = { ...v.history[0], canErase: true }
+    v.history[1] = { ...v.history[1], canErase: true, text: 'Erased by Dana on 2026-12-29.' }
+    open(v, { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(reviewErase).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase' }))
+    expect(reviewErase).toHaveBeenCalledWith('t', 'github.com/acme/app', 'lesson', 'c')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'History' }))
+    expect(screen.queryByRole('button', { name: 'Erase text…' })).toBeNull()
+  })
+
+  it('offers erasing in the history, not for what is erased already, and says when it cannot', async () => {
+    const reviewErase = vi.fn(async () => {
+      throw new Error('Only the admin of Acme can erase text')
+    })
+    const v = view()
+    v.history[0] = { ...v.history[0], canErase: true }
+    v.history[1] = { ...v.history[1], canErase: true, text: 'Erased by Dana on 2026-12-29.' }
+    open(v, { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: 'History' }))
+    expect(screen.getAllByRole('button', { name: 'Erase text…' })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase' }))
+    expect(reviewErase).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'history', 'h1')
+    expect(await screen.findByText('Only the admin of Acme can erase text')).toBeTruthy()
+  })
+
   it('shows the history, with the text before and after an edit, and filters by project', async () => {
     open()
     await userEvent.click(await screen.findByRole('tab', { name: 'History' }))
-    expect(screen.getByText(/nothing here can be edited or deleted/)).toBeTruthy()
+    expect(screen.getByText(/It is only ever added to/)).toBeTruthy()
     expect(screen.getByText(/suggested a lesson/)).toBeTruthy()
     expect(screen.getByText(/recorded a decision/)).toBeTruthy()
     expect(screen.getByText('Old text')).toBeTruthy()
@@ -318,5 +352,74 @@ describe('Editing lesson details', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByLabelText('Title')).toBeNull()
     expect(reviewDecide).not.toHaveBeenCalled()
+  })
+})
+
+describe('Review while it is open', () => {
+  const sug = (id: string) => item(id, { status: 'suggested' })
+  const texts = () => screen.getAllByText(/^Lesson /).map((e) => e.textContent)
+  const later = () => act(async () => void (await vi.advanceTimersByTimeAsync(5_000)))
+
+  it('shows lessons that arrive, after the ones already there, and keeps what you ticked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let now = view({ suggested: [sug('a'), sug('b')] })
+      const { onChanged } = open(now, { reviewList: () => Promise.resolve(now) })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await user.click(await screen.findByRole('checkbox', { name: 'Select: Lesson b' }))
+      now = view({ suggested: [sug('new'), sug('a'), sug('b')] })
+      await later()
+      expect(texts()).toEqual(['Lesson a', 'Lesson b', 'Lesson new'])
+      expect(screen.getByRole('button', { name: 'Approve selected (1)' })).toBeTruthy()
+      expect(onChanged).toHaveBeenCalledTimes(1)
+      // Decided by someone else: no longer counted as ticked.
+      now = view({ suggested: [sug('a'), sug('new')] })
+      await later()
+      expect(screen.getByRole('button', { name: 'Approve selected (0)' })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the list when a reload fails, and ignores a reload older than your decision', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let answer: () => Promise<ReviewView> = () => Promise.resolve(view())
+      open(view(), { reviewList: () => answer() })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await screen.findByText('Lesson a')
+      answer = () => Promise.reject(new Error('offline'))
+      await later()
+      expect(screen.getByText('Lesson a')).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+      let late: (v: ReviewView) => void = () => undefined
+      answer = () => new Promise((r) => (late = r))
+      await later()
+      await user.click(screen.getAllByRole('button', { name: 'Approve' })[0])
+      await act(async () => late(view()))
+      expect(screen.queryByText('Lesson a')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not bring erased words back with a reload that was already on its way', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const before = view({ approved: [item('c', { canErase: true, teamId: 't' })] })
+      let answer: () => Promise<ReviewView> = () => Promise.resolve(before)
+      open(before, { reviewList: () => answer(), reviewErase: async () => view({ approved: [] }) })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await user.click(await screen.findByRole('tab', { name: /Approved/ }))
+      let late: (v: ReviewView) => void = () => undefined
+      answer = () => new Promise((r) => (late = r))
+      await later()
+      await user.click(screen.getByRole('button', { name: 'Erase text…' }))
+      await user.click(screen.getByRole('button', { name: 'Erase' }))
+      await act(async () => late(before))
+      expect(screen.queryByText('Lesson c')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

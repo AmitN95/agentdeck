@@ -46,6 +46,18 @@ describe('Teams', () => {
     expect(new Teams(h).all()).toHaveLength(1)
   })
 
+  it('removes what a team you leave had written out for sessions', async () => {
+    const h = home()
+    const t = new Teams(h)
+    const id = 'gone'
+    ;(t as unknown as { teams: Map<string, { close(): void }> }).teams.set(id, { close: () => {} })
+    mkdirSync(join(h, 'context', id, 'repo'), { recursive: true })
+    mkdirSync(join(h, 'context', PERSONAL), { recursive: true })
+    t.leave(id)
+    expect(existsSync(join(h, 'context', id))).toBe(false)
+    expect(existsSync(join(h, 'context', PERSONAL))).toBe(true)
+  })
+
   it('never lets you leave Personal', () => {
     const t = new Teams(home())
     t.leave(PERSONAL)

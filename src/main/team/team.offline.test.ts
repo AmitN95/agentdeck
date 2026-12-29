@@ -13,6 +13,11 @@ let server: Server
 let url = ''
 let up = true
 let rejectAll = false
+/** How many more lessons the server takes before it asks to slow down. */
+let room = Infinity
+let paced = 0
+let refusal = 'more than 30 lessons in a minute; try again in a minute'
+let settings: unknown
 let lessons: Learning[] = []
 let presence: Array<Record<string, unknown>> = []
 let hits = 0
@@ -31,6 +36,7 @@ beforeAll(async () => {
       if (u.pathname === '/v1/whoami') return reply(200, { ok: true, role: 'member', owner: false, name: 'Dana', team: 'Acme' })
       if (u.pathname === '/v1/learnings' && req.method === 'POST') {
         if (body.repo === 'github.com/other/repo') return reply(403, { error: 'this team accepts only the repositories its admin listed' })
+        if (room-- <= 0) return paced++, reply(429, { error: refusal })
         if (!lessons.some((l) => l.id === body.id)) lessons.push(body)
         return reply(200, { ok: true })
       }
@@ -42,6 +48,7 @@ beforeAll(async () => {
       if (u.pathname === '/v1/presence' && req.method === 'DELETE') return (presence = presence.filter((p) => !body.includes(p.id))), reply(200, { ok: true })
       if (u.pathname === '/v1/presence') return reply(200, presence)
       if (u.pathname === '/v1/repos') return reply(200, { rules: [] })
+      if (u.pathname === '/v1/settings/limits') return req.method === 'POST' ? ((settings = body), reply(200, {})) : reply(200, { saved: settings })
       reply(404, { error: 'not found' })
     })
   })
@@ -52,6 +59,9 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())))
 beforeEach(() => {
   up = true
   rejectAll = false
+  room = Infinity
+  paced = 0
+  refusal = 'more than 30 lessons in a minute; try again in a minute'
   lessons = []
   presence = []
   hits = 0
@@ -92,6 +102,48 @@ describe('a team server that goes offline', () => {
     await t.flush()
     await t.flush()
     expect(lessons.map((x) => x.id)).toEqual([a.id, b.id])
+  })
+
+  it('stops sending when the server asks it to slow down, and sends the rest later', async () => {
+    const t = member()
+    up = false
+    for (const text of ['one', 'two', 'three', 'four']) await t.addLearning({ repo: REPO, text, session: 's', agent: 'claude' })
+    up = true
+    room = 1
+    expect(await t.flush()).toBe(3)
+    expect(paced).toBe(1)
+    room = Infinity
+    expect(await t.flush()).toBe(0)
+    expect(lessons.map((l) => l.text)).toEqual(['one', 'two', 'three', 'four'])
+  })
+
+  it('reads and changes a team server’s limits through it', async () => {
+    const t = member()
+    await t.setLimits({ lessonsPerDay: 5 })
+    expect(await t.limits()).toEqual({ saved: { lessonsPerDay: 5 } })
+    await expect(new Team(dirs()).limits()).rejects.toThrow('Only a team server')
+  })
+
+  it('restores what the server takes and keeps the rest to send later', async () => {
+    const t = member()
+    const lessonOf = (text: string): Learning => ({ id: text, repo: REPO, text, author: 'dana', session: 's', agent: 'claude', createdAt: new Date().toISOString() })
+    room = 1
+    await t.restore(['one', 'two', 'three'].map(lessonOf), false)
+    expect(lessons.map((l) => l.text)).toEqual(['one'])
+    expect(t.status().pending).toBe(2)
+    room = Infinity
+    expect(await t.flush()).toBe(0)
+    up = false
+    await expect(t.restore([lessonOf('four')], false)).rejects.toThrow()
+  })
+
+  it('finishes a restore when too many suggestions are waiting', async () => {
+    const t = member()
+    const lessonOf = (text: string): Learning => ({ id: text, repo: REPO, text, author: 'dana', session: 's', agent: 'claude', createdAt: new Date().toISOString() })
+    refusal = 'you have 200 suggested lessons waiting; some need to be reviewed first'
+    room = 1
+    await t.restore(['one', 'two', 'three'].map(lessonOf), false)
+    expect(t.status().pending).toBe(2)
   })
 
   it('keeps what is still unreachable in the outbox across a restart', async () => {

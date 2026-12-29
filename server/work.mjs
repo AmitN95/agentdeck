@@ -2,6 +2,30 @@
 // other tools can read (GET /v1/events) or be sent (a webhook). Nothing here is free text: ids, names, states and times.
 import { createHmac } from 'node:crypto'
 
+/** The fewest days of activity history that can be kept: the board shows 30, and a lesson can be marked for as long. */
+export const MIN_HISTORY_DAYS = 30
+
+/** HISTORY_DAYS or teamServer's `historyDays`: null keeps everything. A wrong value stops the server with a plain reason. */
+export function historyDaysOf(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null
+  const days = Number(value)
+  if (!Number.isInteger(days) || days < MIN_HISTORY_DAYS) throw new Error(`HISTORY_DAYS (historyDays) must be a whole number of days, ${MIN_HISTORY_DAYS} or more; leave it empty to keep everything`)
+  return days
+}
+
+/**
+ * Deletes activity history older than this many days, and nothing else: the events, the board's work reports, and which
+ * lessons a session was given. Lessons, the decision history, plans, skills, tools, context and members are never touched.
+ */
+export async function forgetOlder(pool, days) {
+  const before = new Date(Date.now() - days * 86_400_000).toISOString()
+  // The newest event stays however old: a reader of /v1/events takes numbers that start over for another database.
+  await pool.query('delete from work_events where at < $1::timestamptz and seq < (select max(seq) from work_events)', [before])
+  await pool.query('delete from session_work where updated_at < $1::timestamptz', [before])
+  // A lesson called wrong stays flagged until a person has answered for it.
+  await pool.query("delete from lesson_given where given_at < $1::timestamptz and (mark is null or mark <> 'wrong' or kept)", [before])
+}
+
 /** Live sessions, and ticket claims, one member can have at once. */
 export const MAX_LISTED = 200
 
@@ -18,6 +42,18 @@ export const listedAs = (ticketsOnly, { title, branch, tickets }) => (ticketsOnl
 
 /** A Linear ticket (ENG-12) or a GitHub issue (owner/name#12). */
 export const TICKET = /^([A-Za-z][A-Za-z0-9_]{0,30}-\d{1,9}|[\w.-]{1,100}\/[\w.-]{1,100}#\d{1,9})$/
+
+/**
+ * The repositories a GitHub ticket (owner/name#12) may be in: github.com, or the session's own host where that is a GitHub
+ * Enterprise. Null for a Linear ticket, which names none.
+ */
+export function ticketRepos(ticket, repo) {
+  const at = ticket.indexOf('#')
+  if (at < 0) return null
+  const name = ticket.slice(0, at).toLowerCase()
+  const host = repo.split('/')[0].toLowerCase()
+  return [...new Set([`github.com/${name}`, ...(host.includes('.') ? [`${host}/${name}`] : [])])]
+}
 
 /** A claim nobody's session has refreshed for this long is anyone's. */
 export const CLAIM_HOURS = 24
@@ -82,11 +118,14 @@ export function work({ pool, webhookUrl, webhookSecret, background = () => {}, s
   return {
     record,
 
-    /** A session was seen (new, or with `before` as the row it replaces): records what changed and claims its tickets. */
-    async seen(s, before) {
+    /**
+     * A session was seen (new, or with `before` as the row it replaces): records what changed and claims its tickets, those
+     * `mayClaim` allows.
+     */
+    async seen(s, before, mayClaim = async () => true) {
       if (!before) await record('session.started', s)
       else if (before.status !== s.status || (before.reason ?? null) !== (s.reason ?? null) || (before.model ?? null) !== (s.model ?? null) || String(before.tickets) !== String(s.tickets)) await record('session.status', s)
-      for (const t of s.tickets) await claim(t, s)
+      for (const t of s.tickets) if (await mayClaim(t, s.repo)) await claim(t, s)
     },
 
     /** Presence rows that were just removed. */

@@ -2,6 +2,7 @@
  * The note format of the knowledge vault: plain Markdown with a small YAML frontmatter, one note per fact. Pure
  * functions only (no Electron, no filesystem), so the MCP server, the app and the tests share them.
  */
+import { findSecret } from '../../../server/secrets.mjs'
 
 /** What agents may write. `tool` and `skill` are reference notes AgentDeck writes about the team's tools and skills. */
 export const AGENT_TYPES = ['lesson', 'fix', 'gotcha', 'howto', 'idea', 'decision'] as const
@@ -105,24 +106,8 @@ export function linkTarget(s: unknown): string {
 
 // ---- Secrets ---------------------------------------------------------------------------------------------------
 
-const SECRET_PATTERNS: [RegExp, string][] = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, 'a private key'],
-  [/\bAKIA[0-9A-Z]{16}\b/, 'an AWS access key'],
-  [/\bgh[pousr]_[A-Za-z0-9]{30,}/, 'a GitHub token'],
-  [/\bgithub_pat_[A-Za-z0-9_]{30,}/, 'a GitHub token'],
-  [/\bsk-[A-Za-z0-9_-]{20,}/, 'an API key'],
-  [/\bxox[baprs]-[A-Za-z0-9-]{10,}/, 'a Slack token'],
-  [/\bAIza[0-9A-Za-z_-]{35}\b/, 'a Google API key'],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/, 'a JWT']
-]
-const ASSIGNED = /\b(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)\b["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{16,})/gi
-
-/** What looks like a secret in the text ("a GitHub token"), or null. A note is for the next engineer, never a vault of keys. */
-export function findSecret(text: string): string | null {
-  for (const [re, what] of SECRET_PATTERNS) if (re.test(text)) return what
-  for (const m of text.matchAll(ASSIGNED)) if (/\d/.test(m[1]) && /[A-Za-z]/.test(m[1])) return 'a password or token'
-  return null
-}
+/** What looks like a secret in the text ("a GitHub token"), or null: the same list the team server refuses. A note is for the next engineer, never a vault of keys. */
+export { findSecret }
 
 // ---- Frontmatter -----------------------------------------------------------------------------------------------
 

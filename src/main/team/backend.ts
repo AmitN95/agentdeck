@@ -24,6 +24,8 @@ export interface TeamBackend {
   addLearning(learning: Learning, replace?: boolean): Promise<AddResult | void>
   /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. */
   decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void>
+  /** Erases a lesson's or a history entry's words for good (a team server's admin). */
+  erase?(kind: 'lesson' | 'history', id: string): Promise<void>
   /** The decision history: append-only, per project or 'all'. since: only entries at or after this time. */
   listDecisions(repo: string | 'all', since?: string): Promise<Decision[]>
   /** Adds one entry to the history. An id that exists is left alone; entries are never changed or removed. */
@@ -35,6 +37,7 @@ export interface TeamBackend {
   reportWork?(rows: WorkReport[]): Promise<void>
   stopSharingTokens?(): Promise<void>
   boardLink?(name: string): Promise<string>
+  helpLink?(): Promise<string>
   upsertPresence(rows: Presence[]): Promise<void>
   removePresence(ids: string[]): Promise<void>
   /** repos 'all': every live session in the team, on any project. */
@@ -75,9 +78,37 @@ export async function acceptingOllama<T extends { agent?: string }, R>(rows: T[]
   }
 }
 
+/**
+ * Whether the server will never take this content, however often it is sent. A server or Supabase schema that is only out
+ * of date is not that: it takes the same content after its update.
+ */
+export function refusedForGood(e: unknown): boolean {
+  const { status, message } = e as Error & { status?: number }
+  return (status === 400 || status === 413 || status === 422) && !/PGRST20\d|invalid agent|agent_check/.test(message)
+}
+
+/** A refusal in the server's own words, without the address and status in front, for a person to read. */
+export function plainly(e: unknown): Error {
+  const error = e as Error
+  const said = error.message.replace(/^\S+ answered \d{3}: /, '')
+  // Supabase answers with JSON of its own.
+  error.message = /"message":"((?:[^"\\]|\\.)*)"/.exec(said)?.[1] ?? said
+  return error
+}
+
+const forbidden = (e: unknown, words: RegExp) => (e as { status?: number }).status === 403 && words.test((e as Error).message)
+
+/** The person's groups do not include the repository (server/repos.mjs, notYours). */
+export const notYourRepo = (e: unknown) => forbidden(e, /you have no access to /)
+
+/** The team takes nothing about this repository from this person: its admin's list, or the person's groups. */
+export const closedRepo = (e: unknown) => notYourRepo(e) || forbidden(e, /accepts only the repositories/)
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
-    throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)
+  // No redirects: the request carries the team's key and what you save, and both stay with the address you joined.
+  const res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error & { cause?: Error }) => {
+    const why = /redirect/i.test(e.cause?.message ?? '') ? 'it redirects to another address, which AgentDeck does not follow. Use the server’s final address' : e.message
+    throw new Error(`Cannot reach ${new URL(url).host}: ${why}`)
   })
   const text = await res.text()
   if (!res.ok) {
@@ -89,7 +120,7 @@ export async function http<T>(url: string, init: RequestInit & { timeoutMs?: num
       /* not JSON */
     }
     const reason = res.status === 401 || (res.status === 403 && !said) ? 'the token was rejected' : (said || text).slice(0, 300)
-    throw new Error(`${new URL(url).host} answered ${res.status}: ${reason}`)
+    throw Object.assign(new Error(`${new URL(url).host} answered ${res.status}: ${reason}`), { status: res.status })
   }
   return (text ? JSON.parse(text) : undefined) as T
 }

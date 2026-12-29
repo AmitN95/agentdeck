@@ -2,7 +2,7 @@ import type { AgentDef } from '../../shared/agents'
 import type { ExportEvent } from '../../shared/activity-csv'
 import type { ReviewAsk, Teammate } from '../../shared/asks'
 import type { ProfileDef } from '../../shared/profiles'
-import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails } from '../../shared/types'
+import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import type { Person, QueueReply, SharedQueue, SharedQueueDraft } from '../../shared/sharedqueue'
 import { acceptingOllama, http, type AddResult, type Claim, type TeamBackend } from './backend'
 
@@ -32,12 +32,12 @@ export class SelfHostedBackend implements TeamBackend {
     this.onClose?.()
   }
 
-  private async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  private async call<T>(path: string, method = 'GET', body?: unknown, more?: Record<string, string>): Promise<T> {
     const base = await this.base()
     const send = (token: string) =>
       http<T>(base + path, {
         method,
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...more },
         body: body === undefined ? undefined : JSON.stringify(body)
       })
     if (typeof this.auth === 'string') return send(this.auth)
@@ -114,6 +114,11 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/members/revoke', 'POST', { id })
   }
 
+  /** What a removed member's account leaves that is about them. */
+  async eraseMember(id: string): Promise<void> {
+    await this.call('/v1/members/erase', 'POST', { id })
+  }
+
   async setMemberRole(id: string, role: 'admin' | 'member'): Promise<void> {
     await this.call('/v1/members/role', 'POST', { id, role })
   }
@@ -144,8 +149,20 @@ export class SelfHostedBackend implements TeamBackend {
     return this.call('/v1/agents/remove', 'POST', { id })
   }
 
+  /** A shared list, read page by page. An older server sends it whole. `key` puts the pages back in the order shown. */
+  private async every<T>(path: string, key: (item: T) => string): Promise<T[]> {
+    const all: T[] = []
+    for (let after = ''; ; ) {
+      const page = await this.call<T[] | { items: T[]; next: string | null }>(`${path}?page=${after}`)
+      if (Array.isArray(page)) return page
+      all.push(...page.items)
+      if (!page.next || page.next <= after) return all.sort((a, b) => key(a).localeCompare(key(b)))
+      after = page.next
+    }
+  }
+
   listSkills(): Promise<TeamSkill[]> {
-    return this.call('/v1/skills')
+    return this.every<TeamSkill>('/v1/skills', (s) => `${s.name} ${s.createdAt}`)
   }
 
   shareSkill(skill: { name: string; description: string; files: SkillFile[] }): Promise<{ id: string; status: TeamSkill['status'] }> {
@@ -161,7 +178,7 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   listTools(): Promise<SharedTool[]> {
-    return this.call('/v1/tools')
+    return this.every<SharedTool>('/v1/tools', (t) => `${t.repoKey} ${t.name} ${t.createdAt}`)
   }
 
   shareTool(tool: ToolDraft & { repoKey: string; repoName: string }): Promise<{ id: string; status: SharedTool['status'] }> {
@@ -178,7 +195,7 @@ export class SelfHostedBackend implements TeamBackend {
 
   /** Initial context: approved sets for everyone, plus your own proposals (the admin sees every proposal). */
   listContext(): Promise<ContextEntry[]> {
-    return this.call('/v1/context')
+    return this.every<ContextEntry>('/v1/context', (c) => `${c.scope} ${c.updatedAt}`)
   }
 
   /** The admin's set applies at once; a member's waits for the admin. */
@@ -265,10 +282,22 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/settings/review', 'POST', { secondPerson: on })
   }
 
+  async limits(): Promise<TeamLimits> {
+    return this.call('/v1/settings/limits')
+  }
+
+  async setLimits(change: TeamLimitsChange): Promise<TeamLimits> {
+    return this.call('/v1/settings/limits', 'POST', change)
+  }
+
   async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void> {
     // An older server would answer ok and drop them.
     if (details && !(await this.whoami()).features?.includes('lessons')) throw new Error('this team server is too old to keep lesson details; update it (re-run its setup or deploy script)')
     await this.call('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}) })
+  }
+
+  async erase(kind: 'lesson' | 'history', id: string): Promise<void> {
+    await this.call('/v1/erase', 'POST', { kind, id })
   }
 
   async listDecisions(repo: string, since?: string): Promise<Decision[]> {
@@ -334,6 +363,16 @@ export class SelfHostedBackend implements TeamBackend {
 
   async stopSharingTokens(): Promise<void> {
     await this.call('/v1/work/tokens', 'DELETE')
+  }
+
+  /** Team help for the app (help.ts). `approval` is this computer's secret, without which the server only lets it read. */
+  help<T>(path: string, approval: string | undefined, body?: unknown): Promise<T> {
+    return this.call<T>(`/v1/help${path}`, body === undefined ? 'GET' : 'POST', body, approval ? { 'x-agentdeck-approval': approval } : undefined)
+  }
+
+  /** The Help page in the browser. */
+  async helpLink(): Promise<string> {
+    return `${await this.base()}/board#help`
   }
 
   async boardLink(name: string): Promise<string> {

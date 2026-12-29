@@ -269,7 +269,9 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 // eslint-disable-next-line no-control-regex
 const CONTROL_KEEP_TABS = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
-const cut = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(CONTROL, '').slice(0, max) : '')
+/** Text with nothing a person approving it could not see: characters with no shape go, odd line breaks become ones. */
+export const visible = (s: string): string => s.replace(/[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u2028\u2029]/g, '\n')
+const cut = (v: unknown, max: number) => (typeof v === 'string' ? visible(v.replace(CONTROL, '')).slice(0, max) : '')
 
 /**
  * A backup is a file from anywhere: every field is checked and bounded the way the team server checks a new lesson.

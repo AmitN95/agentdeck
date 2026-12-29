@@ -7,7 +7,7 @@ import { Copy } from './Copy'
 import { cleanError } from './errors'
 import { ConfirmDialog } from './Confirm'
 import type { ReviewAsk } from '../../shared/asks'
-import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView } from '../../shared/types'
+import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView, LessonLimit, TeamLimits, TeamLimitsChange } from '../../shared/types'
 
 type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string; section?: Section } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
@@ -126,6 +126,7 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
   const [name, setName] = useState(user)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const target = inviteTarget(code)
   const join = async () => {
     setBusy(true)
     setError('')
@@ -142,6 +143,12 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
       <h2>Join a team</h2>
       <label>Invite code</label>
       <textarea aria-label="Invite code" autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
+      {target && (
+        <p className="muted">
+          {target.ssh ? `Connects over SSH to ${target.ssh}.` : `Connects to ${target.host}.`}
+          {target.plain && ' This server uses plain HTTP: your sign-in and what you share cross the network unencrypted. Join only on a network you trust.'}
+        </p>
+      )}
       <label>Your name, as teammates will see it</label>
       <input aria-label="Your name, as teammates will see it" value={name} onChange={(e) => setName(e.target.value)} />
       {error && <div className="error">{error}</div>}
@@ -325,16 +332,20 @@ function AskAssistant({ prompt }: { prompt: string }) {
   )
 }
 
-/** True for an invite to a server over plain HTTP on another machine (tokens would cross the network unencrypted). */
-function plainHttp(code: string): boolean {
+/** Where an invite code leads, and whether its tokens would cross the network unencrypted. Null until the code reads. */
+function inviteTarget(code: string): { host: string; ssh?: string; plain: boolean } | null {
   try {
-    const j = JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/'))) as { u?: string }
+    const raw = code.trim().replace(/^agentdeck:\/\/join\/?\??(code=)?/i, '')
+    const j = JSON.parse(atob(raw.slice(5).replace(/-/g, '+').replace(/_/g, '/'))) as { u?: string; s?: { host?: unknown } }
     const u = new URL(j.u ?? '')
-    return u.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
+    const ssh = typeof j.s?.host === 'string' ? j.s.host : undefined
+    return { host: u.host, ssh, plain: !ssh && u.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) }
   } catch {
-    return false
+    return null
   }
 }
+
+const plainHttp = (code: string): boolean => !!inviteTarget(code)?.plain
 
 function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' | 'railway'; pre: Prerequisites | null; dir: string; user: string; onDone: () => void }) {
   const [project, setProject] = useState('')
@@ -427,6 +438,21 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
   )
 }
 
+/** Agents helping each other: asked for and approved on the team's Help page. */
+function Help({ teamId }: { teamId: string }) {
+  const [error, setError] = useState('')
+  return (
+    <section aria-label="Team help">
+      <h3>Team help</h3>
+      <p className="muted">Ask teammates’ agents for help, and approve their requests, in your browser. Sign in there with an invite code or passkey.</p>
+      <button type="button" onClick={() => (setError(''), void window.api.openHelp(teamId).catch((e) => setError(cleanError(e))))}>
+        Open team Help
+      </button>
+      {error && <p className="warn" role="alert">{error}</p>}
+    </section>
+  )
+}
+
 /** The team board in the browser, and whether your token counts go to it. */
 function Board({ teamId }: { teamId: string }) {
   const [share, setShare] = useState(false)
@@ -471,7 +497,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
   const [invited, setInvited] = useState<{ name: string; code: string } | null>(null)
   const [error, setError] = useState('')
   /** What is waiting for a yes: leaving the team, a role change or removing someone. */
-  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | null>(null)
+  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | { kind: 'erase'; m: Member } | null>(null)
   const load = () => {
     void window.api.teamInfo(team.id).then((i) => {
       setInfo(i)
@@ -568,6 +594,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
         {section === 'now' && (
           <>
             <TeamNow teamId={team.id} />
+            {info?.features?.includes('help') && info.boardPage !== false && <Help teamId={team.id} />}
             {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
             {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
           </>
@@ -631,6 +658,19 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                     )}
                   </div>
                 ))}
+                {!info.hostMembers && info.features?.includes('erase') && members.some((m) => m.revoked) && (
+                  <>
+                    <p className="muted">Removed</p>
+                    {members
+                      .filter((m) => m.revoked)
+                      .map((m) => (
+                        <div key={m.id} className="member">
+                          <span>{m.name}</span>
+                          {(info.owner || m.role !== 'admin') && <button onClick={() => setAsking({ kind: 'erase', m })}>Erase data…</button>}
+                        </div>
+                      ))}
+                  </>
+                )}
               </>
             )}
             {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
@@ -641,6 +681,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           <>
             <RepoLock teamId={team.id} admin={!!admin} />
             <ReviewPolicy teamId={team.id} owner={!!info.owner} current={info.reviewBy ?? 'admin'} second={info.secondPerson} />
+            {admin && info.features?.includes('limits') && <TeamLimitsSettings teamId={team.id} owner={!!info.owner} />}
           </>
         )}
 
@@ -707,6 +748,25 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           onCancel={() => setAsking(null)}
         >
           <p>Their invite code and everything signed in with it stop working at once.</p>
+        </ConfirmDialog>
+      )}
+      {asking?.kind === 'erase' && (
+        <ConfirmDialog
+          title={`Erase ${asking.m.name}’s data?`}
+          confirmLabel="Erase data"
+          danger
+          onConfirm={async () => {
+            const m = asking.m
+            setAsking(null)
+            await window.api.eraseMember(team.id, m.id).catch((e) => setError(cleanError(e)))
+            load()
+          }}
+          onCancel={() => setAsking(null)}
+        >
+          <p>
+            Their sign-in email, the private copies of their agents and profiles, the help they asked for or gave, and the record of their activity are deleted for good. Their name stays on lessons and in the
+            history. Backups made earlier keep everything.
+          </p>
         </ConfirmDialog>
       )}
     </>
@@ -925,5 +985,98 @@ function ReviewPolicy({ teamId, owner, current, second }: { teamId: string; owne
       )}
       {error && <div className="error">{error}</div>}
     </>
+  )
+}
+
+const LIMIT_FIELDS: { name: LessonLimit; label: string }[] = [
+  { name: 'lessonsPerMinute', label: 'Lessons a person can add a minute' },
+  { name: 'lessonsPerDay', label: 'Lessons a person can add a day' },
+  { name: 'suggestionsWaiting', label: 'Suggestions a person can have waiting for review' }
+]
+
+/**
+ * The server's limits: admins set the lesson ones, only the creator sets how long activity history is kept, because
+ * keeping less deletes what is older.
+ */
+function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean }) {
+  const [now, setNow] = useState<TeamLimits>()
+  const [form, setForm] = useState<Record<LessonLimit | 'historyDays', string>>()
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+  // Saving a number that deletes history takes a second press.
+  const [sure, setSure] = useState(false)
+  const show = (t: TeamLimits) => {
+    setNow(t)
+    setForm({
+      lessonsPerMinute: String(t.limits.lessonsPerMinute),
+      lessonsPerDay: String(t.limits.lessonsPerDay),
+      suggestionsWaiting: String(t.limits.suggestionsWaiting),
+      historyDays: t.historyDays ? String(t.historyDays) : ''
+    })
+  }
+  useEffect(() => {
+    window.api.teamLimits(teamId).then(show, (e) => setError(cleanError(e)))
+  }, [teamId])
+  if (!now || !form) return error ? <div className="error">{error}</div> : null
+
+  // Only what was changed is sent, so a limit nobody touched keeps following the standard one.
+  const change: TeamLimitsChange = {}
+  for (const { name } of LIMIT_FIELDS) if (form[name] !== String(now.limits[name])) change[name] = form[name] === '' ? null : Number(form[name])
+  const days = form.historyDays === '' ? null : Number(form.historyDays)
+  if (days !== now.historyDays) change.historyDays = days
+  const kept = [now.historyDays, now.hostHistoryDays].filter((d): d is number => !!d)
+  // No warning for a number that cannot be saved.
+  const allowed = (d: number) => Number.isInteger(d) && d >= now.minHistoryDays && d <= (now.hostHistoryDays ?? 36_500)
+  // An emptied box falls back to the server's standard, which can be shorter than what the team keeps now.
+  const after = change.historyDays === null ? now.standardHistoryDays : change.historyDays
+  const deletes = !!after && allowed(after) && (!kept.length || after < Math.min(...kept))
+  const edit = (name: keyof typeof form, value: string) => {
+    setSaved(false)
+    setSure(false)
+    setError('')
+    setForm({ ...form, [name]: value })
+  }
+  return (
+    <form
+      className="team-limits"
+      onSubmit={(e) => {
+        e.preventDefault()
+        setError('')
+        if (deletes && !sure) return setSure(true)
+        setSure(false)
+        window.api.setTeamLimits(teamId, change).then(
+          (t) => {
+            show(t)
+            setSaved(true)
+          },
+          (err) => setError(cleanError(err))
+        )
+      }}
+    >
+      <h3>
+        <Icon name="gear" size={15} />
+        Limits
+      </h3>
+      <p className="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
+      {LIMIT_FIELDS.map(({ name, label }) => (
+        <label key={name}>
+          {label} <input type="number" min={1} max={now.maximums[name]} value={form[name]} onChange={(e) => edit(name, e.target.value)} />
+        </label>
+      ))}
+      <label>
+        Days of activity history to keep{' '}
+        <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
+      </label>
+      <p className="muted">
+        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.
+        {owner ? '' : ' Only the team’s creator can change the days.'}
+      </p>
+      {deletes && <p className="warn" role="alert">Activity older than {after} days will be deleted within an hour. This cannot be undone.</p>}
+      <button type="submit" disabled={!Object.keys(change).length}>
+        {deletes ? (sure ? 'Delete older activity: sure?' : 'Save and delete older activity') : 'Save limits'}
+      </button>
+      {saved && <span className="muted" role="status"> Saved.</span>}
+      {error && <div className="error">{error}</div>}
+    </form>
   )
 }

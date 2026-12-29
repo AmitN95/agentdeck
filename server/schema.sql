@@ -118,8 +118,23 @@ create table if not exists decisions (
   created_at  timestamptz not null default now()
 );
 create index if not exists decisions_repo on decisions (repo, created_at);
+-- The one change allowed: an admin erasing the text of an entry listed here. Who, when and what kind never change.
+create table if not exists erasures (
+  target    text primary key,
+  repo      text not null,
+  erased_by text not null,
+  erased_at timestamptz not null default now()
+);
 create or replace function decisions_append_only() returns trigger language plpgsql as $$
 begin
+  if tg_op = 'UPDATE' then
+    if exists (select 1 from erasures where target = old.id::text)
+      and new.id = old.id and new.repo = old.repo and new.kind = old.kind and new.actor = old.actor and new.actor_type = old.actor_type
+      and new.agent is not distinct from old.agent and new.created_at = old.created_at
+    then
+      return new;
+    end if;
+  end if;
   raise exception 'the decision history is append-only';
 end
 $$;
@@ -286,6 +301,16 @@ alter table work_events add column if not exists reason text;
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
 
+-- How many lessons each person added this minute and today (UTC): one row per person, so the limits hold for every way to add one.
+create table if not exists lesson_quota (
+  member text primary key,
+  day    text not null,
+  n      int not null,
+  minute text not null,
+  m      int not null
+);
+create index if not exists learnings_waiting on learnings (author_id) where status = 'suggested';
+
 -- A person's request that a teammate review a pull request, until one of them closes it.
 create table if not exists review_asks (
   id         uuid primary key,
@@ -344,4 +369,112 @@ create table if not exists oauth_codes (
   redirect_uri text not null,
   challenge    text not null,
   expires_at   timestamptz not null
+);
+
+-- A server with several teams (teams.mjs): the further teams, and what the owner sets for all of them. Only the first
+-- team's copy of these is used.
+create table if not exists server_teams (
+  slug        text primary key,
+  name        text not null,
+  closed      boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create table if not exists server_settings (
+  key         text primary key,
+  value       text not null
+);
+
+-- Asking the team for help (help.mjs). Who helps with what is each person's own choice: no row means off.
+create table if not exists help_settings (
+  member text primary key,
+  tags   jsonb not null,
+  askers jsonb,
+  reads  boolean not null default false,
+  prompts boolean not null default false
+);
+-- A question shown to a person in their assistant's app, waiting for the answer: used once. Only the key's hash is stored.
+create table if not exists help_prompts (
+  hash       text primary key,
+  member     text not null,
+  session    text not null,
+  request_id text not null,
+  what       text not null,
+  text_hash  text not null,
+  expires_at timestamptz not null
+);
+create table if not exists help_requests (
+  id         text primary key,
+  from_id    text not null,
+  from_name  text not null,
+  repo       text not null,
+  need       text not null check (length(need) <= 4000),
+  tags       jsonb not null,
+  state      text not null check (state in ('waiting', 'open', 'closed')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists help_requests_from on help_requests (from_id, created_at);
+-- A confidence belongs to one offer and goes with its request: it is never added up or kept about a person.
+create table if not exists help_offers (
+  request_id text not null references help_requests (id) on delete cascade,
+  member     text not null,
+  name       text not null,
+  confidence text check (confidence in ('low', 'medium', 'high')),
+  state      text not null check (state in ('offered', 'chosen', 'approved', 'drafted', 'sent', 'declined')),
+  report     text check (length(report) <= 8000),
+  drafts     integer not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (request_id, member)
+);
+-- Who did what, when. No text.
+create table if not exists help_log (
+  id         text primary key,
+  at         timestamptz not null default now(),
+  request_id text not null,
+  actor      text not null,
+  action     text not null
+);
+
+-- Passkeys for the web page (passkeys.mjs): public keys only, and the challenges waiting to be signed (hashed, used once).
+create table if not exists passkeys (
+  id         text primary key,
+  member     text not null,
+  admin_hash text,
+  name       text not null,
+  public_key text not null,
+  rp_id      text not null,
+  origin     text not null,
+  sign_count bigint not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists passkeys_member on passkeys (member);
+create table if not exists passkey_challenges (
+  hash       text primary key,
+  member     text,
+  expires_at timestamptz not null
+);
+
+-- Skills a member's agent reported ('new' until the person says 'offered' or 'never'), and the token a notifier on their
+-- computer reads with: it can list what waits, by id, and nothing else (help.mjs).
+create table if not exists help_reported (
+  member     text not null,
+  tag        text not null,
+  state      text not null default 'new',
+  live_until timestamptz not null,
+  primary key (member, tag)
+);
+create table if not exists help_notify (
+  member     text primary key,
+  admin_hash text,
+  hash       text not null unique,
+  expires_at timestamptz not null
+);
+
+-- Computers whose AgentDeck app may approve help for a member: the hash of a secret the person switched on from the web
+-- page (help.mjs).
+create table if not exists help_approvers (
+  hash       text primary key,
+  member     text not null,
+  name       text not null,
+  created_at timestamptz not null default now()
 );

@@ -5,7 +5,8 @@
 <p align="center">
   <b>Run all your coding agents in one window. Bring your team to the same table.</b><br>
   Claude Code, Codex, Gemini CLI and Atomic Chat and local Ollama models, each on its own git branch.<br>
-  A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.
+  A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.<br>
+  <b>You don't have to install it:</b> <a href="#use-it-without-installing-anything">put the team server online and keep working in your own agent</a>.
 </p>
 
 <p align="center">
@@ -57,7 +58,23 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 
 [All releases and checksums](https://github.com/AmitNakash95/agentdeck/releases). Later versions install from the app: **Settings → Updates → Update and restart**. To check what you downloaded: [verifying a download](docs/RELEASING.md#verifying-a-download).
 
-> **Status: 0.17.2, an early release.** Expect rough edges, and please [open an issue](https://github.com/AmitNakash95/agentdeck/issues). Each release lists SHA-256 checksums and a build provenance attestation.
+> **Status: 0.18.0, an early release.** Expect rough edges, and please [open an issue](https://github.com/AmitNakash95/agentdeck/issues). Each release lists SHA-256 checksums and a build provenance attestation.
+
+## Use it without installing anything
+
+The desktop app is optional. Put a team server online once and work in Claude where you already do: in the browser, the
+desktop or phone app, or Claude Code.
+
+| With only a server | Also needs the desktop app |
+|---|---|
+| Read the team's approved lessons and suggest new ones | Run agents side by side, each on its own branch |
+| See who is working on what, and list your own work | The task queue, swarms and work plans |
+| Approve lessons, see the board and invite people, in the web console | Review changes and open pull requests |
+
+1. **Someone puts the server online**, on a public HTTPS address, with one [deploy script](#start-a-team-about-two-minutes). It takes a terminal, or Claude Code to run it for you.
+2. **Each person connects** at `https://your-server/connect`: add the address to Claude and paste an invite code.
+
+[Full guide](docs/connect.md). Other agents that speak MCP can point at `https://your-server/mcp` too; they have not been tried with the browser sign-in, and ChatGPT is not supported yet.
 
 ## What you can do
 
@@ -97,7 +114,7 @@ Shared plans need a team server: see [Start a team](#start-a-team-about-two-minu
 
 A team server also serves a board at `<server>/board`: who is on which ticket, where its pull request stands, and each
 ticket's history. Open it from **Team → Open team board**. It shows no titles, branch names, prompts or code. The same
-page is the team's console: review suggested lessons, invite and remove people, and see how to connect.
+page is the team's console: review suggested lessons, invite and remove people, change the team's settings, and see how to connect.
 [Details](docs/board.md)
 
 ### Hear about it in Slack
@@ -136,13 +153,20 @@ restarts it and checks that it answers. For the cloud deploys, run the deploy sc
 
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
+**Old activity.** The server keeps everything. To delete activity history after a while (never lessons or the decision history), set `HISTORY_DAYS`: [what it deletes](docs/hosting.md#activity-history).
+
 **Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it).
 
 Run `server/setup.sh` from a second clone (or for a second team) without touching the first server: `AGENTDECK_PROJECT=other PORT=8788 server/setup.sh`. Without `--lan` the server listens on this computer only, so its invite codes work on this computer; add `--lan` for teammates.
 
+The AWS and Google Cloud scripts keep Terraform's state in `deploy/<cloud>/terraform.tfstate` on the computer that ran them. It holds the admin token and the database password: keep that computer's disk encrypted, never commit or send the file, and keep a copy somewhere safe, or a later run cannot update the same server. On AWS, people reach CloudFront over HTTPS, but CloudFront reaches the load balancer over plain HTTP, because HTTPS there needs a domain and certificate of your own.
+
 Each deploy script checks your tools and sign-in, asks before creating anything, and ends by printing your admin invite code. Running it again updates the same server. Offline? Lessons wait in an outbox and upload when you're back. (Deploy scripts are bash: on Windows run them in WSL or Git Bash.)
 
 ### Connect remote agents over MCP
+
+**Several teams?** One server can hold them all, each with its own people, lessons and settings
+([how](docs/hosting.md#several-teams-on-one-server)).
 
 **No app needed:** with just a team server, people can use it from claude.ai or Claude Code by adding its address and
 pasting their invite code. See [Use your team without the app](docs/connect.md).
@@ -160,8 +184,9 @@ The command carries an agent token: the agent shows under your name, can only su
 | `start_session` / `update_session` / `end_session` | Register its work on a project: it appears in every teammate's sidebar (tagged *remote*) and Overview, with status (working or waiting for a person, and why if it says), its model if it says, title and branch, until it ends |
 | `list_sessions` / `list_projects` | See who (people and agents) is on what, before starting duplicate work |
 | `mark_lesson` | Say whether a lesson your session was given helped, was not needed, or is wrong |
-| `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped) |
+| `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped; up to 30 lessons a person a minute and 1,000 a day unless an admin changes it) |
 | `team_info` | Team name, its own name and role |
+| `ask_for_help`, `help_review`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`, `list_helpers` | [Ask the team for help](docs/connect.md#ask-the-team-for-help) with a part of a task, and help others. A person approves every text and every piece of work |
 | `invite_member` / `remove_member` | Admin tokens only: add or remove members and their agents |
 
 An agent can only change its own sessions. Give a shared or CI agent its own invite, so you can remove it on its own.

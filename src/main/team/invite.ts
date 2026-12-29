@@ -26,6 +26,7 @@ export function decodeInvite(code: string): Invite {
   try {
     const j = JSON.parse(Buffer.from(raw.slice(PREFIX.length), 'base64url').toString('utf8'))
     if (typeof j.u !== 'string' || typeof j.t !== 'string' || !['selfhosted', 'gcp', 'aws', 'railway', 'cloud'].includes(j.k)) throw 0
+    if (!['http:', 'https:'].includes(new URL(j.u).protocol)) throw 0
     const ssh =
       j.s && typeof j.s.host === 'string' ? { host: j.s.host, port: typeof j.s.port === 'number' ? j.s.port : undefined, remotePort: typeof j.s.remotePort === 'number' ? j.s.remotePort : undefined } : undefined
     return { url: j.u, token: j.t, kind: j.k, team: typeof j.n === 'string' ? j.n : 'AgentDeck team', ...(ssh ? { ssh } : {}) }

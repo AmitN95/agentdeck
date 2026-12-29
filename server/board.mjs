@@ -4,6 +4,7 @@
 // Tokens: a person sees their own per ticket. Everyone else sees only totals for a repository or a model, and only when the
 // group is at least MIN_TICKETS tickets from MIN_PEOPLE people: with two, your own figure would give you the other one.
 import { createHash, randomBytes } from 'node:crypto'
+import { inRules } from './repos.mjs'
 
 export const MIN_TICKETS = 5
 export const MIN_PEOPLE = 3
@@ -16,6 +17,10 @@ const PR_STATES = new Set(['open', 'draft', 'merged', 'closed'])
 const CHECKS = new Set(['pass', 'fail', 'pending', 'none'])
 const COUNTS = ['input', 'output', 'cacheRead', 'cacheWrite']
 const MODEL = /^\w[\w.:/@-]{0,99}$/
+// What the board reads, each a fixed text: see `inRules`. $4 is no tickets at all.
+const LIVE = `select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $4 and ${inRules(1)} limit 5000`
+const REPORTED = `select * from session_work where updated_at >= now() - interval '${DAYS} days' and ${inRules(1)} order by updated_at limit 20000`
+const EVENTS = `select repo, tickets, at from work_events where at >= now() - interval '${DAYS} days' and tickets <> $4 and ${inRules(1)} order by seq desc limit 5000`
 
 const sha256 = (t) => createHash('sha256').update(t).digest('hex')
 const total = (t) => COUNTS.reduce((n, k) => n + t[k], 0)
@@ -47,7 +52,7 @@ export function column({ pr, sessions, held }) {
   return held || pr?.state === 'draft' ? 'working' : 'idle'
 }
 
-export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true }) {
+export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDeck team', tokens: adminTokens, keyStands = async () => true, hostMembers = false }) {
   const { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } = helpers
 
   const count = (v) => {
@@ -98,17 +103,13 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
 
   async function view(who) {
     const mine = ownerOf(who)
-    const since = `now() - interval '${DAYS} days'`
     // Left out before anything is put together: one ticket can be worked on in a repository this person sees and in one they do not.
-    const rowsFor = async (text, params = []) => {
-      const here = await within(who, params)
-      return acceptedOnly((await pool.query(text(here), params)).rows, (r) => r.repo, who)
-    }
+    const rowsFor = async (text, ...params) => acceptedOnly((await pool.query(text, [...(await within(who)), ...params])).rows, (r) => r.repo, who)
     const [claims, live, reported, events] = await Promise.all([
       log.claims(mine).then((rows) => acceptedOnly(rows, (c) => c.repo, who)),
-      rowsFor((here) => `select * from presence where updated_at >= now() - interval '1 minute' and tickets <> $1 ${here} limit 5000`, [[]]),
-      rowsFor((here) => `select * from session_work where updated_at >= ${since} ${here} order by updated_at limit 20000`),
-      rowsFor((here) => `select repo, tickets, at from work_events where at >= ${since} and tickets <> $1 ${here} order by seq desc limit 5000`, [[]])
+      rowsFor(LIVE, []),
+      rowsFor(REPORTED),
+      rowsFor(EVENTS, [])
     ])
 
     const found = new Map()
@@ -144,6 +145,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     return {
       you: who.name,
       team: teamName,
+      ...(hostMembers ? { hostMembers } : {}),
       days: DAYS,
       tickets: list.sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 500),
       totals: {
@@ -154,6 +156,9 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
       }
     }
   }
+
+  const wasListed = async (session, user) =>
+    (await pool.query("select 1 as found from work_events where session = $1 and user_name = $2 and type in ('session.started', 'session.status') limit 1", [session, user])).rows.length > 0
 
   const routes = {
     'PUT /v1/work': async (req, _url, who) => {
@@ -174,8 +179,17 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
         if (!w.tickets.length) continue
         await acceptRepo(w.repo, who)
         const member = ownerOf(who)
-        const before = (await pool.query('select member, pr from session_work where session = $1', [w.session])).rows[0]
-        if (before && before.member !== member) continue
+        // A session belongs to whoever is listing it (presence): nobody else reports its work, the admin included.
+        const listed = (await pool.query('select owner from presence where id = $1', [w.session])).rows[0]?.owner
+        if (listed && listed !== member) continue
+        let before = (await pool.query('select member, user_name, pr from session_work where session = $1', [w.session])).rows[0]
+        if (before && before.member !== member) {
+          // Somebody else's report got here first. Whoever is listing the session takes it over, unless the one who made
+          // it was listed under this id too: then it is their finished session, and it stays theirs.
+          if (!listed || (await wasListed(w.session, before.user_name))) continue
+          await pool.query('delete from session_work where session = $1 and member = $2', [w.session, before.member])
+          before = undefined
+        }
         if (!before && (await pool.query('select count(*)::int as n from session_work where member = $1', [member])).rows[0].n >= MAX_ROWS) {
           await pool.query('delete from session_work where session = (select session from session_work where member = $1 order by updated_at limit 1)', [member])
         }

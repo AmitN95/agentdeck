@@ -1,5 +1,6 @@
 import { useDialog } from './dialog'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { keepOrder, useLive } from './useLive'
 import { Icon } from './Icon'
 import { agentLabel, similarLessons } from '../../shared/review'
 import type { Learning, LessonDetails as Details, ReviewItem, ReviewView } from '../../shared/types'
@@ -114,26 +115,63 @@ function LessonDetails({ lesson: l }: { lesson: Learning }) {
  * Review: lessons AI agents suggested wait here until a person approves them (nothing a session reads changes before
  * that); approved lessons can be removed again; the history shows every decision on every project, and never changes.
  */
+/** Words that should never have been stored: asked twice, as nothing brings them back. */
+function Erase({ sure, onSure, onErase, disabled }: { sure: boolean; onSure: (sure: boolean) => void; onErase: () => void; disabled: boolean }) {
+  return (
+    <>
+      {sure && <span className="muted">Erase these words for good? Who and when stays in the history.</span>}
+      {sure && <button onClick={() => onSure(false)}>Keep</button>}
+      <button className={sure ? 'danger' : ''} disabled={disabled} onClick={() => (sure ? onErase() : onSure(true))}>
+        {sure ? 'Erase' : 'Erase text…'}
+      </button>
+    </>
+  )
+}
+
 export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => void; onChanged?: () => void; inline?: boolean }) {
   const [view, setView] = useState<ReviewView | null>(null)
   const [tab, setTab] = useState<Tab>('suggested')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [erasing, setErasing] = useState('')
   const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
   const [removing, setRemoving] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [only, setOnly] = useState('')
 
-  useEffect(() => {
-    let alive = true
-    window.api
-      .reviewList()
-      .then((v) => alive && setView(v))
-      .catch((e: Error) => alive && setError(e.message))
-    return () => {
-      alive = false
+  const [loadError, setLoadError] = useState('')
+  const waiting = useRef<number | null>(null)
+  /** Shows a newer view without moving what is already on screen, and keeps the badge in step with it. */
+  const show = (next: ReviewView) => {
+    setView((was) => (was ? { ...next, suggested: keepOrder(was.suggested, next.suggested) } : next))
+    if (waiting.current !== null && waiting.current !== next.suggested.length) onChanged?.()
+    waiting.current = next.suggested.length
+    setLoadError('')
+  }
+  // Agents suggest lessons while this is open. A failed reload keeps what is shown.
+  const drop = useLive(
+    (fresh) =>
+      window.api.reviewList().then(
+        (v) => fresh() && show(v),
+        (e: Error) => fresh() && setLoadError(e.message)
+      ),
+    5_000
+  )
+
+  const erase = async (teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const next = await window.api.reviewErase(teamId, repo, kind, id)
+      // A reload already on its way still has the erased words: it is not shown.
+      drop()
+      show(next)
+    } catch (e) {
+      setError((e as Error).message)
     }
-  }, [])
+    setBusy(false)
+  }
 
   const run = async (items: ReviewItem[], action: 'approve' | 'reject', text?: string, details?: Details) => {
     if (busy || !items.length) return
@@ -143,7 +181,8 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       let next: ReviewView | undefined
       // Details go only with an edit, which is of one lesson.
       for (const l of items) next = await window.api.reviewDecide(l.teamId, l.repo, l.id, action, text, ...(details ? [details] : []))
-      if (next) setView(next)
+      drop()
+      if (next) show(next)
       setEditing(null)
       setRemoving('')
       setPicked(new Set())
@@ -159,6 +198,8 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const projects = useMemo(() => [...new Set(view?.history.map((h) => h.repo))].sort(), [view])
   const history = (view?.history ?? []).filter((h) => !only || h.repo === only)
   const open = (view?.suggested ?? []).filter((l) => l.canReview)
+  // Someone else may have decided one you ticked.
+  const chosen = open.filter((l) => picked.has(l.id))
 
   const similar = useMemo(() => similarLessons(view?.suggested ?? [], [...(view?.suggested ?? []), ...(view?.approved ?? [])]), [view])
 
@@ -183,19 +224,19 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
           </button>
         </div>
 
-        {error && <div className="error" role="alert">{error}</div>}
-        {!view && !error && <p className="muted">Loading…</p>}
+        {(error || (!view && loadError)) && <div className="error" role="alert">{error || loadError}</div>}
+        {!view && !error && !loadError && <p className="muted">Loading…</p>}
 
         {view && tab === 'suggested' && (
           <ScrollList>
             {view.suggested.length === 0 && <p className="muted">Nothing is waiting. Lessons agents suggest will show up here.</p>}
             {open.length > 1 && (
               <div className="row">
-                <button onClick={() => setPicked(picked.size === open.length ? new Set() : new Set(open.map((l) => l.id)))}>
-                  {picked.size === open.length ? 'Select none' : 'Select all'}
+                <button onClick={() => setPicked(chosen.length === open.length ? new Set() : new Set(open.map((l) => l.id)))}>
+                  {chosen.length === open.length ? 'Select none' : 'Select all'}
                 </button>
-                <button className="primary" disabled={!picked.size || busy} onClick={() => void run(open.filter((l) => picked.has(l.id)), 'approve')}>
-                  Approve selected ({picked.size})
+                <button className="primary" disabled={!chosen.length || busy} onClick={() => void run(chosen, 'approve')}>
+                  Approve selected ({chosen.length})
                 </button>
               </div>
             )}
@@ -293,28 +334,31 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     )}
                   </div>
                 )}
-                {l.canReview && removing !== l.id && editing?.id !== l.id && (
+                {(l.canReview || l.canErase) && editing?.id !== l.id && (
                   <div className="row end">
-                    <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
-                      Edit
-                    </button>
+                    {/* One row; asking "are you sure" puts the other actions away. */}
+                    {l.canReview && removing !== l.id && erasing !== l.id && (
+                      <>
+                        <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
+                          Edit
+                        </button>
+                        <button onClick={() => setRemoving(l.id)}>Remove…</button>
+                      </>
+                    )}
+                    {l.canReview && removing === l.id && (
+                      <>
+                        <span className="muted">Remove it from every future session?</span>
+                        <button onClick={() => setRemoving('')}>Keep</button>
+                        <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
+                          Remove lesson
+                        </button>
+                      </>
+                    )}
+                    {l.canErase && removing !== l.id && (
+                      <Erase sure={erasing === l.id} onSure={(sure) => setErasing(sure ? l.id : '')} disabled={busy} onErase={() => void erase(l.teamId, l.repo, 'lesson', l.id)} />
+                    )}
                   </div>
                 )}
-                {l.canReview &&
-                  editing?.id !== l.id &&
-                  (removing === l.id ? (
-                    <div className="row end">
-                      <span className="muted">Remove it from every future session?</span>
-                      <button onClick={() => setRemoving('')}>Keep</button>
-                      <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
-                        Remove lesson
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="row end">
-                      <button onClick={() => setRemoving(l.id)}>Remove…</button>
-                    </div>
-                  ))}
               </article>
             ))}
           </ScrollList>
@@ -322,7 +366,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
         {view && tab === 'history' && (
           <ScrollList>
-            <p className="muted">Every decision on your projects, newest first. It is only ever added to: nothing here can be edited or deleted.</p>
+            <p className="muted">Every decision on your projects, newest first. It is only ever added to. An admin can erase the words of an entry that should never have been stored.</p>
             {view.tally.length > 0 && (
               <table className="tally" aria-label="What each agent suggested">
                 <thead>
@@ -379,6 +423,11 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   </>
                 )}
                 {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
+                {h.canErase && !h.text.startsWith('Erased by ') && (
+                  <div className="row end">
+                    <Erase sure={erasing === h.id} onSure={(sure) => setErasing(sure ? h.id : '')} disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />
+                  </div>
+                )}
               </article>
             ))}
           </ScrollList>

@@ -26,6 +26,15 @@ variable "team_name" {
   type    = string
   default = "AgentDeck team"
 }
+variable "history_days" {
+  type        = string
+  default     = ""
+  description = "Delete activity history older than this many days (30 or more). Empty keeps everything."
+  validation {
+    condition     = var.history_days == "" || can(regex("^([3-9][0-9]|[1-9][0-9]{2,})$", var.history_days))
+    error_message = "history_days is a whole number of days, 30 or more, or empty."
+  }
+}
 variable "db_tier" {
   type    = string
   default = "db-f1-micro"
@@ -185,9 +194,18 @@ resource "google_cloud_run_v2_service" "server" {
         name  = "AGENTDECK_KIND"
         value = "gcp"
       }
+      # Cloud Run's front end adds the caller's address to X-Forwarded-For.
+      env {
+        name  = "TRUSTED_PROXIES"
+        value = "1"
+      }
       env {
         name  = "TEAM_NAME"
         value = var.team_name
+      }
+      env {
+        name  = "HISTORY_DAYS"
+        value = var.history_days
       }
       env {
         name = "TEAM_TOKEN"

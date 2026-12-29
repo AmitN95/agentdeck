@@ -81,3 +81,8 @@ it('keeps scrolled text from showing through a dialog’s pinned buttons', () =>
 it('keeps the keyboard focus ring over a button’s own shadow', () => {
   expect(css).toMatch(/button:focus-visible,[^{]*\[role='tab'\]:focus-visible \{ box-shadow: var\(--focus\) !important; \}/)
 })
+
+it('drops the view names, not the icons, where the sidebar is too narrow for both', () => {
+  expect(css).toMatch(/\.view-switch \{ container-type: inline-size; \}/)
+  expect(css).toMatch(/@container \(max-width: 232px\) \{[^@]*\.view-switch \.view-name \{ position: absolute;[^@]*\.view-switch button > \.icon \{ display: inline-block; \}/)
+})
