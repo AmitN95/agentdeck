@@ -218,6 +218,11 @@ input:disabled, select:disabled { opacity: 0.45; }
 
 @media (max-width: 1100px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) {
+  /* Standard and maximum go under their label: there is no room for three across. */
+  .setting.pair { flex-wrap: wrap; row-gap: 6px; }
+  .setting.pair > span:first-child { flex: 1 0 100%; }
+  .setting.pair.head > span:first-child { display: none; }
+  .setting.pair input[type='number'], .setting.pair.head > span + span { flex: 1; width: 0; min-width: 0; }
   .app { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 100%; }
   .repos, .group-title { display: none; }
   .nav { flex-direction: row; flex-wrap: wrap; }
