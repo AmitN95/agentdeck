@@ -104,6 +104,7 @@ You get an app notification when a request comes in, when something needs your a
 **Approve and start** opens an ordinary session, named for who you are helping, in your clone of the repository, so you
 can watch the agent work, answer it and stop it. It starts in Claude Code's default permission mode, so it asks before
 anything your own allow rules do not already cover. **Approve only** leaves it to your agent.
+When the agent has drafted its report, it shows it in the session, and **Send report** appears under the terminal.
 
 The app keeps the key apart from its sign-in, which agents on your computer can read, and sends it only to the server
 it was made for. On macOS it is saved encrypted by your keychain. On Windows and Linux other programs of yours could

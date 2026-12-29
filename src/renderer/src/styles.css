@@ -1445,3 +1445,9 @@ li.not_checked .run-mark { color: var(--t-amber); }
 .help-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .help-skill { display: flex; align-items: center; gap: 8px; }
 .help-skill span { margin-inline-end: auto; }
+
+/* A drafted help report, under the helping session's terminal. */
+.help-report { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 12px 14px; border-top: 2px solid var(--amber); max-height: 55%; min-height: 0; flex: none; overflow: auto; }
+.help-read { max-height: 240px; min-height: 60px; flex: none; overflow: auto; border-radius: 8px; }
+.help-report .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.help-report.done { border-top-color: var(--line); color: var(--muted); }

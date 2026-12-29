@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HelpData, HelpTeam } from '../../shared/help'
-import { HelpView, useHelp } from './Help'
+import { HelpReport, HelpView, useHelp } from './Help'
 import { stubApi } from './test/dom'
 
 afterEach(cleanup)
@@ -153,5 +153,42 @@ describe('opening Help from a notification', () => {
     const teams = [{ id: 't', name: 'Acme', data: data() }, { id: 'u', name: 'Down', error: 'Cannot reach down.test' }]
     render(<HelpView teams={teams} reload={async () => {}} setWaiting={() => {}} team="u" />)
     expect(screen.getByRole('alert').textContent).toBe('Cannot reach down.test')
+  })
+})
+
+describe('the report, under the session that wrote it', () => {
+  const session = { id: 's', status: 'idle', help: { request: 'r9', from: 'Lior' } } as never
+  const team = (state: 'approved' | 'drafted' | 'sent', more: object = {}) => [{ id: 't', name: 'Acme', data: data({ toHelp: [{ id: 'r9', from: 'Lior', state, repo: 'github.com/acme/shop', tags: ['aws'], expiresAt: new Date(Date.now() + 86_400_000).toISOString(), report: 'It costs $61 a month.', reportHash: 'h1', ...more }] }) }]
+  const show = (teams: ReturnType<typeof team>) => render(<HelpReport session={session} teams={teams} reload={async () => {}} setWaiting={() => {}} />)
+
+  it('shows the drafted text and sends exactly that', async () => {
+    const helpDo = vi.fn(async () => ({}))
+    stubApi({ helpDo })
+    show(team('drafted'))
+    expect(screen.getByText('It costs $61 a month.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }))
+    expect(helpDo).toHaveBeenCalledWith('t', 'approve', { id: 'r9', what: 'report', hash: 'h1' })
+  })
+
+  it('cannot send a long report before its end has been on screen', () => {
+    stubApi()
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+    show(team('drafted'))
+    const send = screen.getByRole('button', { name: 'Send report' }) as HTMLButtonElement
+    expect(send.disabled).toBe(true)
+    const box = document.querySelector('.help-read')!
+    box.scrollTop = 900
+    fireEvent.scroll(box)
+    expect(send.disabled).toBe(false)
+    height.mockRestore()
+  })
+
+  it('says nothing before there is a report, and that it went once sent', () => {
+    stubApi()
+    const view = show(team('approved'))
+    expect(view.container.textContent).toBe('')
+    view.unmount()
+    show(team('sent'))
+    expect(screen.getByRole('status').textContent).toBe('Report sent to Lior.')
   })
 })

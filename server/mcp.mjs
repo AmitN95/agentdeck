@@ -421,7 +421,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       await desk.report(who, id, a.report)
       const prompted = await asking(who, call, (await desk.pending(who)).find((p) => p.id === id && p.what === 'report'))
       if (prompted) return prompted
-      return ok(`Drafted. It is not sent yet: ask your person to read and approve it at ${page} (Help), or in the AgentDeck app.`)
+      return ok(`Drafted, not sent. Show your person the whole report here, exactly as you submitted it, so they can read it. They send it from AgentDeck (under this session, or Help) or at ${page} (Help).`)
     }),
 
     cancel_help: helping(async (a, who) => {

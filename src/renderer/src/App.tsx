@@ -29,7 +29,7 @@ import type { ProfileView } from '../../shared/profiles'
 import { ProfilePicker } from './Profiles'
 import { RivalModelTip } from './RivalModelTip'
 import { TeamDialog } from './TeamDialog'
-import { HelpView, useHelp } from './Help'
+import { HelpReport, HelpView, useHelp } from './Help'
 import { ContextNote } from './InitialContext'
 import { SettingsDialog } from './SettingsDialog'
 import { LearningDialog } from './LearningDialog'
@@ -107,6 +107,14 @@ export function App() {
   const openRef = useRef<(id: string) => void>(() => {})
   const stepRef = useRef<(by: number) => void>(() => {})
   const nextRef = useRef<() => void>(() => {})
+  const helpRef = useRef<(c: { id?: string; team?: string }) => void>(() => {})
+  // A notification about help goes to the session doing it, which shows the report; else to the Help screen.
+  helpRef.current = (c) => {
+    const doing = c.id ? sessions.find((s) => s.help?.request === c.id) : undefined
+    if (doing) return openRef.current(doing.id)
+    setHelpTeam(c.team)
+    setView('help')
+  }
   // The app menu and the menu bar / tray icon.
   useEffect(
     () =>
@@ -154,7 +162,7 @@ export function App() {
         } else if (c.type === 'step-session') stepRef.current(c.by)
         else if (c.type === 'next-for-you') nextRef.current()
         else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
-        else if (c.type === 'help') (setHelpTeam(c.team), setView('help'))
+        else if (c.type === 'help') helpRef.current(c)
       }),
     []
   )
@@ -487,7 +495,7 @@ export function App() {
             if (c.type === 'open-session') openSession(c.id)
             else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
             else if (c.type === 'tools') setView('tools')
-            else if (c.type === 'help') (setHelpTeam(c.team), setView('help'))
+            else if (c.type === 'help') helpRef.current(c)
             else if (c.type === 'review') openTools('review')
             else if (c.type === 'settings') (setSettingsTab(c.tab === 'data' ? 'data' : undefined), setShowSettings(true))
             else setView('sessions')
@@ -512,6 +520,7 @@ export function App() {
               <SessionView
                 key={active.id}
                 session={active}
+                help={help}
                 action={pendingAction?.id === active.id ? pendingAction : undefined}
                 onActionDone={() => setPendingAction(null)}
               />
@@ -521,6 +530,7 @@ export function App() {
                 <SessionView
                   key={split.id}
                   session={split}
+                  help={help}
                   action={pendingAction?.id === split.id ? pendingAction : undefined}
                   onActionDone={() => setPendingAction(null)}
                   onCloseSplit={() => setSplitId(null)}
@@ -643,11 +653,13 @@ const shortcut = (key: string) => (isMac ? `⇧⌘${key === 'Enter' ? '↩' : ke
 
 function SessionView({
   session,
+  help,
   action,
   onActionDone,
   onCloseSplit
 }: {
   session: Session
+  help: ReturnType<typeof useHelp>
   action?: { action: 'rename' | 'learning' | 'changes'; n: number }
   onActionDone?: () => void
   onCloseSplit?: () => void
@@ -768,6 +780,7 @@ function SessionView({
         <TerminalPane id={session.id} visible={tab === 'terminal'} />
         <StoppedNotice session={session} onResume={() => void run(window.api.restart(session.id))} />
       </div>
+      {session.help && <HelpReport session={session} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} />}
       {tab === 'changes' && <Changes session={session} onError={setError} />}
       {learning && <LearningDialog session={session} onClose={() => setLearning(false)} />}
     </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { askedGroup, incomingGroup, needsYou, pickable, type HelpAction, type HelpAsked, type HelpData, type HelpGroup, type HelpIncoming, type HelpOffer, type HelpRequest, type HelpTeam } from '../../shared/help'
 import { cleanError } from './errors'
+import type { Session } from '../../shared/types'
 
 /** Every team's help, read again every half minute, and every few seconds while approvals are being switched on. */
 export function useHelp() {
@@ -270,13 +271,14 @@ interface Sessions {
   onOpen: (id: string) => void
 }
 
-function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
+/** One team's help: acting on it, switching approvals on, and not acting on what only just changed. */
+function useTeam(team: HelpTeam | undefined, reload: () => Promise<void>, setWaiting: (on: boolean) => void, watched: unknown) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [code, setCode] = useState('')
-  const data = team.data
+  const data = team?.data
   // Cards that moved under the pointer cannot be approved by a click already on its way.
-  const shape = JSON.stringify([data?.asked, data?.toHelp])
+  const shape = JSON.stringify(watched)
   const [settled, setSettled] = useState(shape)
   const first = useRef(true)
   useEffect(() => {
@@ -295,7 +297,7 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     setError('')
     setBusy(true)
     try {
-      return await window.api.helpDo(team.id, action, body)
+      return await window.api.helpDo(team!.id, action, body)
     } catch (e) {
       setError(cleanError(e as Error))
     } finally {
@@ -304,6 +306,38 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
       setBusy(false)
     }
   }
+  const allow = async () => {
+    setError('')
+    try {
+      setCode(await window.api.helpAllow(team!.id))
+      setWaiting(true)
+    } catch (e) {
+      setError(cleanError(e as Error))
+    }
+  }
+
+  return { data, run, allow, code, error, setError, busy, moved: settled !== shape }
+}
+
+function AllowApprovals({ code, allow }: { code: string; allow: () => Promise<void> }) {
+  return (
+    <section className="help-allow">
+      <strong>Approvals are off on this computer</strong>
+      <p>
+        Turn them on once, on the team’s web page. The app keeps a key in your system keychain, so an agent reading its sign-in still cannot approve for you.
+      </p>
+      {code ? (
+        <p>
+          Allow it in the browser, only if it shows <code className="help-pair">{code}</code>
+        </p>
+      ) : null}
+      <button type="button" className="primary" onClick={() => void allow()}>{code ? 'Open the page again' : 'Allow approvals'}</button>
+    </section>
+  )
+}
+
+function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
+  const { data, run, allow, code, error, setError, busy, moved } = useTeam(team, reload, setWaiting, [team.data?.asked, team.data?.toHelp])
   const start = async (request: string) => {
     setError('')
     try {
@@ -319,19 +353,8 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     }
   }
   const watch = (request: string): Watch => ({ session: sessions.find((s) => s.help?.request === request)?.id, start: () => void start(request), open: onOpen })
-  const allow = async () => {
-    setError('')
-    try {
-      setCode(await window.api.helpAllow(team.id))
-      setWaiting(true)
-    } catch (e) {
-      setError(cleanError(e as Error))
-    }
-  }
-
   if (!data) return <p className="error" role="alert">{team.error}</p>
   const off = busy || !data.canApprove
-  const moved = settled !== shape
   const cards: [HelpGroup, ReactNode][] = [
     ...data.asked.map((r): [HelpGroup, ReactNode] => [askedGroup(r), <Asked key={r.id} r={r} run={run} off={off || moved} />]),
     ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} watch={watch(r.id)} />])
@@ -341,18 +364,7 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     <>
       {error && <p className="error" role="alert">{error}</p>}
       {!data.canApprove && (
-        <section className="help-allow">
-          <strong>Approvals are off on this computer</strong>
-          <p>
-            Turn them on once, on the team’s web page. The app keeps a key in your system keychain, so an agent reading its sign-in still cannot approve for you.
-          </p>
-          {code ? (
-            <p>
-              Allow it in the browser, only if it shows <code className="help-pair">{code}</code>
-            </p>
-          ) : null}
-          <button type="button" className="primary" onClick={() => void allow()}>{code ? 'Open the page again' : 'Allow approvals'}</button>
-        </section>
+        <AllowApprovals code={code} allow={allow} />
       )}
       {fresh.map((r) => (
         <div className="help-new" key={r.tag}>
@@ -378,6 +390,56 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
       )}
       <Settings data={data} run={run} off={off} server={team.server} />
     </>
+  )
+}
+
+/**
+ * Under a helping session's terminal: the report the agent drafted, to read and send without leaving the session. The
+ * agent cannot press this; it is approved with the app's own key, as on the Help screen.
+ */
+export function HelpReport({ session, teams, reload, setWaiting }: { session: Session; teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void }) {
+  const team = teams.find((t) => t.data?.toHelp.some((r) => r.id === session.help?.request))
+  const r = team?.data?.toHelp.find((x) => x.id === session.help?.request)
+  const { data, run, allow, code, error, busy, moved } = useTeam(team, reload, setWaiting, [r?.reportHash])
+  // What is sent has been on screen: a long report has to be scrolled to its end first.
+  const box = useRef<HTMLDivElement>(null)
+  const [seen, setSeen] = useState('')
+  const look = () => {
+    const el = box.current
+    if (el && r?.reportHash && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) setSeen(r.reportHash)
+  }
+  useEffect(look)
+  const unread = seen !== r?.reportHash
+  // Read every few seconds while the agent works, so its report shows up as it is drafted.
+  const working = !!session.help && session.status !== 'exited' && r?.state !== 'sent'
+  useEffect(() => {
+    if (!working) return
+    const timer = setInterval(() => void reload(), 3000)
+    return () => clearInterval(timer)
+  }, [working, reload])
+  useEffect(() => {
+    if (session.help) void reload()
+  }, [session.help, session.status, reload])
+  if (!data || !r) return null
+  if (r.state === 'sent') return <p className="help-report done" role="status">Report sent to {r.from}.</p>
+  if (r.state !== 'drafted') return null
+  const off = busy || moved || !data.canApprove
+  return (
+    <section className="help-report" aria-label="Report to send">
+      <strong>Send this report to {r.from}?</strong>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!data.canApprove && <AllowApprovals code={code} allow={allow} />}
+      {r.report && (
+        <div className="help-read" ref={box} onScroll={look} tabIndex={0}>
+          <Exact text={r.report} full />
+        </div>
+      )}
+      <div className="row">
+        <button type="button" className="primary" disabled={off || !r.reportHash || unread} onClick={() => void run('approve', { id: r.id, what: 'report', hash: r.reportHash })}>Send report</button>
+        <Twice label="Discard report" disabled={off} run={() => void run('cancel', { id: r.id })} />
+        <small className="muted">{unread ? 'Scroll to the end of the report to send it.' : 'To change it, tell the agent what to fix.'}</small>
+      </div>
+    </section>
   )
 }
 
