@@ -25,6 +25,7 @@ const api: Api = {
   inviteMember: (id, name) => ipcRenderer.invoke('team:invite', id, name),
   reinviteMember: (id, memberId) => ipcRenderer.invoke('team:reinvite', id, memberId),
   revokeMember: (id, memberId) => ipcRenderer.invoke('team:revoke', id, memberId),
+  eraseMember: (id, memberId) => ipcRenderer.invoke('team:erase-member', id, memberId),
   reviewErase: (teamId, repo, id) => ipcRenderer.invoke('review:erase', teamId, repo, id),
   setMemberRole: (id, memberId, role) => ipcRenderer.invoke('team:role', id, memberId, role),
   mcpEndpoint: (id) => ipcRenderer.invoke('team:mcp', id),

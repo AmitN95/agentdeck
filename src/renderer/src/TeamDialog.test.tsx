@@ -318,3 +318,18 @@ describe('joining by invite code', () => {
     expect(screen.getByText('Connects over SSH to studio.local.')).toBeTruthy()
   })
 })
+
+describe('team screen: a removed member’s data', () => {
+  beforeEach(() => void (at = 'people'))
+
+  it('is erased only on request, after saying what goes and what stays', async () => {
+    const eraseMember = vi.fn(() => Promise.resolve())
+    open({ info: { ...info('admin'), features: ['erase'] }, members: [member('Dana', 'member', true)], api: { eraseMember } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Erase data…' }))
+    const dialog = screen.getByRole('alertdialog', { name: 'Erase Dana’s data?' })
+    expect(within(dialog).getByText(/Their name stays on lessons/)).toBeTruthy()
+    expect(eraseMember).not.toHaveBeenCalled()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Erase data' }))
+    expect(eraseMember).toHaveBeenCalledWith('t1', 'id-Dana')
+  })
+})

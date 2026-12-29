@@ -243,6 +243,10 @@ export class Team {
     await this.server()?.revokeMember(id)
   }
 
+  async eraseMember(id: string): Promise<void> {
+    await this.server()?.eraseMember(id)
+  }
+
   /** Whether you may erase a lesson's text: on Personal you, on a team server that can, its admins. */
   async canErase(): Promise<boolean> {
     if (!this.server()) return !!this.backend.eraseLearning

@@ -1210,6 +1210,7 @@ ipcMain.handle('team:repos:remove', (_e, id: string, pattern: string) => teams.g
 ipcMain.handle('team:invite', (_e, id: string, name: string) => teams.get(id).invite(name))
 ipcMain.handle('team:reinvite', (_e, id: string, memberId: string) => teams.get(id).reinvite(String(memberId)))
 ipcMain.handle('team:revoke', (_e, id: string, memberId: string) => teams.get(id).revoke(memberId))
+ipcMain.handle('team:erase-member', (_e, id: string, memberId: string) => teams.get(id).eraseMember(String(memberId)))
 ipcMain.handle('review:erase', (_e, teamId: string, repo: string, id: string) => sessions.erase(teamId, String(repo), String(id)))
 ipcMain.handle('team:role', (_e, id: string, memberId: string, role: string) =>
   teams.get(id).setRole(String(memberId), role === 'admin' ? 'admin' : 'member')

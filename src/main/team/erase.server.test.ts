@@ -52,3 +52,25 @@ describe('erasing a lesson’s text', () => {
     for (const sql of ["update decisions set text = 'use npm'", "update decisions set text = '', actor = 'b'", 'delete from decisions']) await expect(t.pool.query(sql)).rejects.toThrow('append-only')
   })
 })
+
+describe('erasing a removed member’s data', () => {
+  it('takes their private copies and activity, and leaves their name and everyone else’s', async () => {
+    const t = await team()
+    const lee = await t.join('lee')
+    const dana = await t.join('dana')
+    for (const who of [lee, dana]) {
+      await t.pool.query('insert into agent_defs (owner, id, def) values ($1, $2, $3)', [who.id, 'a', {}])
+      await t.pool.query('insert into sso_members (issuer, subject, member_id, email) values ($1, $2, $3, $4)', ['i', who.id, who.id, `${who.id}@acme.test`])
+    }
+    for (const user of ['lee', 'dana']) await t.pool.query('insert into work_events (type, repo, user_name, session, agent) values ($1, $2, $3, $4, $5)', ['session.started', repo, user, `s-${user}`, 'claude'])
+    expect((await t.call('POST', '/v1/members/erase', { id: lee.id })).status).toBe(409) // still in the team
+    await t.call('POST', '/v1/members/revoke', { id: lee.id })
+    expect((await t.call('POST', '/v1/members/erase', { id: lee.id }, dana.token)).status).toBe(403)
+    expect((await t.call('POST', '/v1/members/erase', { id: lee.id })).status).toBe(200)
+    expect(await t.rows('select owner from agent_defs')).toEqual([{ owner: dana.id }])
+    expect(await t.rows('select user_name from work_events')).toEqual([{ user_name: 'dana' }])
+    // The link stays without the email, so single sign-on keeps refusing them.
+    expect(await t.rows('select email from sso_members where member_id = $1', [lee.id])).toEqual([{ email: '' }])
+    expect((await t.call('GET', '/v1/members')).body).toContainEqual(expect.objectContaining({ name: 'lee', revoked: true }))
+  })
+})

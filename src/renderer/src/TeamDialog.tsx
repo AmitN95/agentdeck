@@ -482,7 +482,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
   const [invited, setInvited] = useState<{ name: string; code: string } | null>(null)
   const [error, setError] = useState('')
   /** What is waiting for a yes: leaving the team, a role change or removing someone. */
-  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | null>(null)
+  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | { kind: 'erase'; m: Member } | null>(null)
   const load = () => {
     void window.api.teamInfo(team.id).then((i) => {
       setInfo(i)
@@ -642,6 +642,19 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                     )}
                   </div>
                 ))}
+                {!info.hostMembers && info.features?.includes('erase') && members.some((m) => m.revoked) && (
+                  <>
+                    <p className="muted">Removed</p>
+                    {members
+                      .filter((m) => m.revoked)
+                      .map((m) => (
+                        <div key={m.id} className="member">
+                          <span>{m.name}</span>
+                          {(info.owner || m.role !== 'admin') && <button onClick={() => setAsking({ kind: 'erase', m })}>Erase data…</button>}
+                        </div>
+                      ))}
+                  </>
+                )}
               </>
             )}
             {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
@@ -718,6 +731,25 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           onCancel={() => setAsking(null)}
         >
           <p>Their invite code and everything signed in with it stop working at once.</p>
+        </ConfirmDialog>
+      )}
+      {asking?.kind === 'erase' && (
+        <ConfirmDialog
+          title={`Erase ${asking.m.name}’s data?`}
+          confirmLabel="Erase data"
+          danger
+          onConfirm={async () => {
+            const m = asking.m
+            setAsking(null)
+            await window.api.eraseMember(team.id, m.id).catch((e) => setError(cleanError(e)))
+            load()
+          }}
+          onCancel={() => setAsking(null)}
+        >
+          <p>
+            Their sign-in email, the private copies of their agents and profiles, and the record of their activity are deleted for good. Their name stays on lessons and in the
+            history. Backups made earlier keep everything.
+          </p>
         </ConfirmDialog>
       )}
     </>

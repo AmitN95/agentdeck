@@ -118,6 +118,11 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/learnings/erase', 'POST', { id })
   }
 
+  /** What a removed member's account leaves that is about them. */
+  async eraseMember(id: string): Promise<void> {
+    await this.call('/v1/members/erase', 'POST', { id })
+  }
+
   async setMemberRole(id: string, role: 'admin' | 'member'): Promise<void> {
     await this.call('/v1/members/role', 'POST', { id, role })
   }

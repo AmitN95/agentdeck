@@ -819,6 +819,34 @@ export function teamServer({
       return { ok: true }
     },
 
+    // What a removed member's account leaves that is about them: their sign-in email, the private copies of their agents
+    // and profiles, and the record of their activity. Their name stays on lessons and in the history.
+    'POST /v1/members/erase': async (req, _url, who) => {
+      admin(who)
+      ownMembers()
+      const id = uid((await body(req)).id)
+      const { rows } = await pool.query('select name, role from members where id = $1 and revoked_at is not null', [id])
+      if (!rows[0]) throw new HttpError(409, 'remove this person from the team first')
+      if (rows[0].role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can erase an admin's data")
+      const { name } = rows[0]
+      // Events carry a name, not a member: with two people of one name, only those tied to this one's sessions go.
+      const namesake = (await pool.query('select 1 as x from members where name = $1 and id <> $2 limit 1', [name, id])).rows.length
+      await pool.batch([
+        // The link to the identity provider stays, without the email: it is what keeps them from signing in again.
+        ['update sso_members set email = $2 where member_id = $1', [id, '']],
+        ['delete from agent_defs where owner = $1', [id]],
+        ['delete from profile_defs where owner = $1', [id]],
+        ['delete from work_events where session in (select session from session_work where member = $1)', [id]],
+        ...(namesake ? [] : [['delete from work_events where user_name = $1', [name]]]),
+        ['delete from session_work where member = $1', [id]],
+        ['delete from lesson_given where member = $1', [id]],
+        ['delete from presence where owner = $1', [id]],
+        ['delete from ticket_claims where member = $1', [id]],
+        ['delete from review_asks where from_id = $1 or to_id = $1', [id]]
+      ])
+      return { ok: true }
+    },
+
     // Making someone an admin (or a member again) is the creator's call alone: the holder of the server's own admin token.
     'POST /v1/members/role': async (req, _url, who) => {
       if (!who.owner) throw new HttpError(403, "only the team's creator can make someone an admin")
