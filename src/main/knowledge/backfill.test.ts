@@ -73,4 +73,12 @@ describe('building the vault from history', () => {
     expect(await k.importDecisions('Acme', [decision({ repo: 'r', subject: mine.id, text: 'Use one queue\nTwo queues lost jobs.' })])).toBe(0)
     expect(k.vault()!.notes()).toHaveLength(1)
   })
+
+  it('writes each note once when two imports run at the same time', async () => {
+    const k = make()
+    const lessons = ['Start the database before the tests.', 'Never retry a payment twice.', 'Seed the cache first.'].map((text, i) => lesson(`l${i}`, 'r', text))
+    const added = await Promise.all([k.importLessons('Acme', lessons), k.importLessons('Acme', lessons)])
+    expect(added[0] + added[1]).toBe(3)
+    expect(k.vault()!.notes()).toHaveLength(3)
+  })
 })
