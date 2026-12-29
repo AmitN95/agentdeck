@@ -200,6 +200,25 @@ describe('a lesson the team will never take', () => {
     expect(taken).toEqual(['good\nfine'])
   })
 
+  it('sends the other notes when one team will not take a note for now', async () => {
+    const note = (id: string, team: string) => ({ id, project: REPO, title: id, body: 'x', agent: '', team })
+    const sent: string[] = []
+    const stub = (id: string, addLearning: () => Promise<{ id: string }>) => ({ id, name: id, refreshRules: async () => {}, lockReason: () => '', addLearning })
+    const teams: Record<string, object> = {
+      reader: stub('reader', async () => Promise.reject(Object.assign(new Error('your sign-in can only read'), { status: 403 }))),
+      writer: stub('writer', async () => ({ id: 'l1' }))
+    }
+    const m = Object.create(SessionManager.prototype) as any
+    Object.assign(m, {
+      knowledge: { pendingShares: () => [note('first', 'reader'), note('second', 'writer')], pendingLessons: () => [], markShared: (id: string) => sent.push(id) },
+      sessions: ['reader', 'writer'].map((teamId) => ({ repoKey: REPO, repo: '/nowhere', teamId })),
+      teams: { get: (id: string) => teams[id] },
+      refreshLearnings: vi.fn(async () => '')
+    })
+    await m.shareKnowledge()
+    expect(sent).toEqual(['second'])
+  })
+
   it('is told about for every team, ones joined later too', async () => {
     const teams = new Teams(mkdtempSync(join(tmpdir(), 'adk-refused-teams-')))
     const told: string[] = []

@@ -44,6 +44,11 @@ describe('building the vault from history', () => {
     expect(k.pendingDecisions()).toEqual([])
   })
 
+  it('makes no note of a decision whose words were erased', async () => {
+    const k = make()
+    expect(await k.importDecisions('Acme', [decision({ text: 'Erased by Dana on 2026-12-29.', subject: 'Erased by Dana on 2026-12-29.' })])).toBe(0)
+  })
+
   it('goes on to the next team when one cannot be read, and does nothing while the vault is off', async () => {
     const k = make()
     const broken = { name: 'Down', learnings: async () => Promise.reject(new Error('offline')), decisions: async () => [] }

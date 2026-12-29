@@ -257,7 +257,8 @@ export class SessionManager extends EventEmitter {
         k.markShared(n.id, learning.id)
         await this.refreshLearnings(team.id, s.repoKey).catch(() => '')
       } catch (e) {
-        if (!refusedForGood(e)) throw e
+        // Refused for now (a sign-in that only reads, a repository just closed): the note waits, the others still go.
+        if (!refusedForGood(e)) continue
         // The note stays in the vault; the other notes still go.
         team.onRefused?.('lesson', text, (e as Error).message)
         k.markShared(n.id)

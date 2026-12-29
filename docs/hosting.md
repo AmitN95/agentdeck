@@ -119,7 +119,7 @@ It is asked like `reposOf`: once a request, about everybody who is not an admin,
 tokens. Such a sign-in reads lessons, the board and history, and its sessions are still listed (title and branch
 included). It cannot save or suggest lessons or decisions, approve, share skills, tools or context, make work plans or
 review requests, hold a ticket, or ask for or give help. Over MCP it is offered only the tools that save nothing. A route added later
-is closed to it until listed. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
+is closed to it until listed.
 
 ## Keys, and erasing
 
@@ -127,11 +127,13 @@ The server refuses keys and passwords it recognises in anything a signed-in pers
 app and over MCP, with a message naming the field and never repeating the value. It knows common shapes only, so it is a
 help and not a guarantee. A git remote's sign-in part is not looked at, as only the repository's name is kept.
 
-An admin can erase the words of a lesson or a history entry for good: **Erase text** in the web console or in
-**Tools → Lesson review**, or `POST /v1/erase` with `{ "kind": "lesson" | "history", "id": "…" }`. The lesson stops
+An admin can erase the words of a lesson or a history entry for good: **Erase text** in **Tools → Lesson review**
+(lessons also in the web console), or `POST /v1/erase` with `{ "kind": "lesson" | "history", "id": "…" }`. The lesson stops
 reaching sessions, the history keeps who did what and when, a line says who erased it, and restoring an older backup over
 it does nothing. The same words saved again as a new lesson are a new lesson. It does not reach backups, exports or copies already on people's computers; a key that was stored should
 still be revoked.
+
+D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
 
 ## Signing in from a browser
 

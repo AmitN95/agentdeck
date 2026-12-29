@@ -10,8 +10,8 @@
   now have the help tools too.
 - **Team server: keys and passwords are refused** in lessons, decisions, sessions, help requests and everything else kept
   for the team, from the app and over MCP. The app checks a lesson before it leaves your computer.
-- **Team server: an admin can erase the words** of a lesson or a history entry for good, in the web console or in Lesson
-  review. Who did it and when stays. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
+- **Team server: an admin can erase the words** of a lesson or a history entry for good, in Lesson review (lessons also in
+  the web console). Who did it and when stays. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
 - **Hosted servers can make a sign-in read-only** (`readOnly(who)`): it reads lessons and the board and saves nothing,
   also over MCP.
 - **Narrow sidebar:** the view buttons show their icons only, so their names no longer run into each other.

@@ -105,7 +105,7 @@ export function lessonItems(team: string, lessons: LessonLike[]): Item[] {
 
 /** Project decisions from the history → notes (type decision). The history's other entries are about lessons. */
 export function decisionItems(team: string, history: Pick<Decision, 'kind' | 'subject' | 'repo' | 'text' | 'actor' | 'agent' | 'session' | 'at'>[]): Item[] {
-  return history.filter((d) => d.kind === 'decision').map((d) => {
+  return history.filter((d) => d.kind === 'decision' && !d.text.startsWith('Erased by ')).map((d) => {
     const [first, ...rest] = d.text.trim().split('\n')
     return {
       source: `agentdeck-decision:${d.subject}`,
