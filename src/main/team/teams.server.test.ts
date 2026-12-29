@@ -188,7 +188,7 @@ describe('several teams on one server', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await s.team.cleanUp()
     expect((await platform.query('select * from presence')).rows).toEqual([])
-    expect(logged).toHaveBeenCalledWith('clean-up of broken:', 'gone')
+    expect(logged).toHaveBeenCalledWith(new Error('clean-up of broken: gone'))
   })
 
   it('lets a host’s sign-in into a further team only for a member of that team, with the role given there', async () => {

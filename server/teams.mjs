@@ -67,7 +67,7 @@ export const serverRoutes = (server, body, HttpError) => {
  * pool: the first team's storage, which also holds the list of teams. open(name): the storage of another team, brought
  * to the current schema. Everything else is what teamServer takes; single sign-on and the webhook are the first team's.
  */
-export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, attempts = failedSignIns(), ...options }) {
+export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, attempts = failedSignIns(), onError = (e) => console.error(e), ...options }) {
   const teams = new Map()
   const rows = async () => (await pool.query('select slug, name, closed from server_teams order by slug')).rows
   const row = async (slug) => (await pool.query('select slug, name, closed from server_teams where slug = $1', [slug])).rows[0]
@@ -81,7 +81,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
     return set
   }
 
-  const shared = { ...options, attempts, serverSettings: settings }
+  const shared = { ...options, attempts, onError, serverSettings: settings }
 
   /**
    * A further team's copy of the host's hooks. The host is told which team it is asked about, and what it says about who
@@ -172,7 +172,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
         try {
           await (await instance(t.slug, t.name)).cleanUp()
         } catch (e) {
-          console.error(`clean-up of ${t.slug}:`, e.message)
+          onError(new Error(`clean-up of ${t.slug}: ${e.message}`))
         }
       }
     }
