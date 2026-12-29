@@ -31,6 +31,7 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
   for ever while the app says it was saved. Saving it shows the server's reason and keeps what you typed. One already
   waiting leaves the queue, and the bell keeps its text and says why. Importing a backup goes on past it and counts it.
 - **Fixed, several teams on one server:** a clean-up that fails for one team is reported to the host's `onError`, not written to the console.
+- The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
 - The README, docs and site say up front that the app is optional: a team server alone works from Claude.
 
 ## 0.17.2
