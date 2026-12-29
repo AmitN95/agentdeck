@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { buildIndexes, digest, nameOf, projectDir } from './indexes'
 import {
@@ -167,15 +167,20 @@ export class Vault {
 
   /** A note from its file, read again only when the file changed. */
   private read(f: string): Note | null {
-    const file = this.inside(f)
-    const s = statSync(file, { bigint: true })
-    const stamp = `${s.mtimeNs}:${s.ctimeNs}:${s.size}:${s.ino}`
-    const known = this.parsed.get(f)
-    if (known?.stamp === stamp) return known.note
-    const text = readFileSync(file, 'utf8')
-    const note = text.startsWith(MANAGED) ? null : parseNote(text, f, basename(f, '.md'))
-    this.parsed.set(f, { stamp, note })
-    return note
+    // One open file for both, so what is read is what the stamp was taken from.
+    const fd = openSync(this.inside(f), 'r')
+    try {
+      const s = fstatSync(fd, { bigint: true })
+      const stamp = `${s.mtimeNs}:${s.ctimeNs}:${s.size}:${s.ino}`
+      const known = this.parsed.get(f)
+      if (known?.stamp === stamp) return known.note
+      const text = readFileSync(fd, 'utf8')
+      const note = text.startsWith(MANAGED) ? null : parseNote(text, f, basename(f, '.md'))
+      this.parsed.set(f, { stamp, note })
+      return note
+    } finally {
+      closeSync(fd)
+    }
   }
   private parsed = new Map<string, { stamp: string; note: Note | null }>()
 
