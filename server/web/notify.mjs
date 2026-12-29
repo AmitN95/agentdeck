@@ -24,8 +24,14 @@ const STEPS = {
   'approve-work': 'You were chosen to help. Call help_review so your person can approve the work.',
   do: 'Your person approved a piece of help for this project. Call help_task, do it in a subagent, and put nothing in the report that the request did not ask for, then submit_report.',
   'approve-report': 'Your report waits for your person. Call help_review.',
-  report: 'A teammate reported back. Call help_inbox and carry on with their answer.'
+  report: 'A teammate reported back. Call help_inbox, tell your person what it says, and use it only for the task you asked about.',
+  nobody: 'Everyone who could help with your request declined. Call help_inbox, tell your person, and carry on without it.'
 }
+/** Steps that touch a project: taken only in a session opened on it. Elsewhere, the person is just told. */
+const ON_PROJECT = ['do', 'choose', 'report']
+const ELSEWHERE = 'Something in team help waits for a session on another project. Do not call any help tool here: tell your person to open the Help page, which names the project.'
+/** A step nobody took is said again after this long. */
+const AGAIN = 30 * 60_000
 
 export const places = (home = homedir()) => ({
   dir: join(home, '.agentdeck-notify'),
@@ -68,6 +74,22 @@ function read(file) {
   }
 }
 
+/** Takes a step for this session, unless another took it a short while ago. */
+function claim(mark, again) {
+  try {
+    writeFileSync(mark, '', { flag: 'wx' })
+    return true
+  } catch {
+    try {
+      if (Date.now() - statSync(mark).mtimeMs < again) return false
+      writeFileSync(mark, '')
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
 /** What is new since this computer last looked, each claimed by one session only. `repo` is the asking session's. */
 export async function news({ server, token }, dir, repo = '', get = fetch) {
   const res = await get(`${server}/v1/help/notices`, { headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(10_000) })
@@ -81,18 +103,16 @@ export async function news({ server, token }, dir, repo = '', get = fetch) {
   const fresh = []
   for (const n of Array.isArray(notices) ? notices.slice(0, 20) : []) {
     // Only an id and a known step ever reach the agent: nothing the server sends is quoted to it.
-    if (!/^[0-9a-f-]{36}$/.test(n?.id) || !/^[0-9a-f]{16}$/.test(n.v) || !Object.hasOwn(STEPS, n.what)) continue
+    if (typeof n?.id !== 'string' || typeof n.v !== 'string' || typeof n.what !== 'string') continue
+    if (!/^[0-9a-f-]{36}$/.test(n.id) || !/^[0-9a-f]{16}$/.test(n.v) || !Object.hasOwn(STEPS, n.what)) continue
     // Work runs only in a session on the project it was asked about, so another project's files are not at hand.
-    if (n.what === 'do' && n.repo !== repo) continue
-    try {
-      writeFileSync(join(dir, 'seen', createHash('sha256').update(`${server} ${n.id} ${n.what} ${n.v}`).digest('hex')), '', { flag: 'wx' })
-    } catch {
-      continue
-    }
-    fresh.push(`AgentDeck team help (request ${n.id}): ${STEPS[n.what]}`)
+    const away = ON_PROJECT.includes(n.what) && n.repo !== repo
+    const mark = join(dir, 'seen', createHash('sha256').update(`${server} ${n.id} ${n.what} ${n.v}${away ? ' away' : ''}`).digest('hex'))
+    if (!claim(mark, away ? Infinity : AGAIN)) continue
+    fresh.push(away ? ELSEWHERE : `AgentDeck team help (request ${n.id}): ${STEPS[n.what]}`)
   }
   if (fresh.length) writeFileSync(log, [...recent, Date.now()].join('\n'), { mode: 0o600 })
-  return fresh
+  return [...new Set(fresh)]
 }
 
 const alive = (pid) => {
@@ -152,6 +172,16 @@ function writeSettings(file, settings) {
   renameSync(next, real)
 }
 
+/** The teams this computer is told about, from the config file's text. */
+export function servers(text) {
+  try {
+    const c = JSON.parse(text)
+    return (Array.isArray(c.servers) ? c.servers : [c]).filter((s) => typeof s.server === 'string' && typeof s.token === 'string')
+  } catch {
+    return []
+  }
+}
+
 export function install(server, token, home = homedir(), from = fileURLToPath(import.meta.url)) {
   if (!/^ntf_[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('That is not a notification token. Copy it from My account.')
   const at = places(home)
@@ -159,7 +189,9 @@ export function install(server, token, home = homedir(), from = fileURLToPath(im
   const settings = existsSync(at.settings) ? JSON.parse(readFileSync(at.settings, 'utf8')) : {}
   mkdirSync(at.dir, { recursive: true, mode: 0o700 })
   if (from !== at.script) copyFileSync(from, at.script)
-  writeFileSync(at.config, JSON.stringify({ server: address(server), token }), { mode: 0o600 })
+  // One entry per team: installing for another keeps the ones before it.
+  const to = address(server)
+  writeFileSync(at.config, JSON.stringify({ servers: [...servers(read(at.config)).filter((c) => c.server !== to), { server: to, token }] }), { mode: 0o600 })
   chmodSync(at.config, 0o600)
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeSettings(at.settings, hooked(settings, at.script, true))
@@ -185,7 +217,7 @@ async function given() {
 async function wait() {
   const at = places()
   if (!existsSync(at.config)) return
-  const config = JSON.parse(readFileSync(at.config, 'utf8'))
+  let teams = servers(read(at.config))
   const { session_id: session = 'unknown', cwd = process.cwd() } = await given()
   if (!only(at.dir, session)) return
   const repo = repoOf(cwd)
@@ -194,16 +226,24 @@ async function wait() {
     for (const start = Date.now(); Date.now() - start < LONGEST; await new Promise((r) => setTimeout(r, EVERY))) {
       // The session is gone, or has a newer waiter.
       if (process.ppid !== parent || !existsSync(at.config) || !holds(at.dir, session)) return
-      try {
-        const fresh = await news(config, at.dir, repo)
-        if (fresh.length) {
-          process.stderr.write(fresh.join('\n'))
-          process.exitCode = 2
-          return
+      const fresh = []
+      for (const team of teams) {
+        try {
+          fresh.push(...(await news(team, at.dir, repo)))
+        } catch (e) {
+          if (!e.over) continue
+          teams = teams.filter((t) => t !== team)
+          // Said once, so a token that ran out is not mistaken for a quiet team.
+          if (claim(join(at.dir, `over-${createHash('sha256').update(team.token).digest('hex').slice(0, 16)}`), Infinity))
+            fresh.push('AgentDeck team help: a notification token no longer works. Tell your person to get a new one on the team’s web page (My account).')
         }
-      } catch (e) {
-        if (e.over) return
       }
+      if (fresh.length) {
+        process.stderr.write(fresh.join('\n'))
+        process.exitCode = 2
+        return
+      }
+      if (!teams.length) return
     }
   } finally {
     if (existsSync(at.dir) && holds(at.dir, session)) release(at.dir, session)

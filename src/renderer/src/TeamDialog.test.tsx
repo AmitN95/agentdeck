@@ -285,6 +285,14 @@ describe('team list', () => {
 
 describe('team screen: the board', () => {
   beforeEach(() => void (at = 'now'))
+  it('opens the team’s Help page', async () => {
+    const openHelp = vi.fn(() => Promise.reject(new Error('no web address')))
+    open({ info: { ...info('member'), features: ['claims', 'help'] }, api: { openHelp } })
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team Help' }))
+    expect(openHelp).toHaveBeenCalled()
+    expect((await screen.findByRole('alert')).textContent).toContain('no web address')
+  })
+
   it('opens it, and shares token counts only when asked', async () => {
     const openBoard = vi.fn(() => Promise.reject(new Error('no web address')))
     const setSettings = vi.fn(() => Promise.resolve({}))

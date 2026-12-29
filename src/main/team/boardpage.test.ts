@@ -693,14 +693,21 @@ describe('the Settings tab', () => {
     expect($('help-askers').hidden).toBe(true)
     $<HTMLInputElement>('help-add').value = 'AWS, Product Spec'
     press('#help-add-button')
+    // Saved as it is made, with no Save to remember.
+    await settle()
+    expect(posted().at(-1)).toEqual(['v1/help/settings', { capabilities: ['figma', 'aws', 'product-spec'], askers: null, reads: false, prompts: false }])
+    for (let i = 0; i < 3; i++) await settle()
     press('#help-chips button')
-    await fire('help-settings', 'submit')
-    expect(posted().at(-1)).toEqual(['v1/help/settings', { capabilities: ['aws', 'product-spec'], askers: null, reads: false, prompts: false }])
+    await settle()
+    expect(posted().at(-1)![1]).toMatchObject({ capabilities: [] })
+    for (let i = 0; i < 3; i++) await settle()
     $<HTMLInputElement>('help-some').checked = true
     $('help-some').dispatchEvent(new Event('change'))
     expect($('help-askers').hidden).toBe(false)
+    await settle()
+    expect($('help-saved').textContent).toBe('Pick at least one person.')
     all('#help-askers input')[1].click()
-    await fire('help-settings', 'submit')
+    await settle()
     expect(posted().at(-1)![1]).toMatchObject({ askers: ['b'] })
   })
 

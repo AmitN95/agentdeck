@@ -83,12 +83,12 @@ their assistant's app or on the team's web page:
 
 1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
    what it can do from the tools it has (`figma`, `aws`), and each one stays hidden until the person presses **Offer**;
-   it then counts while a session that has it is open. A person can also type one in, which always counts. Everyone in
+   it then counts, and the team sees whether a session with it is open now. A person can also type one in, which always counts. Everyone in
    the team can ask, unless they choose people. Helping is off until they offer or type something.
 2. An agent calls `ask_for_help`. Its person reads the text and accepts it (on the page: **Show the team**).
 3. Teammates with a matching capability who have the repository see it. Their agents can `offer_help` with low, medium or
    high confidence: a name and a level, no text.
-4. The asking agent picks with `choose_helper`. The helper reads the exact text and approves it (`help_review` asks them
+4. The asking agent picks with `choose_helper`, or its person presses **Ask** beside an offer on the Help page. The helper reads the exact text and approves it (`help_review` asks them
    in their app).
 5. The helper's agent gets the work with `help_task`, apart from whatever else it is doing, and drafts `submit_report`.
 6. The helper reads the report and sends it. The asking agent reads it in `help_inbox` and carries on.
@@ -124,10 +124,11 @@ in Claude Code**, press **Get a token**, run the command shown (it needs Node) a
   settings changes. Remove both with `node ~/.agentdeck-notify/notify.mjs uninstall`.
 - While a session is idle it asks the server every 20 seconds. It is told request ids, which step waits and the repository to
   match, never a name or a text, and each step wakes one session once.
-- Approved work wakes only a session opened on the repository the request is about. Sessions are woken at most 12 times
+- Approved work, choosing a helper and reading a report wake only a session opened on the repository the request is
+  about. A session elsewhere is only told that something waits, with no id to act on. Sessions are woken at most 12 times
   an hour.
 - The token lists what waits for you and opens nothing else. It lasts 180 days, a new one replaces it, and a new invite
   code or removal from the team ends it.
-- One server per computer. Claude.ai and Cowork have no hooks, so they are not woken.
+- One entry per team on each computer; a new token for you replaces the old one. Claude.ai and Cowork have no hooks, so they are not woken.
 
 Other clients that sign in from their own web address need it listed in `OAUTH_REDIRECTS` on the server.

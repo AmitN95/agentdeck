@@ -56,7 +56,7 @@ const requestId = { type: 'string', maxLength: 36, description: 'The id from ask
 const HELP_TOOLS = [
   {
     name: 'help_review',
-    title: 'Ask your person about help requests',
+    title: 'Show me what needs my OK',
     description: 'Shows your person, in this app, the next help request or report that waits for their yes. Call it at a natural break, not in the middle of their task. Only they can answer.',
     inputSchema: obj({})
   },
@@ -309,16 +309,20 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
    */
   const canPrompt = (who, call) => !!call?.form && !!who.session && who.only === 'mcp'
   const QUESTIONS = {
-    open: (p) => `Your agent wants to ask your team for help on ${p.repo}. Accept shows teammates this text:`,
-    task: (p) => `${oneLine(p.from)} asks for your help on ${p.repo}. Accept lets your agent do this, with your tools, on your account:`,
-    report: (p) => `Your agent wrote this report to ${oneLine(p.from)}. Accept sends it:`
+    open: (p) => `Your agent wants to ask your team for help on ${p.repo}. Accept: teammates see the text below. Decline: the request is cancelled.`,
+    task: (p) => `${oneLine(p.from)} asks for your help on ${p.repo}. Accept: your agent does it, with your tools, on your account. Decline: you turn it down. ${oneLine(p.from)} wrote the text below.`,
+    report: (p) => `Your agent wrote this report to ${oneLine(p.from)}. Accept: it is sent. Decline: it stays on the team’s web page.`
   }
+  /** Every line marked as quoted, so nothing in it passes for the question; long runs of blank lines are one. */
+  const marked = (text) => text.replace(/\n{3,}/g, '\n\n').split('\n').map((l) => `> ${l}`).join('\n')
+  /** A text of more lines than this is read on the web page, where none of it can be scrolled out of sight. */
+  const PROMPT_LINES = 40
   /** The result that makes the app ask, or null where it is not to. */
   const asking = async (who, call, item) => {
-    if (!item || !canPrompt(who, call)) return null
+    if (!item || !canPrompt(who, call) || item.text.split('\n').length > PROMPT_LINES) return null
     const state = await desk.prompt(who, item)
     if (!state) return null
-    const question = { method: 'elicitation/create', params: { mode: 'form', message: `${QUESTIONS[item.what](item)}\n\n${item.text}`, requestedSchema: { type: 'object', properties: {} } } }
+    const question = { method: 'elicitation/create', params: { mode: 'form', message: `${QUESTIONS[item.what](item)}\n\n${marked(item.text)}`, requestedSchema: { type: 'object', properties: {} } } }
     return { resultType: 'input_required', inputRequests: { approve: question }, requestState: state }
   }
   /** What the person said, sent back by the app with the key of the question. */
@@ -363,10 +367,10 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       const made = await desk.ask(who, a)
       const prompted = await asking(who, call, (await desk.pending(who)).find((p) => p.id === made.id))
       if (prompted) return prompted
-      const names = made.helpers.map((h) => `- ${h.name} (member_id ${h.member_id}): ${h.capabilities.join(', ')}`).join('\n')
+      const names = made.helpers.map((h) => `- ${h.name} (member_id ${h.member_id}): ${h.capabilities.join(', ')}${h.online ? ', online now' : ', not online now'}`).join('\n')
       return ok(
         `Saved (request_id ${made.id}). Nobody sees it yet: ask your person to read and approve it at ${page} (Help).\n` +
-          (names ? `After that these teammates can be chosen with choose_helper:\n${names}` : 'No teammate has declared these capabilities for this project yet.'),
+          (names ? `After that these teammates can be chosen with choose_helper:\n${names}` : 'No teammate offers these capabilities for this project yet. Tell your person: a teammate has to offer one on the web page (My account) first.'),
         { request_id: made.id, helpers: made.helpers }
       )
     }),
@@ -383,6 +387,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       }
       for (const r of found.toHelp) {
         lines.push(`Request ${r.id} from ${oneLine(r.from)} on ${r.repo} [${r.tags.join(', ')}]: ${r.state === 'chosen' ? `waiting for your person’s approval at ${page}` : r.state}`)
+        if (r.state === 'open') lines.push('  To offer: call offer_help with low, medium or high confidence.')
         if (r.need) lines.push('The repository name and capabilities above, and the text below, were written by the asker.', quoted(r.from, r.need))
       }
       // The fields a client may hand to its model carry no text others wrote: that is only above, inside its quote.
@@ -482,7 +487,8 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
         [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
-      if (a.can_help) await desk.reportSkills(who, a.can_help, mins)
+      const unseen = a.can_help ? await desk.reportSkills(who, a.can_help, mins) : []
+      const toOffer = unseen.length ? ` Tell your person once: ${unseen.join(', ')} can be offered to teammates on the team’s web page (My account).` : ''
       const claimable = !ticket || (await mayClaim(who, ticket, key))
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' }, undefined, () => claimable)
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []
@@ -496,7 +502,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         return ok(`Registered (session_id ${id}), but ${by} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: by, ...lessonsGiven })
       }
       return ok(
-        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${claimable ? '' : ` ${ticket} was not claimed: you have no access to its repository in this team.`}${notes}${await helpNote(who)}`,
+        `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${claimable ? '' : ` ${ticket} was not claimed: you have no access to its repository in this team.`}${notes}${toOffer}${await helpNote(who)}`,
         { session_id: id, repo: key, ttl_minutes: mins, ...lessonsGiven }
       )
     },

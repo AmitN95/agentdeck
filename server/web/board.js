@@ -328,7 +328,7 @@ function drawOverview() {
           .map((x) => {
             const b = el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), el('time', '', ago(x.lastAt))), el('span', 'card-repo', `${t.name} · ${repoName(x.repo)}`), el('span', 'card-repo', peopleOn(x).join(', ')))
             b.type = 'button'
-            b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
+            b.addEventListener('click', () => void enterTeam(t.slug, x.ticket).catch((e) => fail(e.message)))
             return b
           })
       )
@@ -348,7 +348,7 @@ function drawReported() {
         'div',
         'skill',
         el('span', '', r.tag, ' ', el('small', 'muted', r.state === 'offered' ? (r.live ? 'offered · a session has it now' : 'offered · when a session has it') : r.state === 'never' ? 'hidden' : 'not offered yet')),
-        el('div', 'row', r.state !== 'offered' && action('Offer', 'primary', decide(r.tag, 'offered')), r.state !== 'never' && action('Never', '', decide(r.tag, 'never')))
+        el('div', 'row', r.state !== 'offered' && action('Offer', 'primary', decide(r.tag, 'offered')), r.state !== 'never' && action('Hide', '', decide(r.tag, 'never')))
       )
     )
   )
@@ -808,6 +808,7 @@ function drawChips() {
       chip.addEventListener('click', () => {
         capabilities = capabilities.filter((c) => c !== name)
         drawChips()
+        autosave()
       })
       return chip
     })
@@ -850,9 +851,13 @@ function fillHelpSettings() {
   )
 }
 
+const autosave = () => void saveHelpSettings().catch((e) => fail(e.message))
+
 async function saveHelpSettings() {
   // Something typed and not yet added counts.
   addCapability()
+  // Nobody ticked would mean nobody can ask: said, not saved.
+  if ($('help-some').checked && !$('help-askers').querySelector('input:checked')) return void ($('help-saved').textContent = 'Pick at least one person.')
   $('help-saved').textContent = ''
   await helpDo('settings', {
     capabilities,
@@ -866,44 +871,62 @@ async function saveHelpSettings() {
 }
 
 /** One request as a ticket: who, what exactly, where it stands, and what you can do about it. */
-function helpCard({ who, says, status: [tone, status], r, text, full }, ...body) {
-  const due = `until ${new Date(r.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
-  const head = el('div', 'ticket-head', el('span', avatarClass(who), initials(who)), el('span', 'ticket-who', el('strong', '', who), el('small', '', says)), el('time', '', due))
+function helpCard({ who, name = who, says, status: [tone, status], r, text, full }, ...body) {
+  const days = Math.ceil((new Date(r.expiresAt) - Date.now()) / 86_400_000)
+  const due = days <= 0 ? 'Expired' : days === 1 ? 'Expires today' : `Expires in ${days} days`
+  const head = el('div', 'ticket-head', el('span', avatarClass(who), initials(who)), el('span', 'ticket-who', el('strong', '', name), el('small', '', says)), el('time', '', due))
   const chips = el('span', 'chips', chip(tone, '', status), ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
-  return el('article', `panel ticket ${tone}`, head, text && words(text, full), chips, ...body.filter(Boolean))
+  return el('article', `panel ticket ${tone}`, head, text && words(text, full, r.id), chips, ...body.filter(Boolean))
 }
 
+/** Which long texts the person opened, so a refresh does not fold them again. */
+const unfolded = new Set()
+
 /** Exactly what was written. Before an approval all of it shows; otherwise a long one folds until asked. */
-function words(text, full) {
+function words(text, full, id) {
   const pre = el('pre', 'exact', text)
   if (full || (text.length < 140 && text.split('\n').length < 4)) return pre
-  pre.classList.add('folded')
-  const more = el('button', 'more', 'Show all')
+  const key = `${id} ${text}`
+  const more = el('button', 'more')
   more.type = 'button'
-  more.addEventListener('click', () => {
-    more.textContent = pre.classList.toggle('folded') ? 'Show all' : 'Show less'
-  })
+  const set = (open) => {
+    unfolded[open ? 'add' : 'delete'](key)
+    pre.classList.toggle('folded', !open)
+    more.textContent = open ? 'Show less' : 'Show all'
+  }
+  set(unfolded.has(key))
+  more.addEventListener('click', () => set(pre.classList.contains('folded')))
   return el('div', 'words', pre, more)
+}
+
+/** A sentence to paste to your agent, for the steps only it can take. */
+function tell(text) {
+  const copy = el('button', '', 'Copy')
+  copy.type = 'button'
+  copy.addEventListener('click', () => void navigator.clipboard?.writeText(text).then(() => (copy.textContent = 'Copied'), () => {}))
+  return el('div', 'tell', el('small', 'muted', 'Tell your agent:'), el('div', 'copy', el('code', '', text), copy))
 }
 
 const note = (text) => el('p', 'muted', text)
 
 function toHelpCard(r) {
-  const decline = action(r.state === 'open' ? 'Not for me' : 'Decline', '', () => helpDo('cancel', { id: r.id }))
+  const stop = () => helpDo('cancel', { id: r.id })
+  // A written report is lost by declining, so that asks twice.
+  const decline = r.state === 'drafted' ? confirmed('Discard report', stop) : action(r.state === 'open' ? 'Not for me' : 'Decline', '', stop)
   const card = (says, status, text, full, ...body) => helpCard({ who: r.from, says, status, r, text, full }, ...body)
   if (r.state === 'chosen')
     return card('asks for your help', ['amber', 'Needs your approval'], r.need, true, note('Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
       el('div', 'row', action('Approve', 'primary', () => helpDo('approve', { id: r.id, what: 'task', hash: r.hash })), decline))
   if (r.state === 'drafted')
-    return card('is waiting for your report', ['amber', 'Check your report'], r.report, true, note(`Approving sends this text to ${r.from}.`),
+    return card('is waiting for your report', ['amber', 'Check your report'], r.need, false, el('small', 'muted', 'Your report'), words(r.report, true, r.id), note(`Approving sends this text to ${r.from}.`),
       el('div', 'row', action('Send report', 'primary', () => helpDo('approve', { id: r.id, what: 'report', hash: r.reportHash })), decline))
-  const [status, says] = {
-    approved: [['green', 'Approved'], 'Tell your agent to check its help requests.'],
-    sent: [['violet', 'Report sent'], ''],
-    offered: [['blue', 'You offered'], ''],
-    open: [['blue', 'Open'], 'Your agent can offer to help.']
-  }[r.state] ?? [['blue', 'Open'], '']
-  return card('asks the team', status, r.need, false, says && note(says), r.state !== 'sent' && el('div', 'row', decline))
+  const [status, next] = {
+    approved: [['green', 'Approved'], tell(`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`)],
+    sent: [['violet', 'Report sent'], null],
+    offered: [['blue', 'You offered'], note(`Waiting for ${r.from} to choose.`)],
+    open: [['blue', 'Open'], tell(`Offer to help ${r.from} with request ${r.id}.`)]
+  }[r.state] ?? [['blue', 'Open'], null]
+  return card('asks the team', status, r.need, false, next, r.state !== 'sent' && el('div', 'row', decline))
 }
 
 const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'] }
@@ -912,29 +935,47 @@ function askedCard(r) {
   const offers = r.offers.map((o) =>
     el('div', 'offer',
       el('div', 'offer-head', el('span', avatarClass(o.name), initials(o.name)), el('strong', '', o.name), chip(OFFER[o.state][0], '', OFFER[o.state][1]), o.confidence && el('small', 'muted', `${o.confidence} confidence`)),
-      o.report && words(o.report, false)))
-  const cancel = r.state !== 'closed' && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
-  const card = (says, status, full, ...body) => helpCard({ who: 'You', says, status, r, text: r.need, full }, ...body)
+      r.state === 'open' && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
+      o.report && words(o.report, false, r.id)))
+  const answered = r.offers.some((o) => o.state === 'sent')
+  const cancel = r.state !== 'closed' && !answered && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
+  const card = (says, status, full, ...body) => helpCard({ who: me?.name ?? 'You', name: 'You', says, status, r, text: r.need, full }, ...body)
   if (r.state === 'waiting')
     return card('Your agent wants to ask the team', ['amber', 'Needs your approval'], true, note('Teammates with these skills see this text once you approve it.'),
       el('div', 'row', action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
-  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : r.offers.some((o) => o.state === 'sent') ? ['violet', 'Answered'] : r.offers.length ? ['green', 'In hand'] : ['blue', 'Waiting for offers']
+  const live = r.offers.filter((o) => o.state !== 'declined').length
+  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : answered ? ['violet', 'Answered'] : pickable(r) ? ['amber', 'Pick a helper'] : live ? ['green', 'Working'] : r.offers.length ? ['gray', 'Everyone declined'] : ['blue', 'Waiting for offers']
   return card('Your request', status, false, ...offers, cancel && el('div', 'row', cancel))
+}
+
+/** Offers came in and nobody is chosen yet. */
+const pickable = (r) => r.state === 'open' && !!r.offers && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined')
+
+/** The count beside Help in the menu and in the tab's title. */
+const PAGE_TITLE = document.title
+function badge(n) {
+  document.querySelector('[data-view="help"]').dataset.count = String(n)
+  document.title = n ? `(${n}) ${PAGE_TITLE}` : PAGE_TITLE
 }
 
 function drawHelp() {
   const changed = !!helpDrawn
   helpDrawn = JSON.stringify(help)
   // What waits for you comes first.
-  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted'
+  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted' || pickable(r)
   const done = (r) => r.state === 'closed' || r.state === 'sent' || r.offers?.some((o) => o.state === 'sent')
   const group = (r) => (waits(r) ? 'Needs you' : done(r) ? 'Done' : 'In progress')
   const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
+  badge(cards.filter((c) => c[0] === 'Needs you').length)
+  const start = el('button', 'primary', 'Choose what you help with')
+  start.type = 'button'
+  start.addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
+  $('help-mine').classList.toggle('none', !cards.length)
   $('help-mine').replaceChildren(
-    ...[['Needs you', 'amber', 'Nothing waits for you.'], ['In progress', 'green', 'Nothing in progress.'], ['Done', 'violet', 'Nothing finished yet.']].map(([name, tone, none]) => {
+    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), start)] : [['Needs you', 'amber', 'Nothing waits for you.'], ['In progress', 'green', 'Nothing in progress.'], ['Done', 'violet', 'Nothing finished yet.']].map(([name, tone, none]) => {
       const these = cards.filter((c) => c[0] === name).map((c) => c[1])
       return el('section', `column ${tone}`, el('h2', '', name, el('span', 'count', String(these.length))), ...(these.length ? these : [el('p', '', none)]))
-    })
+    }))
   )
   $('help-status').textContent = helpStatus()
   // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
@@ -1010,7 +1051,7 @@ function endOtherTeams() {
   sessionStorage.removeItem('teams')
 }
 
-async function enterTeam(slug) {
+async function enterTeam(slug, ticket) {
   // The name goes into the address: only what the server accepts as one.
   if (slug && !/^[a-z][a-z0-9-]{1,30}$/.test(slug)) return
   if (slug) {
@@ -1019,7 +1060,14 @@ async function enterTeam(slug) {
     sessionStorage.setItem(`${slug}:refresh`, pair.refreshToken)
     sessionStorage.setItem(`${slug}:kind`, pair.kind)
   }
-  location.assign(`${ROOT}${slug ? `t/${encodeURIComponent(slug)}/` : ''}board`)
+  const at = ticket ? `#ticket=${encodeURIComponent(ticket)}` : ''
+  if (slug === SLUG) {
+    await show('board')
+    const t = data.tickets.find((x) => x.ticket === ticket)
+    if (t) await openSheet(t)
+    return
+  }
+  location.assign(`${ROOT}${slug ? `t/${encodeURIComponent(slug)}/` : ''}board${at}`)
 }
 
 /** The team menu, and the server's own page: only for its owner, on a server that holds several teams. */
@@ -1046,6 +1094,7 @@ async function loadTeams() {
 }
 
 async function show(next) {
+  if (next !== view) history.replaceState(null, '', next === 'board' ? location.pathname : `#${next}`)
   view = next
   repo = ''
   draw()
@@ -1140,7 +1189,9 @@ async function load() {
     await loadLessons()
     drawn = ''
   }
-  if (view === 'help') await loadHelp()
+  // Help's own failure must not stop the board.
+  if (me?.features?.includes('help')) await loadHelp().catch((e) => view === 'help' && fail(e.message))
+  if (view === 'teams') await loadOverview()
   const next = await api('v1/board')
   data = next
   $('signin').hidden = true
@@ -1156,6 +1207,18 @@ async function load() {
     drawn = text
     draw()
   }
+  await goWhereAsked()
+}
+
+/** A reload, or a link from the all-teams view, lands where the address says. */
+let asked = location.hash.startsWith('#code=') ? '' : location.hash.slice(1)
+async function goWhereAsked() {
+  const at = asked
+  asked = ''
+  if (at.startsWith('ticket=')) {
+    const t = data.tickets.find((x) => x.ticket === decodeURIComponent(at.slice(7)))
+    if (t) await openSheet(t)
+  } else if (at && at !== 'board' && document.querySelector(`[data-view="${CSS.escape(at)}"]:not([hidden])`)) await show(at)
 }
 
 const THEMES = ['system', 'dark', 'light']
@@ -1208,11 +1271,24 @@ for (const b of document.querySelectorAll('[data-layout]'))
     layout = b.dataset.layout
     if (data) draw()
   })
-$('notify-on').addEventListener('click', () => void newNotifyToken().catch((e) => fail(e.message)))
-$('notify-off').addEventListener('click', () => void helpDo('notify/off', {}).then(() => ($('notify-new').hidden = true), () => {}).then(drawReported))
+/** A button that says what will stop working first, and acts on the second press. */
+function twice(id, warn, run) {
+  $(id).addEventListener('click', () => {
+    if (help?.notify && $(id).textContent !== warn) return void ($(id).textContent = warn)
+    void run().catch((e) => fail(e.message))
+  })
+}
+twice('notify-on', 'The old token stops: sure?', newNotifyToken)
+twice('notify-off', 'Notifications stop: sure?', async () => {
+  await helpDo('notify/off', {})
+  $('notify-new').hidden = true
+  $('notify-off').textContent = 'Turn off'
+  drawReported()
+})
 $('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => fail(e.message)))
 $('help-change').addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
-$('help-add-button').addEventListener('click', addCapability)
+$('help-add-button').addEventListener('click', () => (addCapability(), autosave()))
+for (const id of ['help-everyone', 'help-some', 'help-askers', 'help-reads', 'help-prompts']) $(id).addEventListener('change', autosave)
 $('help-add').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return
   e.preventDefault()

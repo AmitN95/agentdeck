@@ -123,6 +123,8 @@ export function passkeys({ pool, HttpError, adminHashes }) {
 
   async function remove(who, id) {
     const { rowCount } = await pool.query('delete from passkeys where id = $1 and member = $2', [String(id), me(who)])
+    // A removed passkey often means a lost device: its notifier stops too.
+    if (rowCount) await pool.query('delete from help_notify where member = $1', [me(who)])
     // Whatever that key opened ends too: every other browser and assistant sign-in of this person. Holders of any of
     // the server's tokens share one set of passkeys, so for them every token's sign-ins.
     if (rowCount)

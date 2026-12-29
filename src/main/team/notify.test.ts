@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error: the notifier is plain JavaScript
-import { address, holds, install, news, only, places, release, repoKey, repoOf, uninstall } from '../../../server/web/notify.mjs'
+import { address, holds, servers, install, news, only, places, release, repoKey, repoOf, uninstall } from '../../../server/web/notify.mjs'
 
 const TOKEN = `ntf_${'a'.repeat(43)}`
 const made: string[] = []
@@ -28,7 +28,9 @@ describe('the help notifier', () => {
     expect(settings.model).toBe('opus')
     expect(settings.hooks.Stop).toHaveLength(2)
     expect(settings.hooks.SessionStart[0].hooks[0]).toMatchObject({ asyncRewake: true, command: `node "${at.script}" wait` })
-    expect(JSON.parse(readFileSync(at.config, 'utf8'))).toEqual({ server: 'https://team.test', token: TOKEN })
+    expect(JSON.parse(readFileSync(at.config, 'utf8'))).toEqual({ servers: [{ server: 'https://team.test', token: TOKEN }] })
+    install('https://team.test/t/mobile', TOKEN, dir)
+    expect(servers(readFileSync(at.config, 'utf8')).map((c: { server: string }) => c.server)).toEqual(['https://team.test', 'https://team.test/t/mobile'])
     uninstall(dir)
     expect(JSON.parse(readFileSync(at.settings, 'utf8'))).toEqual(own)
     expect(existsSync(at.dir)).toBe(false)
@@ -57,13 +59,17 @@ describe('the help notifier', () => {
     const dir = home()
     const config = { server: 'https://team.test', token: TOKEN }
     const work = [{ id, v: '0123456789abcdef', what: 'do', repo: 'github.com/acme/shop' }]
+    // Elsewhere the person is only told, once: no id, no tool to call.
+    const elsewhere = await news(config, dir, 'github.com/me/private', server(work))
+    expect(elsewhere).toEqual([expect.stringContaining('Do not call any help tool here')])
+    expect(elsewhere[0]).not.toContain(id)
     expect(await news(config, dir, 'github.com/me/private', server(work))).toEqual([])
     expect(await news(config, dir, repoKey('git@github.com:Acme/Shop.git'), server(work))).toHaveLength(1)
     expect(repoKey('https://x@github.com:443/acme/shop/')).toBe('github.com/acme/shop')
     expect(repoOf(dir)).toBe('')
     let woken = 1
     for (let i = 0; i < 20; i++) woken += (await news(config, dir, '', server([{ id, v: i.toString(16).padStart(16, '0'), what: 'offer' }]))).length
-    expect(woken).toBe(12)
+    expect(woken).toBe(11)
   })
 
   it('keeps one waiter per session', () => {

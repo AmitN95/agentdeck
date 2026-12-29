@@ -12,6 +12,9 @@
   menu without typing the code again. Server-wide settings moved to **Teams & server**. **Help** lists requests by what
   needs you; what you help with and your passkeys are under **My account**, where everyone in the team can ask you
   unless you choose people.
+- **Help, after review:** pick a helper on the web page, see how many requests wait from any page, open Help from the
+  app's team panel, and save settings as you change them. Approval prompts say what Accept and Decline do and quote a
+  teammate's words. The notifier handles several teams and says when a token stops working.
 - **Help notifications and reported skills:** your agent reports what it can help with from its connected tools, and you
   approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
   you. The team page gets a list layout, a per-person filter, help in columns and an **All teams** view for the

@@ -35,6 +35,7 @@ export interface TeamBackend {
   reportWork?(rows: WorkReport[]): Promise<void>
   stopSharingTokens?(): Promise<void>
   boardLink?(name: string): Promise<string>
+  helpLink?(): Promise<string>
   upsertPresence(rows: Presence[]): Promise<void>
   removePresence(ids: string[]): Promise<void>
   /** repos 'all': every live session in the team, on any project. */

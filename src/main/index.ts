@@ -1251,6 +1251,11 @@ ipcMain.handle('team:openBoard', async (_e, teamId: string) => {
   if (!/^https?:\/\//.test(url)) throw new Error('This team server has no web address.')
   await shell.openExternal(url)
 })
+ipcMain.handle('team:openHelp', async (_e, teamId: string) => {
+  const url = await teams.get(String(teamId)).helpUrl()
+  if (!/^https?:\/\//.test(url)) throw new Error('This team server has no web address.')
+  await shell.openExternal(url)
+})
 ipcMain.handle('team:releaseTicket', (_e, teamId: string, ticket: string) => teams.get(String(teamId)).releaseTicket(String(ticket)))
 ipcMain.handle('sessions:learnings', (_e, id: string) => sessions.learnings(id))
 ipcMain.handle('sessions:sendNews', (_e, id: string) => sessions.sendNews(id))

@@ -350,7 +350,7 @@ describe('holding up to somebody trying to get round it', () => {
 
 describe('skills an agent reports, and its notifier', () => {
 
-  it('offers nothing until the person says so, and only while a session has it', async () => {
+  it('offers nothing until the person says so', async () => {
     const s = await scene()
     const started = await s.omer.tool('start_session', { repo: REPO, title: 'infra', can_help: ['AWS', 'bad name!', 'x'.repeat(60)] })
     expect(started.error).toBeFalsy()
@@ -359,8 +359,8 @@ describe('skills an agent reports, and its notifier', () => {
     expect((await s.omer.page()).reported).toEqual([{ tag: 'aws', state: 'new', live: true }])
     expect((await s.omer.post('skill', { tag: 'aws', state: 'offered' })).status).toBe(200)
     expect(await list()).toContain('Omer')
-    // The session's time runs out: no new requests reach them.
-    await s.pool.query("update help_reported set live_until = now() - interval '1 minute'")
+    // Hidden again, it stops being offered.
+    await s.omer.post('skill', { tag: 'aws', state: 'never' })
     expect(await list()).not.toContain('Omer')
     expect((await s.omer.post('skill', { tag: 'gcp', state: 'offered' })).status).toBe(404)
     expect((await s.send('POST', '/v1/help/skill', { tag: 'aws', state: 'never' }, s.omer.agent)).status).toBe(403)
@@ -382,5 +382,49 @@ describe('skills an agent reports, and its notifier', () => {
     expect((await notices()).status).toBe(401)
     await s.send('POST', '/v1/members/revoke', { id: s.noa.id }, OWNER)
     expect((await notices(next)).status).toBe(401)
+  })
+})
+
+describe('what the reviews found', () => {
+  it('lets the asker pick a helper on the web page, and keeps an approved skill offered with no session open', async () => {
+    const s = await scene()
+    await s.omer.tool('start_session', { repo: REPO, title: 'x', can_help: ['aws'] })
+    await s.omer.post('skill', { tag: 'aws', state: 'offered' })
+    await s.pool.query("update help_reported set live_until = now() - interval '1 minute'")
+    const found = (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers
+    expect(found.find((h: { name: string }) => h.name === 'Omer')).toMatchObject({ capabilities: ['aws'], online: false })
+    const id = await s.ask()
+    await s.open(id)
+    expect((await s.dana.post('choose', { id, member: s.noa.id })).status).toBe(200)
+    expect((await s.omer.post('choose', { id, member: s.noa.id })).status).toBe(404)
+    expect((await s.send('POST', '/v1/help/choose', { id, member: s.noa.id }, s.dana.agent)).status).toBe(403)
+  })
+
+  it('ends an offer its maker no longer qualifies for, and tells the asker when nobody is left', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    await s.open(id)
+    await s.dana.post('choose', { id, member: s.noa.id })
+    await s.noa.post('settings', { capabilities: ['figma'], askers: [s.omer.id] })
+    const offers = (await s.dana.page()).asked[0].offers
+    expect(offers).toMatchObject([{ name: 'Noa', state: 'declined' }])
+    const token = (await s.dana.post('notify', {})).body.token as string
+    const notices = (await s.send('GET', '/v1/help/notices', undefined, token)).body.notices
+    expect(notices.map((n: { what: string }) => n.what)).toEqual(['nobody'])
+  })
+
+  it('gives one address only so many passkey challenges a minute', async () => {
+    const s = await scene()
+    let last = 200
+    for (let i = 0; i < 31; i++) last = (await s.send('POST', '/v1/web/passkeys/challenge', {}, '')).status
+    expect(last).toBe(429)
+  })
+})
+
+describe('the app', () => {
+  it('opens Help only on a server that has it', async () => {
+    const { SelfHostedBackend } = await import('./selfhosted')
+    const backend = new SelfHostedBackend('https://team.test', 'token')
+    expect(await backend.helpLink()).toBe('https://team.test/board#help')
   })
 })

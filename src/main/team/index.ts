@@ -730,6 +730,11 @@ export class Team {
     await this.backend.stopSharingTokens?.().catch(() => undefined)
   }
 
+  async helpUrl(): Promise<string> {
+    if (!this.backend.helpLink || !(await this.info())?.features?.includes('help')) throw new Error('Team help needs a team server that is up to date: re-run its setup or deploy script.')
+    return this.backend.helpLink()
+  }
+
   async boardUrl(): Promise<string> {
     if (!this.backend.boardLink || !(await this.info())?.features?.includes('board')) throw new Error('The team board needs a team server that is up to date: re-run its setup or deploy script.')
     return this.backend.boardLink(this.config.user)

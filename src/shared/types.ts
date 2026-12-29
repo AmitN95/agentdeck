@@ -1161,6 +1161,8 @@ export interface Api {
   releaseTicket(teamId: string, ticket: string): Promise<void>
   /** Opens the team server's board in the browser, signed in. */
   openBoard(teamId: string): Promise<void>
+  /** The team's Help page in the browser. */
+  openHelp(teamId: string): Promise<void>
   teamPresence(): Promise<Presence[]>
   /** Your Atomic Chat conversations of the last week, read from this computer. */
   atomicChats(): Promise<AtomicChat[]>

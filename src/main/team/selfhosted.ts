@@ -356,6 +356,11 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/work/tokens', 'DELETE')
   }
 
+  /** The Help page. It takes its own sign-in: approving stays out of the app, where an agent could reach. */
+  async helpLink(): Promise<string> {
+    return `${await this.base()}/board#help`
+  }
+
   async boardLink(name: string): Promise<string> {
     const { code } = await this.call<{ code: string }>('/v1/board/link', 'POST', { name })
     return `${await this.base()}/board#code=${encodeURIComponent(code)}`
