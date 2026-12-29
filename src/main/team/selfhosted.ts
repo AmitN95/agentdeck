@@ -144,8 +144,20 @@ export class SelfHostedBackend implements TeamBackend {
     return this.call('/v1/agents/remove', 'POST', { id })
   }
 
+  /** A shared list, read page by page. An older server sends it whole. `key` puts the pages back in the order shown. */
+  private async every<T>(path: string, key: (item: T) => string): Promise<T[]> {
+    const all: T[] = []
+    for (let after = ''; ; ) {
+      const page = await this.call<T[] | { items: T[]; next: string | null }>(`${path}?page=${after}`)
+      if (Array.isArray(page)) return page
+      all.push(...page.items)
+      if (!page.next || page.next <= after) return all.sort((a, b) => key(a).localeCompare(key(b)))
+      after = page.next
+    }
+  }
+
   listSkills(): Promise<TeamSkill[]> {
-    return this.call('/v1/skills')
+    return this.every<TeamSkill>('/v1/skills', (s) => `${s.name} ${s.createdAt}`)
   }
 
   shareSkill(skill: { name: string; description: string; files: SkillFile[] }): Promise<{ id: string; status: TeamSkill['status'] }> {
@@ -161,7 +173,7 @@ export class SelfHostedBackend implements TeamBackend {
   }
 
   listTools(): Promise<SharedTool[]> {
-    return this.call('/v1/tools')
+    return this.every<SharedTool>('/v1/tools', (t) => `${t.repoKey} ${t.name}`)
   }
 
   shareTool(tool: ToolDraft & { repoKey: string; repoName: string }): Promise<{ id: string; status: SharedTool['status'] }> {
@@ -178,7 +190,7 @@ export class SelfHostedBackend implements TeamBackend {
 
   /** Initial context: approved sets for everyone, plus your own proposals (the admin sees every proposal). */
   listContext(): Promise<ContextEntry[]> {
-    return this.call('/v1/context')
+    return this.every<ContextEntry>('/v1/context', (c) => c.scope)
   }
 
   /** The admin's set applies at once; a member's waits for the admin. */

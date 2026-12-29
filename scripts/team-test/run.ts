@@ -481,6 +481,9 @@ if (process.env.SKIP_DOCKER) {
         await post('/v1/presence', JSON.stringify(['nl']), 'DELETE')
         const name = `race-${Date.now()}`
         await Promise.all(Array.from({ length: 8 }, () => post('/v1/skills', JSON.stringify({ name, description: 'd', files: [{ path: 'SKILL.md', content: 'x' }] }))))
+        const paged = (await (await fetch(`${server}/v1/skills?page=`, { headers: { authorization: `Bearer ${owner}` } })).json()) as { items: { id: string }[]; next: string | null }
+        check(paged.items.length > 0 && paged.items.length <= 50, 'skills: a page of them on request')
+        check((await fetch(`${server}/v1/skills?page=${paged.items[0].id}`, { headers: { authorization: `Bearer ${owner}` } })).status === 200, 'skills: the next page follows an id')
         const approved = ((await (await fetch(`${server}/v1/skills`, { headers: { authorization: `Bearer ${owner}` } })).json()) as { name: string; status: string }[]).filter((k) => k.name === name && k.status === 'approved')
         check(approved.length === 1, 'hostile: approvals at the same moment leave one approved version')
         const invited = await redeemed(server, (await (await post('/v1/members', JSON.stringify({ name: 'mallory' }))).json()) as { id: string; token: string })

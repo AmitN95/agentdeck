@@ -8,6 +8,7 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **Team settings in the web console:** admins get a **Settings** tab at `<server>/board` with accepted repositories, limits and token savers; the creator also sets who approves lessons and how long history is kept. No desktop app needed.
 - **Admins set the limits** in the desktop app or the console: lessons a minute and a day, and suggestions waiting. The team's creator can also set how long activity history is kept. Whoever runs the server can cap them. [docs/hosting.md](docs/hosting.md#limits)
 - **Activity history can be kept for a set time:** set `HISTORY_DAYS` (30 or more) to delete older events, board work reports and records of which lessons a session was given. Lessons, the decision history, work plans and everything else are kept. Off unless you set it. [docs/hosting.md](docs/hosting.md#activity-history)
+- **Large shared lists** (context sets, skills and tools, proposals included) reach the desktop app a page at a time. Older apps get them as before.
 - **A session's work on the board** is reported only by the person listing that session.
 - **Review requests** carry only the address of a pull request or merge request in the repository they name. A session whose pull request AgentDeck only knows as a compare page no longer offers **Ask for review**. Update the desktop app with the server: an older app working from a fork has its review request refused.
 - **A lesson an admin writes over** (restoring a backup) is now in the decision history.

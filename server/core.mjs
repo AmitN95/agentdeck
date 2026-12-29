@@ -248,6 +248,10 @@ export function failedSignIns(max = 30) {
   }
 }
 
+/** Context sets, skills and tools in one page. Each can be large. */
+const PAGE = 50
+const PAGE_CURSOR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 const MOST_HISTORY_DAYS = 36_500
 
 /**
@@ -413,6 +417,25 @@ export function teamServer({
     hostHistoryDays: keepDays,
     minHistoryDays: MIN_HISTORY_DAYS
   })
+
+  /**
+   * The context sets, skills or tools one person sees (everything but replaced ones for an admin, else the approved ones
+   * and their own proposals). With ?page=<cursor> they come PAGE at a time, by id, and `next` is the cursor after them.
+   * Without it, as older apps ask, all at once in the order they show.
+   */
+  async function shared(url, who, table, order, limit) {
+    const after = url.searchParams.get('page')
+    if (after && !PAGE_CURSOR.test(after)) throw new HttpError(400, 'invalid page')
+    const params = who.role === 'admin' ? [] : [ownerOf(who)]
+    const seen = who.role === 'admin' ? "status <> 'superseded'" : "(status = 'approved' or (author_id = $1 and status = 'proposed'))"
+    if (after === null) return { rows: (await pool.query(`select * from ${table} where ${seen} order by ${order} limit ${limit}`, params)).rows }
+    params.push(after || '00000000-0000-0000-0000-000000000000')
+    const { rows } = await pool.query(`select * from ${table} where ${seen} and id > $${params.length} order by id limit ${PAGE + 1}`, params)
+    return { rows: rows.slice(0, PAGE), next: rows.length > PAGE ? rows[PAGE - 1].id : null }
+  }
+
+  /** The bare list for a request without ?page, as before. */
+  const answered = (next, items) => (next === undefined ? items : { items, next })
 
   /** A lesson's optional details as sent, or a 400 naming the bad one. */
   async function metaOf(input, who) {
@@ -628,12 +651,9 @@ export function teamServer({
 
     // Initial context: a preprompt and reference files for the team or one project, given to every new session. Members
     // see the approved sets and their own proposals; the admin sees every proposal and decides.
-    'GET /v1/context': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from initial_context where status <> 'superseded' order by scope, created_at limit 2000")
-          : await pool.query("select * from initial_context where status = 'approved' or (author_id = $1 and status = 'proposed') order by scope, created_at limit 2000", [ownerOf(who)])
-      return (await acceptedOnly(rows, (r) => r.scope, who, (r) => r.scope !== TEAM_SCOPE)).map((r) => contextRow(r, ownerOf(who)))
+    'GET /v1/context': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'initial_context', 'scope, created_at', 2000)
+      return answered(next, (await acceptedOnly(rows, (r) => r.scope, who, (r) => r.scope !== TEAM_SCOPE)).map((r) => contextRow(r, ownerOf(who))))
     },
 
     // The admin's set is approved at once; a member's waits for the admin. One proposal per member and scope.
@@ -675,12 +695,9 @@ export function teamServer({
     },
 
     // Team skills. Members see approved skills and their own proposals; the admin sees every proposal.
-    'GET /v1/skills': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from skills where status <> 'superseded' order by name, created_at limit 1000")
-          : await pool.query("select * from skills where status = 'approved' or (author_id = $1 and status = 'proposed') order by name, created_at limit 1000", [ownerOf(who)])
-      return rows.map((r) => ({ ...skillRow(r), mine: r.author_id === ownerOf(who) }))
+    'GET /v1/skills': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'skills', 'name, created_at', 1000)
+      return answered(next, rows.map((r) => ({ ...skillRow(r), mine: r.author_id === ownerOf(who) })))
     },
 
     // Share a skill: the admin's is approved at once; a member's waits for the admin.
@@ -715,13 +732,10 @@ export function teamServer({
     },
 
     // Team tools, like skills: members see approved tools and their own proposals; the admin sees every proposal.
-    'GET /v1/tools': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from team_tools where status <> 'superseded' order by repo_key, name, created_at limit 2000")
-          : await pool.query("select * from team_tools where status = 'approved' or (author_id = $1 and status = 'proposed') order by repo_key, name, created_at limit 2000", [ownerOf(who)])
+    'GET /v1/tools': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'team_tools', 'repo_key, name, created_at', 2000)
       const own = await reposFor(who)
-      return rows.filter((r) => !own || covers(own, r.repo_key)).map((r) => toolRow(r, who))
+      return answered(next, rows.filter((r) => !own || covers(own, r.repo_key)).map((r) => toolRow(r, who)))
     },
 
     'POST /v1/tools': async (req, _url, who) => {
