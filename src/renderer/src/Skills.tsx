@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { SkillsView, TeamSkill, TeamSkillsView } from '../../shared/types'
 import { Icon } from './Icon'
 import { NoTeam } from './NoTeam'
+import { keepOrder, useLive } from './useLive'
 
 const clean = (e: Error) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
@@ -11,22 +12,37 @@ export function TeamSkills({ onAddTeam }: { onAddTeam?: () => void }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => {
-    void window.api.skills().then(setView).catch((e: Error) => setError(clean(e)))
-  }, [])
+  const [loadError, setLoadError] = useState('')
+  const show = (next: SkillsView) => {
+    setView((was) =>
+      was ? { ...next, teams: next.teams.map((t) => ({ ...t, skills: keepOrder(was.teams.find((x) => x.teamId === t.teamId)?.skills ?? [], t.skills) })) } : next
+    )
+    setLoadError('')
+  }
+  // Teammates propose skills while this is open. A failed reload keeps what is shown.
+  const drop = useLive(
+    (fresh) =>
+      window.api.skills().then(
+        (v) => fresh() && show(v),
+        (e: Error) => fresh() && setLoadError(clean(e))
+      ),
+    10_000
+  )
 
   const act = async (p: Promise<SkillsView>) => {
     setBusy(true)
     setError('')
     try {
-      setView(await p)
+      const next = await p
+      drop()
+      show(next)
     } catch (e) {
       setError(clean(e as Error))
     }
     setBusy(false)
   }
 
-  if (!view) return error ? <div className="error">{error}</div> : <p className="muted">Loading skills…</p>
+  if (!view) return error || loadError ? <div className="error">{error || loadError}</div> : <p className="muted">Loading skills…</p>
   if (!view.teams.length)
     return (
       <NoTeam icon="book" title="Team skills need a team" onAddTeam={onAddTeam}>

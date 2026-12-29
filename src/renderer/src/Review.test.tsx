@@ -320,3 +320,52 @@ describe('Editing lesson details', () => {
     expect(reviewDecide).not.toHaveBeenCalled()
   })
 })
+
+describe('Review while it is open', () => {
+  const sug = (id: string) => item(id, { status: 'suggested' })
+  const texts = () => screen.getAllByText(/^Lesson /).map((e) => e.textContent)
+  const later = () => act(async () => void (await vi.advanceTimersByTimeAsync(5_000)))
+
+  it('shows lessons that arrive, after the ones already there, and keeps what you ticked', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let now = view({ suggested: [sug('a'), sug('b')] })
+      const { onChanged } = open(now, { reviewList: () => Promise.resolve(now) })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await user.click(await screen.findByRole('checkbox', { name: 'Select: Lesson b' }))
+      now = view({ suggested: [sug('new'), sug('a'), sug('b')] })
+      await later()
+      expect(texts()).toEqual(['Lesson a', 'Lesson b', 'Lesson new'])
+      expect(screen.getByRole('button', { name: 'Approve selected (1)' })).toBeTruthy()
+      expect(onChanged).toHaveBeenCalledTimes(1)
+      // Decided by someone else: no longer counted as ticked.
+      now = view({ suggested: [sug('a'), sug('new')] })
+      await later()
+      expect(screen.getByRole('button', { name: 'Approve selected (0)' })).toBeTruthy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the list when a reload fails, and ignores a reload older than your decision', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let answer: () => Promise<ReviewView> = () => Promise.resolve(view())
+      open(view(), { reviewList: () => answer() })
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+      await screen.findByText('Lesson a')
+      answer = () => Promise.reject(new Error('offline'))
+      await later()
+      expect(screen.getByText('Lesson a')).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+      let late: (v: ReviewView) => void = () => undefined
+      answer = () => new Promise((r) => (late = r))
+      await later()
+      await user.click(screen.getAllByRole('button', { name: 'Approve' })[0])
+      await act(async () => late(view()))
+      expect(screen.queryByText('Lesson a')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
