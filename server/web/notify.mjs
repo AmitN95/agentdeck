@@ -6,7 +6,7 @@
 //   node notify.mjs uninstall
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -82,13 +82,18 @@ function claim(mark, again, times = 1) {
     writeFileSync(mark, '1', { flag: 'wx' })
     return true
   } catch {
+    // Taken before. Read and written through one handle, so it is the same file both times.
+    let fd
     try {
-      const said = Number(readFileSync(mark, 'utf8'))
-      if (said >= times || Date.now() - statSync(mark).mtimeMs < again) return false
-      writeFileSync(mark, String(said + 1))
+      fd = openSync(mark, 'r+')
+      const said = Number(readFileSync(fd, 'utf8'))
+      if (said >= times || Date.now() - fstatSync(fd).mtimeMs < again) return false
+      writeSync(fd, String(said + 1), 0)
       return true
     } catch {
       return false
+    } finally {
+      if (fd !== undefined) closeSync(fd)
     }
   }
 }

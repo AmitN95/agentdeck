@@ -1,6 +1,6 @@
 // @vitest-environment node
 // The notifier a member runs beside Claude Code: what it installs, and that only ids ever reach the agent.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -70,6 +70,21 @@ describe('the help notifier', () => {
     let woken = 1
     for (let i = 0; i < 20; i++) woken += (await news(config, dir, '', server([{ id, v: i.toString(16).padStart(16, '0'), what: 'offer' }]))).length
     expect(woken).toBe(11)
+  })
+
+  it('says a step left waiting again after a while, and only so many times', async () => {
+    const dir = home()
+    const config = { server: 'https://team.test', token: TOKEN }
+    const waiting = [{ id, v: '0123456789abcdef', what: 'approve-work' }]
+    const later = () => {
+      for (const f of readdirSync(join(dir, 'seen'))) utimesSync(join(dir, 'seen', f), new Date(0), new Date(0))
+    }
+    const said = []
+    for (let i = 0; i < 5; i++) {
+      said.push((await news(config, dir, '', server(waiting))).length)
+      later()
+    }
+    expect(said).toEqual([1, 1, 1, 0, 0])
   })
 
   it('keeps one waiter per session', () => {
