@@ -438,3 +438,19 @@ create table if not exists passkey_challenges (
   member     text,
   expires_at timestamptz not null
 );
+
+-- Skills a member's agent reported ('new' until the person says 'offered' or 'never'), and the token a notifier on their
+-- computer reads with: it can list what waits, by id, and nothing else (help.mjs).
+create table if not exists help_reported (
+  member     text not null,
+  tag        text not null,
+  state      text not null default 'new',
+  live_until timestamptz not null,
+  primary key (member, tag)
+);
+create table if not exists help_notify (
+  member     text primary key,
+  admin_hash text,
+  hash       text not null unique,
+  expires_at timestamptz not null
+);

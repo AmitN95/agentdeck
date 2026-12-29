@@ -258,3 +258,19 @@ pre.exact { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.
 .choice label { display: flex; align-items: center; gap: 8px; }
 .choice input { flex: none; width: 16px; height: 16px; margin: 0; padding: 0; box-shadow: none; appearance: auto; accent-color: var(--accent); }
 .panel.help-bar { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; }
+
+.crumb { color: var(--muted); font-size: 12px; margin: 0 0 2px; }
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
+.toolbar .tabs { width: 170px; }
+.faces { display: flex; gap: 4px; flex-wrap: wrap; }
+.faces button { padding: 2px; border-radius: 999px; background: transparent; border: 2px solid transparent; box-shadow: none; }
+.faces button[aria-pressed='true'] { border-color: var(--accent); }
+.list { width: 100%; border-collapse: collapse; font-size: 13px; }
+.list th { text-align: start; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 8px; }
+.list td { padding: 8px; border-top: 1px solid var(--line); }
+.list tbody tr { cursor: pointer; }
+.list tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+#help-mine { grid-auto-columns: minmax(250px, 1fr); }
+.team-tile { cursor: pointer; text-align: start; }
+.skill { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
+.skill .row { flex: none; }

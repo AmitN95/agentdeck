@@ -20,6 +20,12 @@ export const serverRoutes = (server, body, HttpError) => {
       ownerOnly(who)
       return server.describe()
     },
+    // Every team's board at once, for the owner's web page.
+    'GET /v1/server/overview': async (_req, _url, who) => {
+      ownerOnly(who)
+      if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+      return { teams: await server.overview() }
+    },
     'POST /v1/server/teams': async (req, _url, who) => {
       ownerOnly(who)
       const { slug, name } = await body(req)
@@ -139,6 +145,11 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
         throw e
       }
       return true
+    },
+    async overview() {
+      const out = [{ slug: '', name: teamName, tickets: (await first.board()).tickets }]
+      for (const t of await rows()) if (!t.closed) out.push({ slug: t.slug, name: t.name, tickets: (await (await instance(t.slug, t.name)).board()).tickets })
+      return out
     },
     async enter(slug, adminHash) {
       const team = NAME.test(slug) ? await row(slug) : null

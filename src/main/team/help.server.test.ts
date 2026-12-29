@@ -347,3 +347,41 @@ describe('holding up to somebody trying to get round it', () => {
     expect((await s.noa.page()).toHelp).toEqual([])
   })
 })
+
+describe('skills an agent reports, and its notifier', () => {
+  const ASK = { repo: REPO, need: NEED, tags: ['aws'] }
+
+  it('offers nothing until the person says so, and only while a session has it', async () => {
+    const s = await scene()
+    const started = await s.omer.tool('start_session', { repo: REPO, title: 'infra', can_help: ['AWS', 'bad name!', 'x'.repeat(60)] })
+    expect(started.error).toBeFalsy()
+    const list = async () => (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers.map((h: { name: string }) => h.name)
+    expect(await list()).not.toContain('Omer')
+    expect((await s.omer.page()).reported).toEqual([{ tag: 'aws', state: 'new', live: true }])
+    expect((await s.omer.post('skill', { tag: 'aws', state: 'offered' })).status).toBe(200)
+    expect(await list()).toContain('Omer')
+    // The session's time runs out: no new requests reach them.
+    await s.pool.query("update help_reported set live_until = now() - interval '1 minute'")
+    expect(await list()).not.toContain('Omer')
+    expect((await s.omer.post('skill', { tag: 'gcp', state: 'offered' })).status).toBe(404)
+    expect((await s.send('POST', '/v1/help/skill', { tag: 'aws', state: 'never' }, s.omer.agent)).status).toBe(403)
+  })
+
+  it('tells a notifier what waits by id alone, and nothing else opens to its token', async () => {
+    const s = await scene()
+    const token = (await s.noa.post('notify', {})).body.token as string
+    const notices = async (t = token) => s.send('GET', '/v1/help/notices', undefined, t)
+    expect((await notices()).body).toEqual({ notices: [] })
+    const id = await s.ask()
+    await s.open(id)
+    expect((await notices()).body).toEqual({ notices: [{ id, what: 'offer' }] })
+    expect(JSON.stringify((await notices()).body)).not.toContain('Dana')
+    for (const path of ['/v1/whoami', '/v1/board', '/v1/help']) expect((await s.send('GET', path, undefined, token)).status, path).toBe(401)
+    expect((await notices(s.noa.agent)).status).toBe(401)
+    // A new one replaces it, and a removed member's stops.
+    const next = (await s.noa.post('notify', {})).body.token as string
+    expect((await notices()).status).toBe(401)
+    await s.send('POST', '/v1/members/revoke', { id: s.noa.id }, OWNER)
+    expect((await notices(next)).status).toBe(401)
+  })
+})

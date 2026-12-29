@@ -13,7 +13,7 @@ import { oneLine, stored } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
 export const HELP_HOURS = 72
-export const HELP_TOOLS_NOTE = 'When part of a task needs something you cannot do (a Figma file, another system), ask_for_help; check help_inbox when you start. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.'
+export const HELP_TOOLS_NOTE = 'When part of a task needs something you cannot do (a Figma file, another system), ask_for_help; check help_inbox when you start. In start_session and update_session, pass can_help with short names of what your connected tools let you do. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.'
 /** A finished request is kept this long after it expired, so its report can still be read. */
 const KEPT_DAYS = 7
 export const CONFIDENCE = ['low', 'medium', 'high']
@@ -31,6 +31,10 @@ const TAG = /^[a-z0-9][a-z0-9.+-]{0,39}$/
 /** A repository's name is shown to teammates and their agents outside the quoted text, so it is only ever a name. */
 const REPO = /^[a-z0-9.-]+(:\d{1,5})?(\/[a-z0-9._~%+-]+)+$/i
 const MAX_REPO = 200
+/** Skills one person's agents may have reported, and how long a notifier's token lasts. */
+const MAX_REPORTED = 20
+const NOTIFY_DAYS = 180
+export const NOTIFY_PREFIX = 'ntf_'
 
 /** Text people and agents wrote: several lines, without control characters or the invisible marks that reorder text. */
 const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Variation_Selector}\u2028\u2029\u2800]/gu
@@ -48,7 +52,7 @@ const SECRETS = [
   /\b(?:agent|feed|access|refresh)_(?=[a-z0-9_-]{0,31}[A-Z])[A-Za-z0-9_-]{32}/,
   /\bfigd_[A-Za-z0-9_-]{20}/,
   // This server's own: access, invite and board tokens, and refresh tokens.
-  /\b(?:at|inv|adb|adl)_(?=[a-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}/,
+  /\b(?:at|inv|adb|adl|ntf)_(?=[a-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}/,
   /\brt_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}/,
   /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]+:[^\s/@]+@/i,
   /\b[sr]k_live_[A-Za-z0-9]{16}/,
@@ -109,25 +113,47 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   const log = (request, actor, action) => pool.query('insert into help_log (id, request_id, actor, action) values ($1, $2, $3, $4)', [randomUUID(), request, actor, action])
 
-  /** May this person help with this request now: opted in, a matching capability, the asker allowed, the repository theirs. */
-  async function eligible(request, person, settings) {
+  /**
+   * What someone can help with: what they listed, and what their agent reported that they approved. `now` keeps only
+   * what an open session has right now.
+   */
+  async function skills(member, settings) {
+    const { rows } = await pool.query(`select tag, state, (live_until > now()) as live from help_reported where member = $1 order by tag`, [member])
+    const all = new Set(settings.capabilities)
+    const now = new Set(settings.capabilities)
+    for (const r of rows) {
+      if (r.state !== 'offered') continue
+      all.add(r.tag)
+      if (r.live) now.add(r.tag)
+    }
+    return { all: [...all], now: [...now], reported: rows.map((r) => ({ tag: r.tag, state: r.state, live: !!r.live })) }
+  }
+
+  /**
+   * May this person help with this request: a matching skill available now, the asker allowed, the repository theirs.
+   * Once they have a part in it (`joined`), a session that closed does not take it away.
+   */
+  async function eligible(request, person, settings, joined = false) {
     if (!person || String(person.id) === request.from_id) return false
     const s = settings ?? (await settingsOf(String(person.id)))
-    if (!s.capabilities.some((c) => request.tags.includes(c))) return false
+    const mine = await skills(String(person.id), s)
+    if (!(joined ? mine.all : mine.now).some((c) => request.tags.includes(c))) return false
     if (s.askers && !s.askers.includes(request.from_id)) return false
     return await maySee(request.repo, person)
   }
 
   /** Who could help with these capabilities on this repository: what they declared, never a rating. */
   async function helpers(who, { repo, tags }) {
-    const [team, { rows }] = await Promise.all([people(), pool.query('select member, tags, askers from help_settings limit 500')])
+    const team = await people()
     const out = []
-    for (const r of rows) {
-      const person = team.get(r.member)
-      if (!person || r.member === me(who) || !r.tags.length || (r.askers && !r.askers.includes(me(who)))) continue
-      if (tags && !r.tags.some((t) => tags.includes(t))) continue
+    for (const [id, person] of team) {
+      if (id === me(who)) continue
+      const s = await settingsOf(id)
+      if (s.askers && !s.askers.includes(me(who))) continue
+      const mine = (await skills(id, s)).now
+      if (!mine.length || (tags && !mine.some((t) => tags.includes(t)))) continue
       if (repo && !(await maySee(repo, person))) continue
-      out.push({ member_id: r.member, name: person.name, capabilities: r.tags })
+      out.push({ member_id: id, name: person.name, capabilities: mine })
     }
     return out.sort((a, b) => a.name.localeCompare(b.name))
   }
@@ -150,8 +176,9 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   async function asHelper(who, id) {
     const r = await find(id)
     const team = await people()
-    if (!r || r.state !== 'open' || !team.has(r.from_id) || !(await eligible(r, team.get(me(who))))) gone()
-    return { request: r, offer: await offerOf(r.id, me(who)), from: team.get(r.from_id).name }
+    const mine = r && (await offerOf(r.id, me(who)))
+    if (!r || r.state !== 'open' || !team.has(r.from_id) || !(await eligible(r, team.get(me(who)), undefined, !!mine))) gone()
+    return { request: r, offer: mine, from: team.get(r.from_id).name }
   }
 
   /** Moves an offer on only from the state it was seen in, so two answers at once cannot both count. */
@@ -211,8 +238,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const r = await own(who, id)
     if (r.state !== 'open') refuse(409, r.state === 'waiting' ? 'your person has not approved the request yet' : 'the request is closed')
     const person = (await people()).get(String(member))
-    if (!person || !(await eligible(r, person))) refuse(404, 'that teammate cannot help with this one')
-    const theirs = await offerOf(r.id, String(person.id))
+    const theirs = person && (await offerOf(r.id, String(person.id)))
+    if (!person || !(await eligible(r, person, undefined, !!theirs))) refuse(404, 'that teammate cannot help with this one')
     if (theirs && theirs.state !== 'offered') refuse(409, theirs.state === 'declined' ? 'they declined' : 'they are already chosen')
     const chosen = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
     if (chosen.rows[0].n >= HELPERS_PER_REQUEST) refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
@@ -298,7 +325,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
         continue
       }
       const o = theirs.find((x) => x.member === id)
-      if (o?.state === 'declined' || (r.state !== 'open' && o?.state !== 'sent') || !(await eligible(r, team.get(id), mine))) continue
+      if (o?.state === 'declined' || (r.state !== 'open' && o?.state !== 'sent') || !(await eligible(r, team.get(id), mine, !!o))) continue
       const state = o?.state ?? 'open'
       const readable = !forAgent || mine.reads || state === 'approved' || state === 'drafted'
       toHelp.push({
@@ -333,7 +360,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     if (askers !== null && (!Array.isArray(askers) || askers.length > 500 || askers.some((a) => typeof a !== 'string' || a.length > 64))) refuse(400, 'invalid askers')
     const id = me(who)
     // Helping switched off: nothing waits on you any more.
-    if (!capabilities.length) await pool.query(`update help_offers set state = 'declined', report = null where member = $1 and state <> 'sent'`, [id])
+    if (!capabilities.length && !(await skills(id, { capabilities })).all.length) await pool.query(`update help_offers set state = 'declined', report = null where member = $1 and state <> 'sent'`, [id])
     await pool.query(
       `insert into help_settings (member, tags, askers, reads, prompts) values ($1, $2, $3, $4, $5)
        on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads, prompts = excluded.prompts`,
@@ -342,6 +369,66 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     // Prompts switched off also ends the ones already asked.
     if (input?.prompts !== true) await pool.query('delete from help_prompts where member = $1', [id])
     return { ok: true }
+  }
+
+  /** What an agent says it can do with the tools it has: names only, and nothing is offered until a person says so. */
+  async function reportSkills(who, names, minutes) {
+    const tags = [...new Set((Array.isArray(names) ? names : []).slice(0, MAX_REPORTED).map((t) => (typeof t === 'string' ? t.trim().toLowerCase().replace(/\s+/g, '-') : '')))].filter((t) => TAG.test(t) && !hasSecret(t))
+    const id = me(who)
+    const until = `now() + interval '${Math.min(Math.max(Math.trunc(minutes) || 1, 1), 1440)} minutes'`
+    for (const tag of tags) {
+      const { rows } = await pool.query('select count(*)::int as n from help_reported where member = $1 and tag <> $2', [id, tag])
+      if (rows[0].n >= MAX_REPORTED) continue
+      await pool.query(`insert into help_reported (member, tag, live_until) values ($1, $2, ${until}) on conflict (member, tag) do update set live_until = ${until}`, [id, tag])
+    }
+  }
+
+  async function decideSkill(who, tag, state) {
+    if (!['offered', 'never', 'new'].includes(state)) refuse(400, 'offered, never or new')
+    const { rowCount } = await pool.query('update help_reported set state = $3 where member = $1 and tag = $2', [me(who), String(tag), state])
+    if (!rowCount) refuse(404, 'your agent has not reported that')
+    return { ok: true }
+  }
+
+  /** What waits, for a notifier: ids and what kind of step, never a name or a text. */
+  async function notices(who) {
+    const { asked, toHelp } = await inbox(who, { forAgent: true })
+    const steps = { open: 'offer', chosen: 'approve-work', approved: 'do', drafted: 'approve-report' }
+    const mine = (r) => {
+      if (r.state === 'waiting') return 'approve-request'
+      if (r.offers.some((o) => o.state === 'sent')) return 'report'
+      return r.state === 'open' && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined') ? 'choose' : null
+    }
+    return [...toHelp.filter((r) => steps[r.state]).map((r) => ({ id: r.id, what: steps[r.state] })), ...asked.filter(mine).map((r) => ({ id: r.id, what: mine(r) }))]
+  }
+
+  /** A new notifier token for this person, shown once; the one before stops working. */
+  async function notifyToken(who) {
+    const token = `${NOTIFY_PREFIX}${randomBytes(32).toString('base64url')}`
+    await pool.query(
+      `insert into help_notify (member, admin_hash, hash, expires_at) values ($1, $2, $3, now() + interval '${NOTIFY_DAYS} days')
+       on conflict (member) do update set admin_hash = excluded.admin_hash, hash = excluded.hash, expires_at = excluded.expires_at`,
+      [me(who), who.id ? null : who.adminHash, textHash(token)]
+    )
+    return { token }
+  }
+  const notifyOff = async (who) => {
+    await pool.query('delete from help_notify where member = $1', [me(who)])
+    return { ok: true }
+  }
+  async function notifying(who) {
+    const { rows } = await pool.query(`select expires_at from help_notify where member = $1 and ${live}`, [me(who)])
+    return rows[0] ? { until: rows[0].expires_at.toISOString() } : null
+  }
+
+  /** Who a notifier's token belongs to, while they are still in the team; null otherwise. */
+  async function notifier(token, adminHashes) {
+    if (typeof token !== 'string' || !token.startsWith(NOTIFY_PREFIX) || token.length > 100) return null
+    const { rows } = await pool.query(`select member, admin_hash from help_notify where hash = $1 and ${live}`, [textHash(token)])
+    const found = rows[0]
+    if (!found) return null
+    if (found.member === 'admin') return adminHashes.includes(found.admin_hash) ? { id: null, role: 'admin', name: `${teamName} admin` } : null
+    return (await people()).get(found.member) ?? null
   }
 
   /** The asker lets the team see a request: the text they were shown, and no other. */
@@ -414,7 +501,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     await pool.query(`delete from help_log where at < now() - interval '30 days'`)
   }
 
-  return { ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
+  return { reportSkills, decideSkill, skills, notices, notifyToken, notifyOff, notifying, notifier, ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
 }
 
 /** The web page's routes. Every one of them is refused to anything but a browser signed in to that page. */
@@ -432,9 +519,13 @@ export function helpRoutes({ desk, body, HttpError }) {
   return {
     'GET /v1/help': person(async (who) => {
       const [inbox, settings, team] = await Promise.all([desk.inbox(who), desk.settingsOf(who.id ?? 'admin'), desk.people()])
-      return { ...inbox, settings, teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
+      const { reported } = await desk.skills(who.id ?? 'admin', settings)
+      return { ...inbox, settings, reported, notify: await desk.notifying(who), teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
     }),
     'POST /v1/help/settings': person((who, b) => desk.saveSettings(who, b)),
+    'POST /v1/help/skill': person((who, b) => desk.decideSkill(who, b.tag, b.state)),
+    'POST /v1/help/notify': person((who) => desk.notifyToken(who)),
+    'POST /v1/help/notify/off': person((who) => desk.notifyOff(who)),
     'POST /v1/help/open': person((who, b) => desk.openRequest(who, b.id, b.hash)),
     'POST /v1/help/approve': person((who, b) => desk.approve(who, b.id, b.what === 'report' ? 'report' : 'task', b.hash)),
     'POST /v1/help/cancel': person((who, b) => desk.cancel(who, b.id))

@@ -123,6 +123,7 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     // A new code is also how somebody starts again after a key or a browser that was not theirs: browser sign-ins end,
     // and if there were passkeys they go, with what assistants they may have connected. The app stays signed in.
     const keys = await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
+    await pool.query('delete from help_notify where member = $1', [String(found.member_id)])
     await endScoped(found.member_id, keys.rowCount ? '' : ` and scope = 'web'`)
     return { memberId: found.member_id, ...member.rows[0] }
   }
@@ -147,6 +148,7 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     await pool.query('delete from board_keys where member_id = $1', [found.member_id])
     // A new code is how somebody who lost a device starts again, so what the device held goes too.
     await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
+    await pool.query('delete from help_notify where member = $1', [String(found.member_id)])
     await retire(found.member_id)
     return { ...(await open({ memberId: found.member_id })), name: member.rows[0].name }
   }

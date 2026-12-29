@@ -219,10 +219,10 @@ const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // Asking the team for help: these refuse every other sign-in.
-  'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel',
+  'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel', 'POST /v1/help/skill', 'POST /v1/help/notify', 'POST /v1/help/notify/off',
   'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
-  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/teams/enter', 'POST /v1/server/settings'])
+  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/teams/enter', 'GET /v1/server/overview', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -1261,6 +1261,15 @@ export function teamServer({
       if (!url) return send(400, { error: 'bad request' })
       call.path = url.pathname
       if (url.pathname === '/health') return send(200, { ok: true })
+      // A notifier's own token: it lists what waits for its person, by id, and opens nothing else.
+      if (url.pathname === '/v1/help/notices' && req.method === 'GET') {
+        const given = String(req.headers.authorization ?? '').replace(/^Bearer /, '')
+        const person = await desk.notifier(given, adminHashes())
+        if (person) return send(200, { notices: await desk.notices(person) })
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        await attempts.failed(address)
+        return send(401, { error: 'this notification token no longer works: make a new one on the team’s web page' })
+      }
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       // Where the host decides who is in the team, the page does not point anyone at invite codes.
       if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(browserUser ? page.text.replace('<body>', '<body data-browser-signin>') : page.text) : page.text }
@@ -1392,6 +1401,9 @@ export function teamServer({
 
   return {
     handle,
+
+    /** This team's board as its owner sees it, for the view over every team (teams.mjs). */
+    board: () => routes['GET /v1/board']({ headers: {} }, new URL('http://server/v1/board'), { id: null, role: 'admin', owner: true, name: `${teamName} admin` }),
 
     /** A web page sign-in for the holder of a server token, on a server that holds several teams (teams.mjs). */
     openWeb: async (adminHash) => ({ ...(await signIns.open({ adminHash, scope: 'web', maxMs: 12 * 3_600_000 })), team: teamName, kind }),

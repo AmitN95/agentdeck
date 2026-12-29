@@ -86,6 +86,9 @@ let data
 let drawn = ''
 let repo = ''
 let mine = false
+let face = ''
+let layout = 'board'
+let teams = null
 let view = 'board'
 let opened = 0
 
@@ -160,6 +163,10 @@ function showSignIn(message) {
   me = lessons = members = settings = help = null
   helpDrawn = ''
   view = 'board'
+  face = ''
+  teams = null
+  for (const id of ['help-reported', 'notify-token', 'team-cards', 'all-columns', 'list', 'people-filter']) $(id).replaceChildren()
+  $('notify-new').hidden = true
   for (const id of ['help-mine', 'help-askers', 'passkeys']) $(id).replaceChildren()
   edits.clear()
   sessionStorage.removeItem(key('board'))
@@ -261,12 +268,112 @@ async function openSheet(t) {
   }
 }
 
+const peopleOn = (t) => [...new Set([t.holder?.user, ...t.sessions.map((s) => s.user)].filter(Boolean))]
+
+/** The people with work on the board, to show one of them at a time. */
+function drawFaces() {
+  const names = [...new Set(data.tickets.flatMap(peopleOn))].sort()
+  if (!names.includes(face)) face = ''
+  $('people-filter').replaceChildren(
+    ...names.map((name) => {
+      const b = el('button', '', el('span', avatarClass(name), initials(name)))
+      b.type = 'button'
+      b.title = name
+      b.setAttribute('aria-label', name)
+      b.setAttribute('aria-pressed', String(face === name))
+      b.addEventListener('click', () => {
+        face = face === name ? '' : name
+        draw()
+      })
+      return b
+    })
+  )
+}
+
+function drawList(list) {
+  const head = el('tr', '', ...['Ticket', 'Status', 'Who', 'Repository', 'Updated'].map((t) => el('th', '', t)))
+  const rows = list.map((t) => {
+    const column = COLUMNS.find((c) => c.id === t.column)
+    const row = el('tr', '', el('td', '', el('strong', '', t.ticket)), el('td', '', chip(column.tone, column.icon, column.name)), el('td', '', peopleOn(t).join(', ')), el('td', 'muted', repoName(t.repo)), el('td', 'muted', when(t.lastAt)))
+    row.tabIndex = 0
+    row.addEventListener('click', () => openSheet(t))
+    row.addEventListener('keydown', (e) => e.key === 'Enter' && openSheet(t))
+    return row
+  })
+  $('list').replaceChildren(el('table', 'list', el('thead', '', head), el('tbody', '', ...rows)))
+}
+
+/** Every team at once, for the server's owner. */
+async function loadOverview() {
+  teams = (await api('v1/server/overview')).teams
+  drawOverview()
+}
+
+function drawOverview() {
+  if (!teams) return
+  const counted = (t, column) => t.tickets.filter((x) => x.column === column).length
+  $('team-cards').replaceChildren(
+    ...teams.map((t) => {
+      const b = el('button', 'tile team-tile', el('strong', '', t.name), el('small', '', `${counted(t, 'waiting')} need a person · ${counted(t, 'working')} working · ${counted(t, 'review')} in review`))
+      b.type = 'button'
+      b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
+      return b
+    })
+  )
+  $('all-columns').replaceChildren(
+    ...COLUMNS.filter((c) => c.id !== 'idle').map((c) => {
+      const cards = teams.flatMap((t) =>
+        t.tickets
+          .filter((x) => x.column === c.id)
+          .map((x) => {
+            const b = el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), el('time', '', when(x.lastAt))), el('span', 'card-repo', `${t.name} · ${repoName(x.repo)}`), el('span', 'card-repo', peopleOn(x).join(', ')))
+            b.type = 'button'
+            b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
+            return b
+          })
+      )
+      return el('section', `column ${c.tone}`, el('h2', '', icon(c.icon), c.name, el('span', 'count', String(cards.length))), ...(cards.length ? cards : [el('p', '', c.none)]))
+    })
+  )
+}
+
+/** Skills the agent reported: nothing is offered until it is approved here, once. */
+function drawReported() {
+  const decide = (tag, state) => () => helpDo('skill', { tag, state }).then(() => drawReported())
+  const listed = help.reported ?? []
+  $('help-reported').replaceChildren(
+    ...(listed.length ? [el('p', 'muted', 'Your agent says it can help with')] : []),
+    ...listed.map((r) =>
+      el(
+        'div',
+        'skill',
+        el('span', '', r.tag, ' ', el('small', 'muted', r.state === 'offered' ? (r.live ? 'offered · a session has it now' : 'offered · when a session has it') : r.state === 'never' ? 'hidden' : 'not offered yet')),
+        el('div', 'row', r.state !== 'offered' && action('Offer', 'primary', decide(r.tag, 'offered')), r.state !== 'never' && action('Never', '', decide(r.tag, 'never')))
+      )
+    )
+  )
+  $('notify-state').textContent = help.notify ? `On until ${when(help.notify.until)}.` : 'Off.'
+  $('notify-off').hidden = !help.notify
+  $('notify-on').textContent = help.notify ? 'Get a new token' : 'Get a token'
+}
+
+async function newNotifyToken() {
+  const { token: made } = await api('v1/help/notify', 'POST', {})
+  const server = new URL('.', location.href).href.replace(/\/$/, '')
+  $('notify-token').textContent = made
+  $('notify-command').textContent = `curl -fsS ${server}/notify.mjs -o agentdeck-notify.mjs && node agentdeck-notify.mjs install ${server}`
+  $('notify-new').hidden = false
+  await loadHelp()
+  drawReported()
+}
+
 function shown() {
   const words = $('search').value.trim().toLowerCase()
   return data.tickets.filter(
     (t) =>
       (!repo || t.repo === repo) &&
       (!mine || t.holder?.mine || t.myTokens || t.sessions.some((s) => s.user === data.you)) &&
+      (!face || peopleOn(t).includes(face)) &&
       (!words || `${t.ticket} ${t.repo} ${t.holder?.user ?? ''} ${t.sessions.map((s) => s.user).join(' ')}`.toLowerCase().includes(words))
   )
 }
@@ -330,7 +437,7 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
-const TITLES = { board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Team settings', connect: 'Connect', account: 'My account', server: 'Teams & server' }
+const TITLES = { teams: 'All teams', board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Team settings', connect: 'Connect', account: 'My account', server: 'Teams & server' }
 const admin = () => me?.role === 'admin'
 const reviews = () => admin() || me?.reviewBy === 'members'
 
@@ -660,6 +767,7 @@ function subtitle() {
   if (view === 'settings') return `Only for ${data.team}.`
   if (view === 'server') return 'What applies to the whole server.'
   if (view === 'account') return 'Yours in this team.'
+  if (view === 'teams') return 'Work across every team on this server.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'help') return 'What your agent asked for, and what teammates ask of you.'
@@ -724,6 +832,7 @@ function fillHelpSettings() {
   capabilities = [...s.capabilities]
   drawChips()
   $('help-add').value = ''
+  drawReported()
   $('help-reads').checked = s.reads
   $('help-prompts').checked = s.prompts
   $('help-some').checked = !!s.askers
@@ -791,11 +900,12 @@ function drawHelp() {
   const done = (r) => r.state === 'closed' || r.state === 'sent' || r.offers?.some((o) => o.state === 'sent')
   const group = (r) => (waits(r) ? 'Needs you' : done(r) ? 'Done' : 'In progress')
   const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
-  const groups = ['Needs you', 'In progress', 'Done'].flatMap((name) => {
-    const these = cards.filter((c) => c[0] === name).map((c) => c[1])
-    return these.length ? [el('p', 'group-title', name), ...these] : []
-  })
-  $('help-mine').replaceChildren(...(groups.length ? groups : [el('p', 'muted', 'No requests right now. Your agent asks by itself when it needs something you or it cannot do.')]))
+  $('help-mine').replaceChildren(
+    ...[['Needs you', 'amber', 'Nothing waits for you.'], ['In progress', 'green', 'Nothing in progress.'], ['Done', 'violet', 'Nothing finished yet.']].map(([name, tone, none]) => {
+      const these = cards.filter((c) => c[0] === name).map((c) => c[1])
+      return el('section', `column ${tone}`, el('h2', '', name, el('span', 'count', String(these.length))), ...(these.length ? these : [el('p', '', none)]))
+    })
+  )
   $('help-status').textContent = helpStatus()
   // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
   if (!changed) return
@@ -863,7 +973,7 @@ async function loadTeams() {
       sessionStorage.setItem('teams', JSON.stringify(list))
     }
   } else if (SLUG && me.owner) list = JSON.parse(sessionStorage.getItem('teams') || 'null')
-  document.querySelector('[data-view="server"]').hidden = $('server-title').hidden = SLUG !== '' || !list
+  document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = SLUG !== '' || !list
   $('team-switch').hidden = !list || list.length < 2
   $('team-switch').replaceChildren(
     ...(list ?? []).map((t) => {
@@ -884,7 +994,11 @@ async function show(next) {
   else if (next === 'help') {
     helpDrawn = ''
     return loadHelp(true)
-  } else if (next === 'account') {
+  } else if (next === 'teams') return loadOverview()
+  else if (next === 'account') {
+    $('notify-new').hidden = true
+    $('notify-token').textContent = ''
+    $('notify-panel').hidden = !me.features?.includes('help')
     $('help-settings').hidden = !me.features?.includes('help')
     $('help-saved').textContent = ''
     await loadPasskeys()
@@ -919,6 +1033,7 @@ function draw() {
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view))
   for (const name of Object.keys(TITLES)) $(`view-${name}`).hidden = view !== name
   $('title').textContent = TITLES[view]
+  $('crumb').textContent = view === 'teams' || view === 'server' ? 'Server' : `Teams / ${data.team}`
   $('subtitle').textContent = subtitle()
   // Search and the repository list belong to the board and the lessons.
   const searches = view === 'board' || view === 'lessons'
@@ -931,7 +1046,11 @@ function draw() {
 
   const columns = COLUMNS.map((c) => ({ ...c, tickets: list.filter((t) => t.column === c.id) }))
   $('tiles').replaceChildren(...columns.slice(0, 4).map((c) => el('div', `tile ${c.tone} ${c.tickets.length ? 'some' : ''}`, el('b', '', String(c.tickets.length)), el('strong', '', c.name), el('small', '', c.hint))))
-  $('columns').hidden = !list.length
+  drawFaces()
+  for (const b of document.querySelectorAll('[data-layout]')) b.setAttribute('aria-pressed', String(b.dataset.layout === layout))
+  $('list').hidden = layout !== 'list' || !list.length
+  if (layout === 'list') drawList(list)
+  $('columns').hidden = layout !== 'board' || !list.length
   $('empty').hidden = !!list.length
   if (!list.length) $('empty').replaceChildren(...empty(filtered && !!data.tickets.length))
   // "No one on it" is shown only when it holds something.
@@ -1020,10 +1139,17 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings'], ['teams', 'board']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
 $('passkey-signin').hidden = !passkeysHere()
 $('passkey-signin').addEventListener('click', () => void signInWithPasskey().catch((e) => showSignIn(e.name === 'NotAllowedError' ? '' : e.message)))
 $('add-passkey').addEventListener('click', () => void addPasskey().catch((e) => e.name !== 'NotAllowedError' && fail(e.message)))
+for (const b of document.querySelectorAll('[data-layout]'))
+  b.addEventListener('click', () => {
+    layout = b.dataset.layout
+    if (data) draw()
+  })
+$('notify-on').addEventListener('click', () => void newNotifyToken().catch((e) => fail(e.message)))
+$('notify-off').addEventListener('click', () => void helpDo('notify/off', {}).then(() => ($('notify-new').hidden = true), () => {}).then(drawReported))
 $('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => fail(e.message)))
 $('help-change').addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
 $('help-add-button').addEventListener('click', addCapability)

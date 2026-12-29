@@ -102,6 +102,17 @@ describe('several teams on one server', () => {
     expect((await s.call('/v1/server/teams/enter', theirs, { slug: 'platform' })).status).toBe(403)
   })
 
+  it('shows the owner’s web page every team’s board, and nobody else', async () => {
+    const s = server()
+    await s.add('platform', 'Platform')
+    const web = (await s.call('/v1/web/session', '', { code: OWNER })).body.token as string
+    const seen = (await s.call('/v1/server/overview', web)).body
+    expect(seen.teams.map((t: { name: string }) => t.name)).toEqual(['First', 'Platform'])
+    expect((await s.call('/v1/server/overview', OWNER)).status).toBe(403)
+    const admin = await s.member('', 'Ada', 'admin')
+    expect((await s.call('/v1/server/overview', admin.token)).status).toBe(403)
+  })
+
   it('refuses a name that is taken or not an address', async () => {
     const s = server()
     await s.add('platform')

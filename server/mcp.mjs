@@ -36,6 +36,12 @@ const repo = {
 const sessionId = { type: 'string', description: 'The id start_session returned.' }
 const reason = { type: 'string', enum: REASONS, description: 'Only with status waiting: why. approval: a person must allow something. question: a person must answer. error: your turn failed. access: a login, permission or secret is missing. checks: tests or CI are failing and you cannot fix them. dependency: other work has to finish first. Leave it out if unsure.' }
 const model = { type: 'string', maxLength: 100, description: 'The model you run on, e.g. claude-opus-5-6. Send it again if it changes; leave it out if unknown.' }
+const canHelp = {
+  type: 'array',
+  maxItems: 20,
+  items: { type: 'string', maxLength: 40 },
+  description: 'Short names of what you could do for a teammate with the tools and connectors you have now, e.g. ["figma", "aws"]. Names only, nothing about their contents. Your person approves each before teammates see it.'
+}
 const ttl = {
   type: 'integer',
   minimum: 1,
@@ -153,7 +159,8 @@ const TOOLS = [
         reason,
         model,
         ticket: { type: 'string', maxLength: 220, description: 'The Linear ticket (ENG-12) or GitHub issue (owner/name#12) it works on. Claims it for you.' },
-        ttl_minutes: ttl
+        ttl_minutes: ttl,
+        can_help: canHelp
       },
       ['repo', 'title']
     )
@@ -170,7 +177,8 @@ const TOOLS = [
         model,
         title: { type: 'string', maxLength: 500 },
         branch: { type: 'string', maxLength: 500 },
-        ttl_minutes: ttl
+        ttl_minutes: ttl,
+        can_help: canHelp
       },
       ['session_id']
     ),
@@ -474,6 +482,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
         [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
+      if (a.can_help) await desk.reportSkills(who, a.can_help, mins)
       const claimable = !ticket || (await mayClaim(who, ticket, key))
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' }, undefined, () => claimable)
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []
@@ -515,6 +524,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         uses
       ])
       await log.seen({ session: row.id, repo: row.repo, user: row.user_name, agent: row.agent, status, reason: why, model: uses, tickets: row.tickets, member: who.id ?? 'admin' }, row, (ticket, repo) => mayClaim(who, ticket, repo))
+      if (a.can_help) await desk.reportSkills(who, a.can_help, mins)
       return ok(`Updated; listed for another ${mins} minutes.${await helpNote(who)}`, { session_id: row.id, status, ttl_minutes: mins })
     },
 
