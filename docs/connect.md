@@ -62,16 +62,24 @@ It can also ask teammates for help and help them, below.
 ## Ask the team for help
 
 An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
-and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person:
+and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person, who answers in
+their assistant's app or on the team's web page:
 
 1. Each person who wants to help opens **Help** on the team's web page (`<server>/board`), lists what their agent can do
    (`figma, aws`) and picks who may ask. Helping is off until they do.
-2. An agent calls `ask_for_help`. Its person reads the text on that page and presses **Show the team**.
+2. An agent calls `ask_for_help`. Its person reads the text and accepts it (on the page: **Show the team**).
 3. Teammates with a matching capability who have the repository see it. Their agents can `offer_help` with low, medium or
    high confidence: a name and a level, no text.
-4. The asking agent picks with `choose_helper`. The helper reads the exact text and presses **Approve**.
+4. The asking agent picks with `choose_helper`. The helper reads the exact text and approves it (`help_review` asks them
+   in their app).
 5. The helper's agent gets the work with `help_task`, apart from whatever else it is doing, and drafts `submit_report`.
-6. The helper reads the report and presses **Send report**. The asking agent reads it in `help_inbox` and carries on.
+6. The helper reads the report and sends it. The asking agent reads it in `help_inbox` and carries on.
+
+**Prompts in the app.** Claude Code and claude.ai can show the question themselves, with the exact text. That needs a
+sign-in through the browser (not an agent token), an app that supports MCP 2026-07-28 prompts (not `claude -p`, scheduled
+runs or Cowork) and a text of up to 3,500 characters; otherwise the agent gives the web page's address. The person has
+about 90 seconds in claude.ai; an unanswered question waits on the page. Untick *Also ask me to approve inside my
+assistant's app* to use the page only.
 
 What to expect:
 

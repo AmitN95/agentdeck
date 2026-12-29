@@ -5,10 +5,10 @@
 //   ->  the helper approves the request's exact text  ->  their agent works and drafts a report
 //   ->  the helper approves the report's exact text  ->  the asker's agent reads it
 //
-// Agents do their part over MCP (mcp.mjs). Approving, declining and switching helping on are only here, for the team's web
-// page (routes below refuse every other sign-in), so no agent can approve for its person. The server runs nothing and
+// Agents do their part over MCP (mcp.mjs). A person approves on the team's web page (the routes below refuse every other
+// sign-in) or in a prompt their assistant's app shows them (browser sign-ins only), never by calling a tool. The server runs nothing and
 // wakes nobody: a request waits until somebody's agent or somebody's browser asks.
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { oneLine, stored } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
@@ -24,6 +24,9 @@ export const ASKS_PER_DAY = 30
 export const HELPERS_PER_REQUEST = 5
 /** How often one helper's agent may replace its report before a person has to choose again. */
 const DRAFTS = 10
+/** How long a prompt in the assistant may be answered, and the longest text one shows: a longer one is read on the web page. */
+const PROMPT_MINUTES = 10
+const MAX_PROMPT_TEXT = 3500
 const TAG = /^[a-z0-9][a-z0-9.+-]{0,39}$/
 
 /** Text people and agents wrote: several lines, without control characters or the invisible marks that reorder text. */
@@ -89,9 +92,9 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   }
 
   async function settingsOf(member) {
-    const { rows } = await pool.query('select tags, askers, reads from help_settings where member = $1', [member])
+    const { rows } = await pool.query('select tags, askers, reads, prompts from help_settings where member = $1', [member])
     const s = rows[0]
-    return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads }
+    return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads, prompts: s ? !!s.prompts : true }
   }
 
   const log = (request, actor, action) => pool.query('insert into help_log (id, request_id, actor, action) values ($1, $2, $3, $4)', [randomUUID(), request, actor, action])
@@ -298,19 +301,13 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const askers = input?.askers ?? null
     if (askers !== null && (!Array.isArray(askers) || askers.length > 500 || askers.some((a) => typeof a !== 'string' || a.length > 64))) refuse(400, 'invalid askers')
     const id = me(who)
-    if (!capabilities.length) {
-      // Helping switched off: nothing waits on you any more.
-      await pool.batch([
-        ['delete from help_settings where member = $1', [id]],
-        [`update help_offers set state = 'declined', report = null where member = $1 and state <> 'sent'`, [id]]
-      ])
-    } else {
-      await pool.query(
-        `insert into help_settings (member, tags, askers, reads) values ($1, $2, $3, $4)
-         on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads`,
-        [id, stored(capabilities), askers && stored(askers), input?.reads === true]
-      )
-    }
+    // Helping switched off: nothing waits on you any more.
+    if (!capabilities.length) await pool.query(`update help_offers set state = 'declined', report = null where member = $1 and state <> 'sent'`, [id])
+    await pool.query(
+      `insert into help_settings (member, tags, askers, reads, prompts) values ($1, $2, $3, $4, $5)
+       on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads, prompts = excluded.prompts`,
+      [id, stored(capabilities), askers && stored(askers), input?.reads === true, input?.prompts !== false]
+    )
     return { ok: true }
   }
 
@@ -341,12 +338,50 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return { ok: true }
   }
 
+  /** What waits for your own yes, oldest first, with the exact text it is about. */
+  async function pending(who) {
+    const { asked, toHelp } = await inbox(who)
+    return [
+      ...toHelp.filter((r) => r.state === 'drafted').map((r) => ({ id: r.id, what: 'report', repo: r.repo, from: r.from, text: r.report, hash: r.reportHash })),
+      ...toHelp.filter((r) => r.state === 'chosen').map((r) => ({ id: r.id, what: 'task', repo: r.repo, from: r.from, text: r.need, hash: r.hash })),
+      ...asked.filter((r) => r.state === 'waiting').map((r) => ({ id: r.id, what: 'open', repo: r.repo, text: r.need, hash: r.hash }))
+    ]
+  }
+
+  /**
+   * A question for the person, to be shown by their assistant's app. Null when it is not to be asked there: switched off, or
+   * a text too long to show whole. The key it answers to works once, for this sign-in, this step and this text.
+   */
+  async function prompt(who, item) {
+    if (!(await settingsOf(me(who))).prompts || item.text.length > MAX_PROMPT_TEXT) return null
+    const key = randomBytes(24).toString('base64url')
+    await pool.query('delete from help_prompts where expires_at < now()')
+    await pool.query(
+      `insert into help_prompts (hash, member, session, request_id, what, text_hash, expires_at) values ($1, $2, $3, $4, $5, $6, now() + interval '${PROMPT_MINUTES} minutes')`,
+      [textHash(key), me(who), who.session, item.id, item.what, item.hash]
+    )
+    return key
+  }
+
+  /** The person's answer to a prompt: accept, decline, or anything else for not now. Says what was done. */
+  async function answerPrompt(who, key, action) {
+    const { rows } = await pool.query(`delete from help_prompts where hash = $1 and member = $2 and session = $3 and ${live} returning request_id, what, text_hash`, [textHash(String(key)), me(who), who.session ?? ''])
+    const p = rows[0]
+    if (!p) refuse(409, 'this prompt was already answered or has expired: ask again')
+    const done = { id: p.request_id, what: p.what, action }
+    if (action === 'accept') {
+      if (p.what === 'open') await openRequest(who, p.request_id, p.text_hash)
+      else await approve(who, p.request_id, p.what, p.text_hash)
+    } else if (action === 'decline' && p.what !== 'report') await cancel(who, p.request_id)
+    return done
+  }
+
   async function forget() {
     await pool.query(`delete from help_requests where expires_at < now() - interval '${KEPT_DAYS} days'`)
     await pool.query(`delete from help_log where at < now() - interval '30 days'`)
   }
 
-  return { ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, forget, people }
+  return { ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
 }
 
 /** The web page's routes. Every one of them is refused to anything but a browser signed in to that page. */

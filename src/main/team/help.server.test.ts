@@ -1,6 +1,6 @@
 // @vitest-environment node
 // Asking the team for help: a person stands before every text that is shared and every piece of work that starts.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error: the server is plain JavaScript
 import { teamServer } from '../../../server/core.mjs'
@@ -23,6 +23,11 @@ async function team(options: object = {}) {
     const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), { address: '192.0.2.1' })
     return { status: r.status, body: await r.json() }
   }
+  const modern = async (token: string, method: string, params: object = {}, can: object = { elicitation: {} }, version = '2026-07-28') => {
+    const _meta = { 'io.modelcontextprotocol/protocolVersion': version, 'io.modelcontextprotocol/clientInfo': { name: 'claude-ai' }, 'io.modelcontextprotocol/clientCapabilities': can }
+    const { status, body } = await send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method, params: { ...params, _meta } }, token)
+    return { status, ...body }
+  }
   /** A member as they really are: an app sign-in, an agent token and a browser on the web page. */
   const member = async (name: string) => {
     const made = (await send('POST', '/v1/members', { name }, OWNER)).body
@@ -34,14 +39,21 @@ async function team(options: object = {}) {
       const { body } = await send('POST', '/mcp', { jsonrpc: '2.0', id: randomUUID(), method: 'tools/call', params: { name: tool, arguments: args } }, token)
       return { error: !!body.result.isError, text: body.result.content[0].text as string, data: body.result.structuredContent }
     }
+    /** Claude in an app: signed in through the browser (scope 'mcp'), on the protocol that can ask its person. */
+    const assistant = async (scope = 'mcp-agent') => {
+      const code = (await send('POST', '/v1/members/invite', { id: made.id }, OWNER)).body.token
+      const pair = (await send('POST', '/v1/web/session', { code }, '')).body
+      await pool.query('update session_scopes set scope = $1 where session_id in (select id from sessions where access_hash = $2)', [scope, createHash('sha256').update(pair.token).digest('hex')])
+      return (name: string, args: object = {}, extra: object = {}, can: object = { elicitation: {} }) => modern(pair.token, 'tools/call', { name, arguments: args, ...extra }, can)
+    }
     const page = async () => (await send('GET', '/v1/help', undefined, web)).body
     if (!web) throw new Error('no web sign-in: ' + code)
     const probe = await send('GET', '/v1/help', undefined, web)
     if (probe.status !== 200) throw new Error(JSON.stringify(probe))
     const post = (path: string, body: object, token = web) => send('POST', `/v1/help/${path}`, body, token)
-    return { id: made.id as string, app, agent, web, tool, page, post }
+    return { id: made.id as string, app, agent, web, tool, page, post, assistant }
   }
-  return { pool, server, send, member }
+  return { pool, server, send, member, modern }
 }
 
 /** Dana asks, Noa helps with figma, Omer is in the team and helps with nothing. */
@@ -219,5 +231,78 @@ describe('asking the team for help', () => {
     await t.send('POST', '/v1/members/role', { id: boss.id, role: 'admin' }, OWNER)
     const out = await boss.tool('invite_member', { member_id: boss.id }, boss.app)
     expect(out).toMatchObject({ error: true, text: expect.stringContaining('its own person') })
+  })
+})
+
+describe('approving inside the assistant’s app', () => {
+  const ASK = { repo: REPO, need: NEED, tags: ['figma'] }
+  const yes = (state: string, action = 'accept') => ({ requestState: state, inputResponses: { approve: { action } } })
+
+  it('asks the person with the exact text at each of their steps, and does only what they accept', async () => {
+    const s = await scene()
+    const dana = await s.dana.assistant()
+    const noa = await s.noa.assistant()
+    const asked = (await dana('ask_for_help', ASK)).result
+    expect(asked.resultType).toBe('input_required')
+    expect(asked.inputRequests.approve.params.message).toContain(NEED)
+    expect((await s.noa.tool('help_inbox')).data.toHelp).toEqual([])
+    const opened = (await dana('ask_for_help', ASK, yes(asked.requestState))).result
+    expect(opened).toMatchObject({ resultType: 'complete', structuredContent: { approved: true } })
+    // The call made again did not ask a second time.
+    expect((await s.pool.query('select id from help_requests')).rows).toHaveLength(1)
+    const id = opened.structuredContent.request_id
+    await s.dana.tool('choose_helper', { request_id: id, member_id: s.noa.id })
+    const task = (await noa('help_review')).result
+    expect(task.inputRequests.approve.params.message).toContain('Dana asks for your help')
+    expect((await noa('help_review', {}, yes(task.requestState))).result.content[0].text).toContain('subagent')
+    const report = (await noa('submit_report', { request_id: id, report: 'Frame: Checkout v2' })).result
+    expect(report.inputRequests.approve.params.message).toContain('Checkout v2')
+    expect((await s.dana.tool('help_inbox')).text).not.toContain('Checkout v2')
+    await noa('submit_report', { request_id: id, report: 'Frame: Checkout v2' }, yes(report.requestState))
+    expect((await s.dana.tool('help_inbox')).text).toContain('Checkout v2')
+  })
+
+  it('takes an answer once, from the sign-in that was asked, for the text that was shown', async () => {
+    const s = await scene()
+    const dana = await s.dana.assistant()
+    const noa = await s.noa.assistant()
+    const { requestState } = (await dana('ask_for_help', ASK)).result
+    expect((await noa('help_review', {}, yes(requestState))).result.isError).toBe(true)
+    expect((await dana('help_review', {}, yes('made-up'))).result.isError).toBe(true)
+    await dana('help_review', {}, yes(requestState, 'cancel'))
+    expect((await dana('help_review', {}, yes(requestState))).result.isError).toBe(true)
+    expect((await s.dana.page()).asked[0].state).toBe('waiting')
+    const second = (await dana('help_review')).result
+    await dana('help_review', {}, yes(second.requestState, 'decline'))
+    expect((await s.dana.page()).asked[0].state).toBe('closed')
+  })
+
+  it('never asks an agent token or the app’s sign-in, nor an app that cannot ask, nor someone who switched it off', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    for (const token of [s.dana.agent, s.dana.app, OWNER]) {
+      const out = await s.modern(token, 'tools/call', { name: 'help_review', arguments: {} })
+      expect(out.result.resultType).toBe('complete')
+      const forged = await s.modern(token, 'tools/call', { name: 'help_review', arguments: {}, ...yes('anything') })
+      expect(forged.result.resultType).toBe('complete')
+    }
+    const dana = await s.dana.assistant()
+    expect((await dana('help_review', {}, {}, {})).result.content[0].text).toContain('/board')
+    await s.dana.post('settings', { capabilities: [], prompts: false })
+    expect((await dana('help_review')).result.resultType).toBe('complete')
+    expect((await s.dana.page()).asked.find((r: { id: string }) => r.id === id).state).toBe('waiting')
+  })
+
+  it('answers the protocol without a handshake, and still the one with it', async () => {
+    const s = await scene()
+    const found = await s.modern(s.dana.agent, 'server/discover')
+    expect(found.result).toMatchObject({ resultType: 'complete', supportedVersions: ['2026-07-28'], instructions: expect.stringContaining('ask_for_help') })
+    const list = await s.modern(s.dana.agent, 'tools/list')
+    expect(list.result).toMatchObject({ resultType: 'complete', ttlMs: 0, cacheScope: 'private' })
+    expect((await s.modern(s.dana.agent, 'tools/list', {}, {}, '2099-01-01'))).toMatchObject({ status: 400, error: { code: -32022, data: { supported: ['2026-07-28'] } } })
+    expect((await s.modern(s.dana.agent, 'nope'))).toMatchObject({ status: 404, error: { code: -32601 } })
+    const old = await s.send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, s.dana.agent)
+    expect(old.body.result).toMatchObject({ protocolVersion: '2025-06-18' })
+    expect(old.body.result.resultType).toBeUndefined()
   })
 })

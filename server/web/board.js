@@ -685,6 +685,7 @@ function fillHelpSettings() {
   const s = help.settings
   $('help-capabilities').value = s.capabilities.join(', ')
   $('help-reads').checked = s.reads
+  $('help-prompts').checked = s.prompts
   const boxes = help.teammates.map((p) => {
     const box = el('input')
     box.type = 'checkbox'
@@ -703,7 +704,8 @@ async function saveHelpSettings() {
     capabilities: $('help-capabilities').value.split(',').map((c) => c.trim()).filter(Boolean),
     // Everybody ticked also means people who join later.
     askers: ticked.length === boxes.length ? null : ticked,
-    reads: $('help-reads').checked
+    reads: $('help-reads').checked,
+    prompts: $('help-prompts').checked
   })
   fillHelpSettings()
   $('help-saved').textContent = 'Saved'

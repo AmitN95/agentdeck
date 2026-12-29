@@ -44,9 +44,12 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
-- **Asking for help** (team server) passes one person's text to another's agent. Only a browser signed in to the team's
-  web page can switch helping on or approve a request, the work or a report: agent tokens, assistant sign-ins and the
-  app's sign-in cannot, and no MCP tool approves. An approval covers the text that was shown, and a changed report needs
+- **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
+  the work and a report: in a browser signed in to the team's web page, or in a prompt their assistant's app shows them
+  (MCP elicitation, browser sign-ins only, once per question). No tool call approves by itself, and agent tokens and the
+  app's sign-in cannot approve. The prompt is only as good as the app: something that reads the assistant's stored sign-in,
+  or a Claude Code `Elicitation` hook (check project hooks before trusting a repository), can answer it. Untick prompts on
+  the web page to approve there only. Switching helping on happens only on the page. An approval covers the text that was shown, and a changed report needs
   it again. Agents get others' text inside a quote marked with a random word and labelled as information; hidden and
   reordering characters are removed; text that looks like a key or token is refused. None of this guarantees safety:
   read before you approve. Still trusted: the server's owner and the team's creator (who can make a sign-in code for

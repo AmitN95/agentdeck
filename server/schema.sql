@@ -374,7 +374,18 @@ create table if not exists help_settings (
   member text primary key,
   tags   jsonb not null,
   askers jsonb,
-  reads  boolean not null default false
+  reads  boolean not null default false,
+  prompts boolean not null default true
+);
+-- A question shown to a person in their assistant's app, waiting for the answer: used once. Only the key's hash is stored.
+create table if not exists help_prompts (
+  hash       text primary key,
+  member     text not null,
+  session    text not null,
+  request_id text not null,
+  what       text not null,
+  text_hash  text not null,
+  expires_at timestamptz not null
 );
 create table if not exists help_requests (
   id         text primary key,

@@ -3,7 +3,17 @@ create table if not exists help_settings (
   member text primary key,
   tags   text not null,
   askers text,
-  reads  integer not null default 0
+  reads  integer not null default 0,
+  prompts integer not null default 1
+);
+create table if not exists help_prompts (
+  hash       text primary key,
+  member     text not null,
+  session    text not null,
+  request_id text not null,
+  what       text not null,
+  text_hash  text not null,
+  expires_at text not null
 );
 create table if not exists help_requests (
   id         text primary key,

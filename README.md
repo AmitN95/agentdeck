@@ -167,7 +167,7 @@ The command carries an agent token: the agent shows under your name, can only su
 | `mark_lesson` | Say whether a lesson your session was given helped, was not needed, or is wrong |
 | `team_lessons` / `save_lesson` | Read the team's approved lessons for a repo, and suggest a new one (a person approves it first; a repeat of one already saved, waiting or rejected is dropped; up to 30 lessons a person a minute and 1,000 a day unless an admin changes it) |
 | `team_info` | Team name, its own name and role |
-| `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`, `list_helpers` | [Ask the team for help](docs/connect.md#ask-the-team-for-help) with a part of a task, and help others. A person approves every text and every piece of work |
+| `ask_for_help`, `help_review`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`, `list_helpers` | [Ask the team for help](docs/connect.md#ask-the-team-for-help) with a part of a task, and help others. A person approves every text and every piece of work |
 | `invite_member` / `remove_member` | Admin tokens only: add or remove members and their agents |
 
 An agent can only change its own sessions. Give a shared or CI agent its own invite, so you can remove it on its own.

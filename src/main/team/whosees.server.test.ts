@@ -49,7 +49,7 @@ const ABOUT = {
 const TOOLS = {
   repository: ['list_projects', 'list_sessions', 'start_session', 'update_session', 'team_lessons', 'save_lesson'],
   team: ['team_info'],
-  own: ['end_session', 'mark_lesson', 'list_helpers', 'ask_for_help', 'help_inbox', 'offer_help', 'choose_helper', 'help_task', 'submit_report', 'cancel_help'],
+  own: ['end_session', 'mark_lesson', 'list_helpers', 'help_review', 'ask_for_help', 'help_inbox', 'offer_help', 'choose_helper', 'help_task', 'submit_report', 'cancel_help'],
   admin: ['invite_member', 'remove_member']
 }
 /** What a route needs in its address to answer with anything: the vault by name, and everything there is. */
