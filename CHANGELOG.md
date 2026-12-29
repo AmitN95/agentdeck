@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`condense`** removes its temporary output file when it has shown all of it, and names the ones it keeps unpredictably. `TOOLS.md` now says who accepted what.
 - **Erasing a removed member’s data:** in the team’s window, **Erase data…** deletes their sign-in email, their private agent and profile copies and their activity record. Nothing is deleted on its own; their name stays on lessons and history. Team servers need the update.
 - **Erasing a lesson’s text:** for a password or personal details that got into one, an admin (on this computer, you) can erase it in **Tools → Lesson review**, history included. Who did what, and when, stays. Backups and knowledge vault copies keep it. Team servers need the update; not on Supabase.
 - **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
