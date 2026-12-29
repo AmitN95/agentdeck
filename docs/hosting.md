@@ -250,6 +250,11 @@ database before adding many. The server refuses to start a team if `DATABASE_URL
 drops them, because the team's schema would be lost. An address whose schema is still in the database, say after
 restoring an older backup, cannot be used for a new team.
 
+**A host's own hooks.** The first team asks them as a single team does. A further team also says which team it is:
+`signIn(token, { team })`, `reposOf(who, { team })`, `browserUser({ headers, team })`, and `team` in what `onAnswer` is
+told. There, `signIn` and `browserUser` let in only someone in that team's `members` table and not revoked, with the role
+in that row, never as its owner.
+
 **Only the first team** has single sign-on, the Slack digest and the webhook, because each is one environment setting.
 Failed sign-ins are counted for the whole server, not per team.
 

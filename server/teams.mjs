@@ -83,11 +83,31 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
 
   const shared = { ...options, attempts, serverSettings: settings }
 
+  /**
+   * A further team's copy of the host's hooks. The host is told which team it is asked about, and what it says about who
+   * someone is counts there only for a member of that team: the role is the team's, and nobody is its owner.
+   */
+  function hooks(slug, storage) {
+    const { signIn, browserUser, reposOf, onAnswer } = options
+    const at = { team: slug }
+    const member = async (theirs) => {
+      if (!theirs?.id) return null
+      const { rows } = await storage.query('select id, name, role from members where id = $1 and revoked_at is null', [theirs.id])
+      return rows[0] ? { ...rows[0], owner: false } : null
+    }
+    return {
+      ...(signIn && { signIn: async (token) => member(await signIn(token, at)) }),
+      ...(browserUser && { browserUser: (request) => browserUser({ ...request, ...at }) }),
+      ...(reposOf && { reposOf: (who) => reposOf(who, at) }),
+      ...(onAnswer && { onAnswer: (answered) => onAnswer({ ...answered, ...at }) })
+    }
+  }
+
   /** One team server per team, made the first time it is asked for. */
   function instance(slug, name, fresh = false) {
     let made = teams.get(slug)
     if (!made) {
-      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, pool: storage, teamName: name }))
+      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, ...hooks(slug, storage), pool: storage, teamName: name }))
       made.catch(() => teams.delete(slug))
       teams.set(slug, made)
     }

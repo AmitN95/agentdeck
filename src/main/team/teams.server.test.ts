@@ -191,6 +191,33 @@ describe('several teams on one server', () => {
     expect(logged).toHaveBeenCalledWith('clean-up of broken:', 'gone')
   })
 
+  it('lets a host’s sign-in into a further team only for a member of that team, with the role given there', async () => {
+    const ada = randomUUID()
+    const told: unknown[] = []
+    const answered: unknown[] = []
+    const s = server({
+      hostMembers: true,
+      signIn: async (token: string, at?: { team: string }) => (told.push(at?.team), token === 'host-token-of-ada' ? { id: ada, name: 'Ada', role: 'admin', owner: true } : null),
+      reposOf: (_who: unknown, at?: { team: string }) => (told.push(`repos ${at?.team}`), null),
+      onAnswer: (a: { team?: string; path: string }) => answered.push(a.team)
+    })
+    await s.add('platform')
+    const platform = s.stores.get('platform') as { query(q: string, p?: unknown[]): Promise<unknown> }
+    const whoami = (place: string) => s.call(`${place}/v1/whoami`, 'host-token-of-ada')
+    // The first team is as a single one: the host's answer stands.
+    expect((await whoami('')).body).toMatchObject({ role: 'admin', owner: true })
+    expect((await whoami('/t/platform')).status).toBe(401)
+    await platform.query("insert into members (id, name, role, token_hash) values ($1, 'Ada L', 'member', 'x')", [ada])
+    answered.length = 0
+    expect((await whoami('/t/platform')).body).toMatchObject({ name: 'Ada L', role: 'member', owner: false })
+    await s.call(`/t/platform/v1/learnings?repo=${encodeURIComponent(REPO)}`, 'host-token-of-ada')
+    expect(answered).toEqual(['platform', 'platform'])
+    expect(told).toContain('platform')
+    expect(told).toContain('repos platform')
+    await platform.query("update members set revoked_at = '2026-01-01T00:00:00.000Z' where id = $1", [ada])
+    expect((await whoami('/t/platform')).status).toBe(401)
+  })
+
   it('takes no address whose data is still in the database, and no standard above its maximum', async () => {
     const asked: boolean[] = []
     const s = server({

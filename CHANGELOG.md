@@ -12,6 +12,7 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
   Claude's connect page for them, without invite codes. Off unless the host provides it.
 - **Several teams on one server.** The server owner adds teams, each at its own address with its own members, lessons,
   board and settings, and sets server-wide standard values and maximums. An existing server becomes the first team.
+  A host's own sign-in lets someone into a further team only as a member of it.
 - **Large shared lists** (context sets, skills and tools, proposals included) reach the desktop app a page at a time. Older apps get them as before.
 - **A session's work on the board** is reported only by the person listing that session.
 - **Review requests** carry only the address of a pull request or merge request in the repository they name. A session whose pull request AgentDeck only knows as a compare page no longer offers **Ask for review**. Update the desktop app with the server: an older app working from a fork has its review request refused.

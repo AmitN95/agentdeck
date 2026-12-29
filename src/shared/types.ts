@@ -1080,10 +1080,10 @@ export interface Api {
   reviewCount(): Promise<number>
   /** Team creator: who may approve and reject suggested lessons on a team server. */
   setReviewBy(teamId: string, who: 'admin' | 'members'): Promise<void>
-  /** Whether a lesson a person saves waits for somebody else (team creator only). */
   /** A team server's lesson limits and history retention, for its admins. */
   teamLimits(teamId: string): Promise<TeamLimits>
   setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
+  /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
   reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
