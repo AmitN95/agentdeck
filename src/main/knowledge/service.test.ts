@@ -46,7 +46,7 @@ describe('KnowledgeService', () => {
     expect(readFileSync(cfg.args[0], 'utf8')).toBe('console.log("server")')
     // On Windows the command is a PowerShell line that starts with "& ".
     const line = agentCommand('claude', '/bin/claude', false, home, 'do it', undefined, e).replace(/^& /, '')
-    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt ".*knowledge_search.*" 'do it'$/)
+    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt '.*knowledge_search.*' 'do it'$/)
     // The same for a local model run through Claude Code.
     expect((await make().extras({ ...who, agent: 'ollama' }))!.flags).toContain('--mcp-config')
   })
