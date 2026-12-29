@@ -1142,10 +1142,11 @@ export class SessionManager extends EventEmitter {
     const history: ReviewView['history'] = []
     for (const team of this.teams.all()) {
       const canReview = await team.canReview()
+      const canErase = await team.canErase()
       const lessons = await team.learnings('all').catch(() => [] as Learning[])
       const queued = team.queuedIds()
-      for (const l of lessons) items.push({ ...l, teamId: team.id, teamName: team.name, canReview: canReview && !queued.has(l.id), ...(queued.has(l.id) ? { queued: true } : {}) })
-      for (const d of (await team.decisions('all').catch(() => [])).slice(-500)) history.push({ ...d, teamId: team.id, teamName: team.name })
+      for (const l of lessons) items.push({ ...l, teamId: team.id, teamName: team.name, canReview: canReview && !queued.has(l.id), ...(canErase && !queued.has(l.id) ? { canErase } : {}), ...(queued.has(l.id) ? { queued: true } : {}) })
+      for (const d of (await team.decisions('all').catch(() => [])).slice(-500)) history.push({ ...d, teamId: team.id, teamName: team.name, ...(canErase ? { canErase } : {}) })
     }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     history.sort((a, b) => b.at.localeCompare(a.at))
@@ -1164,6 +1165,14 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A person's decision on a lesson. Sessions get the new LEARNINGS.md at once. */
+  /** An admin erases words that should never have been stored. Sessions lose the lesson at once. */
+  async erase(teamId: string, repo: string, kind: 'lesson' | 'history', id: string): Promise<ReviewView> {
+    const team = this.teams.get(teamId)
+    await team.erase(kind, id)
+    await this.refreshLearnings(team.id, repo).catch(() => '')
+    return this.review()
+  }
+
   async decide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView> {
     const team = this.teams.get(teamId)
     if (!(await team.canReview())) throw new Error(`Only the admin of ${team.name} approves and rejects lessons`)

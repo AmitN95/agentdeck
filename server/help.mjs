@@ -8,6 +8,7 @@
 // Agents do their part over MCP (mcp.mjs). A person approves on the team's web page (the routes below refuse every other
 // sign-in) or in a prompt their assistant's app shows them (browser sign-ins only), never by calling a tool. The server runs nothing and
 // wakes nobody: a request waits until somebody's agent or somebody's browser asks.
+import { findSecret } from './secrets.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { oneLine, stored } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
@@ -39,27 +40,7 @@ export const NOTIFY_PREFIX = 'ntf_'
 /** Text people and agents wrote: several lines, without control characters or the invisible marks that reorder text. */
 const HIDDEN = /(?![\n\t])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Variation_Selector}\u2028\u2029\u2800]/gu
 
-/** The plain shapes of keys and tokens. A help for the person who reads the text, not a guarantee. */
-const SECRETS = [
-  /-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----/,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}/,
-  /\bgithub_pat_[A-Za-z0-9_]{40}/,
-  /\bsk-[A-Za-z0-9_-]{32}/,
-  /\bxox[abprs]-[0-9A-Za-z-]{20}/,
-  /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\./,
-  /\badk1_[A-Za-z0-9_-]{20}/,
-  /\b(?:agent|feed|access|refresh)_(?=[a-z0-9_-]{0,31}[A-Z])[A-Za-z0-9_-]{32}/,
-  /\bfigd_[A-Za-z0-9_-]{20}/,
-  // This server's own: access, invite and board tokens, and refresh tokens.
-  /\b(?:at|inv|adb|adl|ntf)_(?=[a-z0-9_-]{0,42}[A-Z])[A-Za-z0-9_-]{43}/,
-  /\brt_[0-9a-f-]{36}\.[A-Za-z0-9_-]{43}/,
-  /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]+:[^\s/@]+@/i,
-  /\b[sr]k_live_[A-Za-z0-9]{16}/,
-  /\bAIza[A-Za-z0-9_-]{35}/,
-  /aws_secret_access_key\s*[=:]\s*["']?[A-Za-z0-9/+]{30}/i
-]
-export const hasSecret = (s) => SECRETS.some((re) => re.test(s))
+export const hasSecret = (s) => findSecret(s) !== null
 
 export const textHash = (s) => createHash('sha256').update(s).digest('hex')
 

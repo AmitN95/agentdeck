@@ -24,6 +24,8 @@ export interface TeamBackend {
   addLearning(learning: Learning, replace?: boolean): Promise<AddResult | void>
   /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. */
   decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void>
+  /** Erases a lesson's or a history entry's words for good (a team server's admin). */
+  erase?(kind: 'lesson' | 'history', id: string): Promise<void>
   /** The decision history: append-only, per project or 'all'. since: only entries at or after this time. */
   listDecisions(repo: string | 'all', since?: string): Promise<Decision[]>
   /** Adds one entry to the history. An id that exists is left alone; entries are never changed or removed. */

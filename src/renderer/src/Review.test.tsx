@@ -122,10 +122,44 @@ describe('Review lessons', () => {
     expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'reject', undefined)
   })
 
+  it('lets an admin erase words for good, asking first', async () => {
+    const reviewErase = vi.fn(async () => view({ history: [] }))
+    const v = view({ approved: [item('c', { canErase: true, teamId: 't' })] })
+    v.history[0] = { ...v.history[0], canErase: true }
+    v.history[1] = { ...v.history[1], canErase: true, text: 'Erased by Dana on 2026-12-29.' }
+    open(v, { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Approved' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(reviewErase).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase' }))
+    expect(reviewErase).toHaveBeenCalledWith('t', 'github.com/acme/app', 'lesson', 'c')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'History' }))
+    expect(screen.queryByRole('button', { name: 'Erase text…' })).toBeNull()
+  })
+
+  it('offers erasing in the history, not for what is erased already, and says when it cannot', async () => {
+    const reviewErase = vi.fn(async () => {
+      throw new Error('Only the admin of Acme can erase text')
+    })
+    const v = view()
+    v.history[0] = { ...v.history[0], canErase: true }
+    v.history[1] = { ...v.history[1], canErase: true, text: 'Erased by Dana on 2026-12-29.' }
+    open(v, { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: 'History' }))
+    expect(screen.getAllByRole('button', { name: 'Erase text…' })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase' }))
+    expect(reviewErase).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'history', 'h1')
+    expect(await screen.findByText('Only the admin of Acme can erase text')).toBeTruthy()
+  })
+
   it('shows the history, with the text before and after an edit, and filters by project', async () => {
     open()
     await userEvent.click(await screen.findByRole('tab', { name: 'History' }))
-    expect(screen.getByText(/nothing here can be edited or deleted/)).toBeTruthy()
+    expect(screen.getByText(/It is only ever added to/)).toBeTruthy()
     expect(screen.getByText(/suggested a lesson/)).toBeTruthy()
     expect(screen.getByText(/recorded a decision/)).toBeTruthy()
     expect(screen.getByText('Old text')).toBeTruthy()

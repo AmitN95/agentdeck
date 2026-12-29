@@ -291,6 +291,10 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}) })
   }
 
+  async erase(kind: 'lesson' | 'history', id: string): Promise<void> {
+    await this.call('/v1/erase', 'POST', { kind, id })
+  }
+
   async listDecisions(repo: string, since?: string): Promise<Decision[]> {
     const from = since ? `&since=${encodeURIComponent(since)}` : ''
     if (repo !== 'all') return this.call(`/v1/decisions?repo=${encodeURIComponent(repo)}${from}`)

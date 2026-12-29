@@ -172,7 +172,7 @@ describe('asking the team for help', () => {
     const s = await scene()
     for (const secret of [`AKIA${'A'.repeat(16)}`, `ghp_${'a'.repeat(36)}`, '-----BEGIN RSA PRIVATE KEY-----', s.dana.agent]) {
       expect(hasSecret(secret)).toBe(true)
-      expect((await s.dana.tool('ask_for_help', { repo: REPO, need: `use ${secret}`, tags: ['figma'] })).text).toContain('key or a token')
+      expect((await s.dana.tool('ask_for_help', { repo: REPO, need: `use ${secret}`, tags: ['figma'] })).text).toContain('looks like it holds')
     }
     const id = await s.ask('plain\u202e hidden\u200b\u0007\u00ad\ufe0f\u{e0041} text\nsecond line')
     expect((await s.dana.page()).asked.find((r: { id: string }) => r.id === id).need).toBe('plain hidden text\nsecond line')

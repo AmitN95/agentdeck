@@ -118,8 +118,23 @@ create table if not exists decisions (
   created_at  timestamptz not null default now()
 );
 create index if not exists decisions_repo on decisions (repo, created_at);
+-- The one change allowed: an admin erasing the text of an entry listed here. Who, when and what kind never change.
+create table if not exists erasures (
+  target    text primary key,
+  repo      text not null,
+  erased_by text not null,
+  erased_at timestamptz not null default now()
+);
 create or replace function decisions_append_only() returns trigger language plpgsql as $$
 begin
+  if tg_op = 'UPDATE' then
+    if exists (select 1 from erasures where target = old.id::text)
+      and new.id = old.id and new.repo = old.repo and new.kind = old.kind and new.actor = old.actor and new.actor_type = old.actor_type
+      and new.agent is not distinct from old.agent and new.created_at = old.created_at
+    then
+      return new;
+    end if;
+  end if;
   raise exception 'the decision history is append-only';
 end
 $$;

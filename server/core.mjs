@@ -1,6 +1,7 @@
 // The team server's rules, without a host: shared lessons, live sessions, tickets, the board, skills, tools and queues.
 // It reads no environment, opens no port and starts no timer, so the same rules run anywhere JavaScript does.
 // index.mjs hosts it on Node and Postgres (Docker, and every cloud in deploy/); docs/hosting.md says how to host it elsewhere.
+import { secretIn, secretMessage } from './secrets.mjs'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { mcp } from './mcp.mjs'
@@ -57,6 +58,9 @@ async function body(req) {
   }
   // Every route takes an object or a list.
   if (data === null || typeof data !== 'object') throw new HttpError(400, 'invalid JSON')
+  // What a signed-in person or agent sends to be kept is read for keys first. Not the sign-in routes, which carry them.
+  const found = req.screen && secretIn(data)
+  if (found) throw new HttpError(400, secretMessage(found))
   return data
 }
 
@@ -217,7 +221,7 @@ const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
 const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
-const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
+const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'POST /v1/erase', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // Asking the team for help: these refuse every other sign-in.
   'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel', 'POST /v1/help/skill', 'POST /v1/help/choose', 'POST /v1/help/offer', 'POST /v1/help/app', 'POST /v1/help/app/remove', 'POST /v1/help/notify', 'POST /v1/help/notify/off',
   'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
@@ -821,7 +825,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -1019,6 +1023,8 @@ export function teamServer({
       const before = (await pool.query('select repo, text, author, status, meta from learnings where id = $1', [lesson.id])).rows[0]
       // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
       if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
+      // Erased stays erased: a restored backup does not bring the text back.
+      if ((await pool.query('select 1 from erasures where target = $1', [lesson.id])).rows.length) return { ok: true, skipped: 'rejected' }
       // A restore is not held to the limits: the admin overwriting, or adding back a lesson the team no longer has (the app
       // says `restore`; an older one is known by a date before yesterday).
       const restoring = l.replace === true || (who.role === 'admin' && (l.restore === true || Date.parse(lesson.createdAt) < Date.now() - 86_400_000))
@@ -1095,6 +1101,35 @@ export function teamServer({
         if (still.rows.length) return { ok: true, kind }
       }
       throw new HttpError(409, 'this lesson is being changed by someone else; try again')
+    },
+
+    // Erases what a lesson or a history entry says, for good: a key or somebody's details that should never have been
+    // stored. The record stays (what, who, when), with a line saying who erased it. An admin's call, never an agent's.
+    'POST /v1/erase': async (req, _url, who) => {
+      admin(who, 'erase text')
+      const { kind, id } = await body(req)
+      oneOf(kind, new Set(['lesson', 'history']), 'kind')
+      const target = uid(id)
+      const entry = kind === 'history' ? (await pool.query('select id, repo, subject from decisions where id = $1', [target])).rows[0] : null
+      if (kind === 'history' && !entry) throw new HttpError(404, 'no history entry with that id')
+      // An entry about a lesson holds the lesson's text: the whole lesson goes, with every entry about it.
+      const about = entry ? entry.subject : target
+      const lesson = UUID.test(about) ? (await pool.query('select id, repo from learnings where id = $1', [about])).rows[0] : null
+      if (kind === 'lesson' && !lesson) throw new HttpError(404, 'no lesson with that id')
+      const repo = lesson?.repo ?? entry.repo
+      await acceptRepo(repo, who)
+      const note = `Erased by ${who.name} on ${new Date().toISOString().slice(0, 10)}.`
+      const entries = lesson ? (await pool.query('select id from decisions where subject = $1', [lesson.id])).rows : [entry]
+      const listed = (of) => ['insert into erasures (target, repo, erased_by) values ($1, $2, $3) on conflict (target) do nothing', [String(of), repo, who.name]]
+      const statements = [...(lesson ? [listed(lesson.id)] : []), ...entries.map((e) => listed(e.id))]
+      // A decision's subject is its title, written by a person or an agent; a lesson entry's is the lesson's id.
+      for (const e of entries)
+        statements.push([`update decisions set text = $2, before_text = null, session = null${lesson ? '' : ', subject = $2'} where id = $1`, [e.id, note]])
+      // Rejected, so that no session reads it again.
+      if (lesson) statements.push(["update learnings set text = $2, meta = null, session = 'erased', status = 'rejected' where id = $1", [lesson.id, note]])
+      await pool.batch(statements)
+      await record(pool, { repo, kind: 'removed', subject: lesson ? lesson.id : 'Erased text', text: note, actor: who.name, by: 'person' })
+      return { ok: true }
     },
 
     'GET /v1/decisions': async (_req, url, who) => {
@@ -1380,6 +1415,7 @@ export function teamServer({
       // A board sign-in reads the board, and a link code does nothing but become one.
       if ((who.board && !BOARD_ROUTES.has(asked)) || (who.link && asked !== 'POST /v1/board/session')) return send(403, { error: 'this sign-in only reads the board' })
       req.base = base
+      req.screen = !url.pathname.startsWith('/v1/web/passkeys')
       return send(200, await route(req, url, who))
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.message })

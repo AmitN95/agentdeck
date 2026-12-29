@@ -470,10 +470,19 @@ async function loadLessons() {
     all.push(...page)
     after = page[page.length - 1].id
   }
-  lessons = all.filter((l) => l.status !== 'rejected').sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  // Rejected ones are kept for an admin only: their text is still stored, and can be erased.
+  lessons = all.filter((l) => l.status !== 'rejected' || admin()).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
 }
 
-const ofKind = (k) => (lessons || []).filter((l) => (l.status === 'suggested' ? 'suggested' : 'approved') === k)
+const ofKind = (k) => (lessons || []).filter((l) => (l.status || 'approved') === k)
+
+const erased = (l) => l.status === 'rejected' && /^Erased by /.test(l.text)
+
+async function erase(lesson) {
+  await api('v1/erase', 'POST', { kind: 'lesson', id: lesson.id })
+  await loadLessons()
+  draw()
+}
 
 async function decide(lesson, decision, text) {
   await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(text !== undefined && { text }) })
@@ -495,8 +504,9 @@ function lessonCard(l) {
     box.append(text, el('div', 'row', action('Approve', 'primary', () => decide(l, 'approve', text.value)), action('Reject', '', () => decide(l, 'reject'))))
   } else {
     box.append(el('p', '', l.text))
-    if (l.status !== 'suggested' && admin()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
+    if (!l.status && admin()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
   }
+  if (admin() && !erased(l)) box.append(el('div', 'row', confirmed('Erase text', () => erase(l), 'Erase for good?')))
   return box
 }
 
@@ -515,7 +525,8 @@ function drawLessons() {
   const words = $('search').value.trim().toLowerCase()
   const list = ofKind(lessonKind).filter((l) => (!repo || l.repo === repo) && (!words || `${l.text} ${l.repo} ${l.author}`.toLowerCase().includes(words)))
   for (const b of document.querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', String(b.dataset.kind === lessonKind))
-  const none = lessonKind === 'suggested' ? 'Nothing is waiting. What an assistant suggests shows up here, and reaches nobody until approved.' : 'No approved lessons yet.'
+  const none = { suggested: 'Nothing is waiting. What an assistant suggests shows up here, and reaches nobody until approved.', approved: 'No approved lessons yet.', rejected: 'Nothing was rejected or removed.' }[lessonKind]
+  document.querySelector('[data-kind="rejected"]').hidden = !admin()
   $('lessons').replaceChildren(...(list.length ? list.map(lessonCard) : [el('p', 'note', lessons ? none : 'Loading…')]))
 }
 

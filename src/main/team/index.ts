@@ -15,6 +15,7 @@ import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
 import { Credentials, type CredentialStore } from './credentials'
+import { findSecret, secretIn, secretMessage } from '../../../server/secrets.mjs'
 
 export function makeBackend(config: TeamConfig, home: string, store?: CredentialStore): TeamBackend {
   if (config.backend === 'local') return new LocalBackend(home)
@@ -42,6 +43,8 @@ const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 
 /** A team server's answer when somebody has added lessons faster than it takes them. */
 const PACED = /lessons (in a minute|a day)/
+/** The server will never take it: not this repository, or it holds a key. Sending it again cannot succeed. */
+const REFUSED = /accepts only the repositories|looks like it holds/
 
 export class Team {
   config: TeamConfig
@@ -353,6 +356,7 @@ export class Team {
   /** A lesson a person saves: approved at once (an AI agent's lesson goes through suggestLesson instead). */
   async addLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<Learning> {
     const learning = this.newLearning(input)
+    this.holdBack(learning)
     try {
       await this.attempt(() => this.backend.addLearning(learning))
     } catch {
@@ -378,6 +382,7 @@ export class Team {
    */
   async suggestLesson(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<{ learning: Learning } | { skipped: Exclude<Verdict, 'ok'> }> {
     const learning = this.newLearning(input, 'suggested')
+    this.holdBack(learning)
     const verdict = suggestionVerdict(learning, await this.learnings(input.repo))
     if (verdict !== 'ok') return { skipped: verdict }
     try {
@@ -390,6 +395,13 @@ export class Team {
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('suggested', learning, { actor: learning.author, by: 'agent' }))
     return { learning }
+  }
+
+  /** Point of no return: a key in a lesson is refused here, on this computer, before anything is sent or queued. */
+  private holdBack(learning: Learning): void {
+    if (this.config.backend === 'local') return
+    const found = secretIn(learning)
+    if (found) throw new Error(secretMessage(found))
   }
 
   private queue(learning: Learning, why: string): void {
@@ -477,7 +489,7 @@ export class Team {
         else done.add(l.id)
       } catch (e) {
         // Refused for good (the team does not accept that repository): retrying would never succeed.
-        if (/accepts only the repositories/.test((e as Error).message)) done.add(l.id)
+        if (REFUSED.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
         // The server is pacing us: the rest would be refused too, so they go on a later pass.
         if (PACED.test((e as Error).message)) break
@@ -494,7 +506,7 @@ export class Team {
         await this.attempt(() => this.backend.addDecision(d))
         sent.add(d.id)
       } catch (e) {
-        if (/accepts only the repositories/.test((e as Error).message)) sent.add(d.id)
+        if (REFUSED.test((e as Error).message)) sent.add(d.id)
       }
     }
     const queued = this.decisionOutbox()
@@ -590,6 +602,18 @@ export class Team {
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */
+  /** Whether you can erase text here: the admin of a team server that knows how. */
+  async canErase(): Promise<boolean> {
+    if (!this.server()) return false
+    const info = await this.info().catch(() => null)
+    return info?.role === 'admin' && !!info.features?.includes('erase')
+  }
+
+  async erase(kind: 'lesson' | 'history', id: string): Promise<void> {
+    if (!(await this.canErase()) || !this.backend.erase) throw new Error(`Only the admin of ${this.name} can erase text`)
+    await this.attempt(() => this.backend.erase!(kind, id))
+  }
+
   queuedIds(): Set<string> {
     return new Set(this.outbox().map((l) => l.id))
   }
@@ -659,7 +683,7 @@ export class Team {
       user: this.config.user,
       machine: this.machine,
       title: sharedTitle(s),
-      branch: s.branch,
+      branch: findSecret(s.branch ?? '') ? '' : s.branch,
       agent: s.agent,
       status: s.status,
       ...(models.get(s.id) && { model: models.get(s.id) }),

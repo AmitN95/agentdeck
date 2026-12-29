@@ -25,7 +25,7 @@ const ABOUT = {
   repository: [
     'PUT /v1/work', 'GET /v1/board', 'POST /v1/lessons/give', 'GET /v1/review-asks', 'POST /v1/review-asks', 'GET /v1/queues', 'POST /v1/queues',
     'POST /v1/queues/claim', 'POST /v1/queues/reply', 'GET /v1/repos', 'GET /v1/context', 'POST /v1/context', 'GET /v1/tools', 'POST /v1/tools',
-    'GET /v1/learnings', 'POST /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/decisions', 'POST /v1/decisions', 'GET /v1/presence',
+    'GET /v1/learnings', 'POST /v1/learnings', 'POST /v1/learnings/decide', 'POST /v1/erase', 'GET /v1/decisions', 'POST /v1/decisions', 'GET /v1/presence',
     'PUT /v1/presence', 'GET /v1/claims', 'GET /v1/events'
   ],
   /** The whole team's, on purpose. */

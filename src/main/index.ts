@@ -1122,6 +1122,7 @@ ipcMain.handle('review:second', (_e, id: string, on: boolean) => teams.get(id).s
 ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
 ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
+ipcMain.handle('review:erase', (_e, teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => sessions.erase(teamId, repo, kind, id))
 ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details))
 ipcMain.handle('tools:list', () => finder.view())
 ipcMain.handle('tools:scan', () => finder.scan())

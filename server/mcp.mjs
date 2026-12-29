@@ -11,6 +11,7 @@ import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, takeLesson, verdict } from './review.mjs'
 import { CONFIDENCE, HELP_TOOLS_NOTE, HelpError, MAX_NEED, MAX_REPORT } from './help.mjs'
+import { secretIn, secretMessage } from './secrets.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 /** The version without a handshake, where each request says its own. The one in which a tool call can ask the person something. */
@@ -687,6 +688,9 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         if (!tool) return fail(-32602, `Unknown tool: ${params.name}`)
         const can = meta[`${META}clientCapabilities`]?.elicitation
         const call = modern ? { form: !!can && (!!can.form || !Object.keys(can).length), state: params.requestState, responses: params.inputResponses } : undefined
+        // Before any tool reads them: what an agent writes is kept for the team, and keys are not.
+        const found = secretIn(params.arguments)
+        if (found) return reply({ ...ok(secretMessage(found)), isError: true })
         try {
           // The call made again with the person's answer does only what they answered: the tool does not run twice.
           const again = typeof call?.state === 'string' && PROMPTING.has(params.name) && canPrompt(who, call)

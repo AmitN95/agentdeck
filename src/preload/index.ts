@@ -13,6 +13,7 @@ const api: Api = {
   setTeamLimits: (teamId, change) => ipcRenderer.invoke('team:setLimits', teamId, change),
   setSecondPerson: (teamId, on) => ipcRenderer.invoke('review:second', teamId, on),
   reviewList: () => ipcRenderer.invoke('review:list'),
+  reviewErase: (teamId, repo, kind, id) => ipcRenderer.invoke('review:erase', teamId, repo, kind, id),
   reviewDecide: (teamId, repo, id, action, text, details) => ipcRenderer.invoke('review:decide', teamId, repo, id, action, text, details),
   teams: () => ipcRenderer.invoke('team:list'),
   addTeam: (config) => ipcRenderer.invoke('team:add', config),

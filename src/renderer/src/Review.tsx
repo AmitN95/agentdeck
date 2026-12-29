@@ -114,6 +114,20 @@ function LessonDetails({ lesson: l }: { lesson: Learning }) {
  * Review: lessons AI agents suggested wait here until a person approves them (nothing a session reads changes before
  * that); approved lessons can be removed again; the history shows every decision on every project, and never changes.
  */
+/** Words that should never have been stored: asked twice, as nothing brings them back. */
+function Erase({ onErase, disabled }: { onErase: () => void; disabled: boolean }) {
+  const [sure, setSure] = useState(false)
+  return (
+    <div className="row end">
+      {sure && <span className="muted">Erase these words for good? Who and when stays in the history.</span>}
+      {sure && <button onClick={() => setSure(false)}>Keep</button>}
+      <button className={sure ? 'danger' : ''} disabled={disabled} onClick={() => (sure ? onErase() : setSure(true))}>
+        {sure ? 'Erase' : 'Erase text…'}
+      </button>
+    </div>
+  )
+}
+
 export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => void; onChanged?: () => void; inline?: boolean }) {
   const [view, setView] = useState<ReviewView | null>(null)
   const [tab, setTab] = useState<Tab>('suggested')
@@ -134,6 +148,19 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       alive = false
     }
   }, [])
+
+  const erase = async (teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      setView(await window.api.reviewErase(teamId, repo, kind, id))
+      onChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
 
   const run = async (items: ReviewItem[], action: 'approve' | 'reject', text?: string, details?: Details) => {
     if (busy || !items.length) return
@@ -315,6 +342,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                       <button onClick={() => setRemoving(l.id)}>Remove…</button>
                     </div>
                   ))}
+                {l.canErase && editing?.id !== l.id && <Erase disabled={busy} onErase={() => void erase(l.teamId, l.repo, 'lesson', l.id)} />}
               </article>
             ))}
           </ScrollList>
@@ -322,7 +350,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
         {view && tab === 'history' && (
           <ScrollList>
-            <p className="muted">Every decision on your projects, newest first. It is only ever added to: nothing here can be edited or deleted.</p>
+            <p className="muted">Every decision on your projects, newest first. It is only ever added to. An admin can erase the words of an entry that should never have been stored.</p>
             {view.tally.length > 0 && (
               <table className="tally" aria-label="What each agent suggested">
                 <thead>
@@ -379,6 +407,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   </>
                 )}
                 {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
+                {h.canErase && !h.text.startsWith('Erased by ') && <Erase disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />}
               </article>
             ))}
           </ScrollList>

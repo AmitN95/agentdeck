@@ -1,4 +1,5 @@
 import type { ReviewAsk, Teammate } from './asks'
+import { findSecret } from '../../server/secrets.mjs'
 import type { ProfileInput, ProfileSkill, ProfileView } from './profiles'
 import type { AgentDef, AgentHubView, AgentInput, AgentRun, AgentView, DraftReply } from './agents'
 import type { Consent, Person, SharedQueueDraft, SupervisorConfig, TeamQueues } from './sharedqueue'
@@ -1088,6 +1089,8 @@ export interface Api {
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
+  /** Erases a lesson's or a history entry's words for good; the record of it stays. */
+  reviewErase(teamId: string, repo: string, kind: 'lesson' | 'history', id: string): Promise<ReviewView>
   reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
   tools(): Promise<ToolsView>
   scanTools(): Promise<ToolsView>
@@ -1365,6 +1368,8 @@ export interface ReviewItem extends Learning {
   canReview: boolean
   /** Still waiting to upload to the team: nobody can decide on it yet. */
   queued?: boolean
+  /** You can erase its words for good (a team server's admin). */
+  canErase?: boolean
 }
 
 /** What each agent suggested and what happened to it. */
@@ -1381,7 +1386,7 @@ export interface AgentTally {
 export interface ReviewView {
   suggested: ReviewItem[]
   approved: ReviewItem[]
-  history: (Decision & { teamId: string; teamName: string })[]
+  history: (Decision & { teamId: string; teamName: string; canErase?: boolean })[]
   tally: AgentTally[]
 }
 
@@ -1469,7 +1474,7 @@ export interface RetroState {
 }
 
 /** The name teammates and the team server see. */
-export const sharedTitle = (s: Pick<Session, 'id' | 'title' | 'privateTitle' | 'hidden'>): string => (s.hidden ? `Hidden session ${s.id}` : s.privateTitle ? `Queued task ${s.id}` : s.title)
+export const sharedTitle = (s: Pick<Session, 'id' | 'title' | 'privateTitle' | 'hidden'>): string => (s.hidden ? `Hidden session ${s.id}` : s.privateTitle ? `Queued task ${s.id}` : findSecret(s.title) ? `Session ${s.id}` : s.title)
 
 /** Every ticket a session works on, in order. */
 export const ticketsOf = (s: Pick<Session, 'ticket' | 'moreTickets'>): NonNullable<Session['ticket']>[] => (s.ticket ? [s.ticket, ...(s.moreTickets ?? [])] : [])
