@@ -134,7 +134,7 @@ Everything the app does, in detail. New here? Start with the [README](../README.
 
 **Your data**
 - **Backups of lessons, tools, skills, agents and profiles**: export every lesson from every team (with its status), the decision history, every tool you use, each team's skills, your own agents and your profiles as one Markdown file that people and AI agents can read as is. Or schedule daily or weekly backups into a folder; the newest 30 are kept.
-- **Versioned in git**: point backups at a git repository (a private one) and each change becomes a commit, pushed for you, so every version of every lesson stays in the history. AgentDeck never pushes to a repository GitHub reports as public, or one holding other commits that are not on origin yet. A backup that misses a team (offline, older server) says so, and is retried.
+- **Versioned in git**: point backups at the top folder of a git repository (a private one; a folder inside another repository gets dated copies) and each change becomes a commit, pushed for you, so every version of every lesson stays in the history. AgentDeck never pushes to a repository GitHub reports as public, or one holding other commits that are not on origin yet. A backup that misses a team (offline, older server) says so, and is retried.
 - **Import** asks about each lesson or tool that changed since the backup: keep current, use the backup's, or keep both. Tools from a backup are added only if you tick them, with their scripts shown, since a script runs on your computer. AgentDeck keeps a private snapshot before anything that would lose history.
 
 **Updates**

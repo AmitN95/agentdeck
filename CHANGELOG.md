@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Git backups** need the backup folder to be the top of its repository. A folder inside another repository now gets dated copies, so lessons are not pushed to that repository's origin.
+- **Knowledge vault:** an agent saves notes for its own project only, a note left in the inbox cannot name its author, and a folder that links out of the vault is ignored.
 - **Fixed:** handing over a Codex session that is waiting for your approval no longer types into the prompt, which could approve the command.
 - **Fixed:** an agent in a swarm cannot write a message that looks like it came from you.
 - **Fixed on Windows:** a program inside a repository, such as a `git.exe`, is not run in place of the one installed.

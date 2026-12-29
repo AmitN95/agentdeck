@@ -15,9 +15,16 @@ const UNCHANGED = 'Nothing changed since the last version.'
 /** The backup without its export time, which changes every run. */
 const body = (text: string) => text.replace(/^exported: .*$/m, '')
 
+/**
+ * Whether `dir` is the top folder of a git repository. A folder inside another repository (your home folder kept in git,
+ * say) does not count: a push from it would publish your lessons to that repository's origin.
+ */
 export async function isGitRepo(dir: string): Promise<boolean> {
-  return git(dir, ['rev-parse', '--is-inside-work-tree']).then(
-    (o) => o.trim() === 'true',
+  return git(dir, ['rev-parse', '--is-inside-work-tree', '--show-prefix']).then(
+    (o) => {
+      const [inside, prefix] = o.split('\n')
+      return inside === 'true' && !prefix
+    },
     () => false
   )
 }
@@ -45,6 +52,7 @@ export interface GitBackupResult {
 }
 
 export async function gitBackup(dir: string, text: string, message: string, fetchFn: typeof fetch = fetch): Promise<GitBackupResult> {
+  if (!(await isGitRepo(dir))) throw new Error('The backup folder is not the top folder of a git repository.')
   const file = join(dir, GIT_FILE)
   let before = ''
   try {
@@ -68,8 +76,7 @@ export async function gitBackup(dir: string, text: string, message: string, fetc
   const waiting = await git(dir, ['log', '--name-only', '--format=%x01', 'HEAD', '--not', '--remotes=origin'])
   if (!waiting.trim()) return { file, committed: changed, pushed: false, note: UNCHANGED }
   const held = (why: string): GitBackupResult => ({ file, committed: changed, pushed: false, note: `Committed, not pushed: ${why}` })
-  const top = (await git(dir, ['rev-parse', '--show-prefix'])).trim()
-  if (waiting.split('\n').some((f) => f && f !== '\x01' && f !== `${top}${GIT_FILE}`)) {
+  if (waiting.split('\n').some((f) => f && f !== '\x01' && f !== GIT_FILE)) {
     return held('this repository has other commits that are not on origin, and pushing would publish them too. Push them yourself, or use a folder of its own.')
   }
   const open = await githubPublic(remote, fetchFn)

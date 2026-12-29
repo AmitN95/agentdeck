@@ -143,9 +143,9 @@ export function LessonsSection({
           <span className="setting-text">
             <span className="setting-label">Keep versions in git</span>
             <span className="setting-hint">
-              When the folder is a git repository: one file, a commit each time something changed, pushed to its origin. Use a private
+              When the folder is the top of a git repository: one file, a commit each time something changed, pushed to its origin. Use a private
               repository; AgentDeck does not push to one GitHub reports as public.
-              {settings.backupGit && status && !status.git && ' This folder is not a git repository, so dated copies are kept instead.'}
+              {settings.backupGit && status && !status.git && ' This folder is not the top of a git repository, so dated copies are kept instead.'}
             </span>
           </span>
           <input

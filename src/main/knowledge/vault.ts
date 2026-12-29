@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { buildIndexes, digest, nameOf, projectDir } from './indexes'
 import {
@@ -124,6 +124,24 @@ export class Vault {
   private inside(rel: string): string {
     const p = resolve(this.root, rel)
     if (p !== this.root && !p.startsWith(this.root + sep)) throw new Error(`Refusing to touch ${rel}: it is outside the vault folder.`)
+    // A synced vault may hold a link somebody else made: a folder that leads out of the vault is not part of it.
+    const top = resolve(this.dir)
+    let at = top
+    for (const part of p.slice(top.length).split(sep).filter(Boolean)) {
+      at = join(at, part)
+      try {
+        if (!lstatSync(at).isSymbolicLink()) continue
+      } catch {
+        break
+      }
+      let to = ''
+      try {
+        to = realpathSync(at)
+      } catch {
+        /* a link to nowhere */
+      }
+      if (!to.startsWith(realpathSync(top) + sep)) throw new Error(`Refusing to touch ${rel}: it is a link out of the vault folder.`)
+    }
     return p
   }
 
@@ -139,7 +157,7 @@ export class Vault {
     for (const e of entries) {
       if (out.length >= MAX_FILES || e.startsWith('.')) continue
       const r = `${rel}/${e}`
-      const st = lstatSync(this.inside(r))
+      const st = lstatSync(join(this.root, r))
       if (st.isSymbolicLink()) continue
       if (st.isDirectory()) this.walk(r, out)
       else if (st.isFile() && e.endsWith('.md') && e !== '_Index.md' && st.size <= MAX_FILE) out.push(r)
@@ -353,6 +371,8 @@ export class Vault {
     const type = (rawType || 'lesson') as NoteType
     const project = input.project === undefined ? ctx.project : /^(general|none)?$/i.test(oneLine(input.project)) ? '' : oneLine(input.project).toLowerCase()
     const tags = cleanTags(input.tags)
+    // An agent writes for the project it works on: another project's notes, and the notes every project reads, are a person's to change.
+    if (ctx.origin === 'agent' && project !== ctx.project) return bad('A note is saved for the project you work on. Ask a person to save it for another project or for all of them.')
 
     if (this.check()) return bad(`${this.check()} Choose the vault again in AgentDeck's settings.`)
     return this.locked(async () => {
@@ -395,7 +415,7 @@ export class Vault {
       const related = [...new Set([...wished, ...found])].slice(0, 6)
       if (possible && !related.includes(possible)) related.unshift(possible)
 
-      const old = input.supersedes ? this.find(String(input.supersedes), notes) : null
+      const old = input.supersedes ? this.find(String(input.supersedes), ctx.origin === 'agent' ? notes.filter((n) => n.project === project) : notes) : null
       const used = new Set(notes.map((n) => nameOf(n).toLowerCase()))
       let name = fileName(title)
       for (let i = 2; used.has(name.toLowerCase()); i++) name = `${fileName(title)} (${i})`
