@@ -263,6 +263,9 @@ const day = (d) => new Date(d).toISOString().slice(0, 10)
 export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, whyNot, maximums, maySee, mayClaim, acceptedOnly, within, lessonsFor, hostMembers = false, ticketsOnly = false }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
+  // What a sign-in that only reads is offered: nothing that keeps text for the team.
+  const forReaders = offered.filter((t) => ['list_helpers', 'help_inbox', 'team_info', 'list_projects', 'list_sessions', 'start_session', 'update_session', 'end_session', 'team_lessons'].includes(t.name))
+  const offeredTo = (who) => (who.reader ? forReaders : offered)
   /** A repository this person may use here, or a tool error saying why not. */
   const accepted = async (key, who) => {
     const why = await whyNot(key, who)
@@ -491,7 +494,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
         [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
-      const unseen = a.can_help ? await desk.reportSkills(who, a.can_help, mins) : []
+      const unseen = a.can_help && !who.reader ? await desk.reportSkills(who, a.can_help, mins) : []
       const toOffer = unseen.length ? ` Tell your person once: ${unseen.join(', ')} can be offered to teammates on the team’s web page (My account).` : ''
       const claimable = !ticket || (await mayClaim(who, ticket, key))
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' }, undefined, () => claimable)
@@ -534,7 +537,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         uses
       ])
       await log.seen({ session: row.id, repo: row.repo, user: row.user_name, agent: row.agent, status, reason: why, model: uses, tickets: row.tickets, member: who.id ?? 'admin' }, row, (ticket, repo) => mayClaim(who, ticket, repo))
-      if (a.can_help) await desk.reportSkills(who, a.can_help, mins)
+      if (a.can_help && !who.reader) await desk.reportSkills(who, a.can_help, mins)
       return said(`Updated; listed for another ${mins} minutes.${await helpNote(who)}`, { session_id: row.id, status, ttl_minutes: mins })
     },
 
@@ -682,9 +685,11 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       case 'ping':
         return reply({})
       case 'tools/list':
-        return reply(modern ? { tools: offered, ttlMs: 0, cacheScope: 'private' } : { tools: offered })
+        return reply(modern ? { tools: offeredTo(who), ttlMs: 0, cacheScope: 'private' } : { tools: offeredTo(who) })
       case 'tools/call': {
-        const tool = offered.some((t) => t.name === params?.name) ? tools[params.name] : undefined
+        if (who.reader && offered.some((t) => t.name === params?.name) && !forReaders.some((t) => t.name === params.name))
+          return reply({ ...ok(`Your sign-in can only read: ${teamName} does not take anything saved from it.`), isError: true })
+        const tool = offeredTo(who).some((t) => t.name === params?.name) ? tools[params.name] : undefined
         if (!tool) return fail(-32602, `Unknown tool: ${params.name}`)
         const can = meta[`${META}clientCapabilities`]?.elicitation
         const call = modern ? { form: !!can && (!!can.form || !Object.keys(can).length), state: params.requestState, responses: params.inputResponses } : undefined

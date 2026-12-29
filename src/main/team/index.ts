@@ -44,7 +44,7 @@ const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 /** A team server's answer when somebody has added lessons faster than it takes them. */
 const PACED = /lessons (in a minute|a day)/
 /** The server will never take it: not this repository, or it holds a key. Sending it again cannot succeed. */
-const REFUSED = /accepts only the repositories|looks like it holds/
+const REFUSED = /accepts only the repositories|looks like it holds|can only read/
 
 export class Team {
   config: TeamConfig
@@ -359,7 +359,9 @@ export class Team {
     this.holdBack(learning)
     try {
       await this.attempt(() => this.backend.addLearning(learning))
-    } catch {
+    } catch (e) {
+      // Refused for good: say so now, rather than keep it in line and drop it later.
+      if (REFUSED.test((e as Error).message)) throw e
       this.queue(learning, this.lastError ?? '')
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('saved', learning, { actor: learning.author, by: 'person' }))
@@ -391,6 +393,7 @@ export class Team {
       if (done?.skipped === 'limit') this.queue(learning, OLD_LIMIT)
       else if (done?.skipped) return { skipped: done.skipped }
     } catch (e) {
+      if (REFUSED.test((e as Error).message)) throw e
       this.queue(learning, (e as Error).message)
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('suggested', learning, { actor: learning.author, by: 'agent' }))

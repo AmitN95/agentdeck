@@ -227,6 +227,11 @@ const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events',
   'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
   'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/teams/enter', 'GET /v1/server/overview', 'POST /v1/server/settings'])
+/**
+ * What a sign-in that only reads may still send: signing in and out, saying what it is working on, and being given lessons.
+ * Everything else that is not a GET keeps something for the team, so a new route is closed to readers until listed here.
+ */
+const READER_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'PUT /v1/work', 'DELETE /v1/work/tokens', 'POST /v1/session', 'DELETE /v1/session', 'POST /v1/agent-token', 'POST /v1/feed-token', 'DELETE /v1/feed-token', 'POST /v1/board/link', 'POST /v1/board/session', 'POST /v1/lessons/give', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove', 'POST /v1/help/cancel', 'POST /v1/help/notify/off', 'POST /v1/help/app/remove'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -286,6 +291,8 @@ const MOST_HISTORY_DAYS = 36_500
  *   host/owner/name and host/owner/*, where an empty list is none. What is about another repository is then left out for them, and
  *   refused from them. `who.id` is the person, also for their agent, feed and board, which are members even when an admin made them;
  *   it is missing for the creator's own and for a route the host runs itself. Without this, everybody in the team sees everything.
+ * readOnly(who): true for somebody who reads lessons and the board but saves nothing, asked about everybody who is not an admin,
+ *   as reposOf is. It covers everything kept for the team, over the app's routes and over MCP; their sessions are still listed.
  * pages: the board's page, { '/board': { type, text } }.
  * historyDays: delete activity history (see forgetOlder in work.mjs) older than this, 30 or more, when cleanUp runs. Without
  *   it everything is kept.
@@ -309,6 +316,7 @@ export function teamServer({
   life: lifeSettings,
   ticketsOnly = false,
   reposOf,
+  readOnly,
   browserUser,
   browserDays = 1,
   historyDays,
@@ -504,6 +512,16 @@ export function teamServer({
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
+  /** Whether the host says this person only reads. A wrong answer is an error, never "may save". */
+  async function onlyReads(who) {
+    if (who.role === 'admin' || !readOnly) return false
+    const { keyHash, adminHash, ...person } = who
+    const answer = await readOnly(person)
+    if (typeof answer !== 'boolean') throw new Error('readOnly answers true or false')
+    return answer
+  }
+  const cannotSave = () => `Your sign-in can only read: ${teamName} does not take anything saved from it.`
+
   async function identify(req, address) {
     const raw = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
     // A valid token always works: the limit below is only for wrong ones, so one bad client cannot lock out the others.
@@ -825,7 +843,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, ...(who.reader ? { readOnly: true } : {}), team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -1070,6 +1088,8 @@ export function teamServer({
       oneOf(action, new Set(['approve', 'reject']), 'action')
       const edited = text === undefined || text === null ? null : str(text, 'text', 4000)
       const lid = uid(id)
+      // What is left of an erased lesson is the note that it was erased: that never reaches a session.
+      if ((await pool.query('select 1 from erasures where target = $1', [lid])).rows.length) throw new HttpError(409, 'this lesson was erased')
       // Read, decided here, and written only if the lesson is still as it was read: two people deciding at once each get their turn.
       for (let turn = 0; turn < 100; turn++) {
         const row = (await pool.query('select * from learnings where id = $1', [lid])).rows[0]
@@ -1397,6 +1417,9 @@ export function teamServer({
         if (who.only && who.only !== 'mcp') return send(403, { error: 'this sign-in is for the web page' })
         // The tools here write. A sign-in that only reads (the board's, its link code, a feed token) has no use for them.
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
+        // Held on to before the tools are listed or run.
+        who.reader = await onlyReads(who)
+        req.screen = false
         const asked = await body(req)
         call.tools = []
         const [status, out] = await handleMcp(asked, who, req.headers, { base, ran: call.tools })
@@ -1414,6 +1437,10 @@ export function teamServer({
       if (who.feed && !FEED_ROUTES.has(asked)) return send(403, { error: 'a feed token only reads claims and events' })
       // A board sign-in reads the board, and a link code does nothing but become one.
       if ((who.board && !BOARD_ROUTES.has(asked)) || (who.link && asked !== 'POST /v1/board/session')) return send(403, { error: 'this sign-in only reads the board' })
+      if (await onlyReads(who)) {
+        if (req.method !== 'GET' && !READER_ROUTES.has(asked)) return send(403, { error: cannotSave() })
+        who.reader = true
+      }
       req.base = base
       req.screen = !url.pathname.startsWith('/v1/web/passkeys')
       return send(200, await route(req, url, who))

@@ -44,6 +44,8 @@ describe('erasing what should never have been stored', () => {
     for (const d of history) expect(d.text).toMatch(/^Erased by admin on \d{4}-\d{2}-\d{2}\.$/)
     expect(await rows('erasures')).toEqual(expect.arrayContaining([expect.objectContaining({ target: l.id, erased_by: 'admin' })]))
 
+    // Nor can it be approved back into sessions.
+    expect((await send('POST', '/v1/learnings/decide', { id: l.id, action: 'approve' })).status).toBe(409)
     // A backup taken before cannot bring it back.
     expect((await send('POST', '/v1/learnings', { ...l, replace: true, status: undefined })).body).toEqual({ ok: true, skipped: 'rejected' })
     expect((await rows('learnings'))[0].text).toMatch(/^Erased by/)

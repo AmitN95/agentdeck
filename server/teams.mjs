@@ -103,7 +103,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
    * someone is counts there only for a member of that team: the role is the team's, and nobody is its owner.
    */
   function hooks(slug, storage) {
-    const { signIn, browserUser, reposOf, onAnswer } = options
+    const { signIn, browserUser, reposOf, readOnly, onAnswer } = options
     const at = { team: slug }
     const member = async (theirs) => {
       if (!theirs?.id) return null
@@ -114,6 +114,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
       ...(signIn && { signIn: async (token) => member(await signIn(token, at)) }),
       ...(browserUser && { browserUser: (request) => browserUser({ ...request, ...at }) }),
       ...(reposOf && { reposOf: (who) => reposOf(who, at) }),
+      ...(readOnly && { readOnly: (who) => readOnly(who, at) }),
       ...(onAnswer && { onAnswer: (answered) => onAnswer({ ...answered, ...at }) })
     }
   }

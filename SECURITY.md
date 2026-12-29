@@ -44,6 +44,9 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- **Keys in shared text** (team server): common shapes of keys and passwords are refused from the app and over MCP, on
+  every route and tool. Anything in another shape gets through, so treat it as a safety net. An admin can erase what got
+  in; revoke it as well. Sign-ins a host marks read-only save nothing.
 - **Passkeys** (team server): the server keeps only public keys and checks the site, a challenge it made that is used
   once, that the person was verified, the signature and the counter. Only a browser signed in to the web page can add or
   remove one; agent, app and assistant sign-ins cannot do it directly. Admins are trusted: whoever can make an invite

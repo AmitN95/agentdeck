@@ -444,7 +444,7 @@ function drawTotals() {
 
 const TITLES = { teams: 'All teams', board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Team settings', connect: 'Connect', account: 'My account', server: 'Teams & server' }
 const admin = () => me?.role === 'admin'
-const reviews = () => admin() || me?.reviewBy === 'members'
+const reviews = () => !me?.readOnly && (admin() || me?.reviewBy === 'members')
 
 function action(label, className, run) {
   const b = el('button', className, label)
