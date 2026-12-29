@@ -36,6 +36,7 @@ beforeAll(async () => {
       if (req.method === 'POST' && (u.pathname === '/v1/learnings' || u.pathname === '/v1/decisions')) {
         if (status !== 200) return reply(status, { error: 'not now' })
         if (body.repo === 'github.com/closed/repo') return reply(403, { error: `you have no access to ${body.repo} in this team; ask one of its admins` })
+        if (body.repo === 'github.com/other/repo') return reply(403, { error: 'this team accepts only the repositories its admin listed' })
         if (room-- <= 0) return (paced++, reply(429, { error: 'you have added too many lessons; try again later' }))
         if (/sk-secret/.test(body.text)) return reply(400, { error: SAID })
         taken.push(body.text)
@@ -156,6 +157,28 @@ describe('a lesson the team will never take', () => {
     expect(await t.flush()).toBe(0)
     expect(told).toEqual(['theirs', 'decided'].map((x) => `${x}: you have no access to github.com/closed/repo in this team; ask one of its admins`))
     expect(t.status()).toMatchObject({ ok: true, pending: 0 })
+  })
+
+  it('stops the pass at any 429, whatever its words', async () => {
+    const t = member()
+    status = 500
+    for (const text of ['one', 'two', 'three']) await t.addLearning(input(text))
+    status = 200
+    room = 0
+    await t.flush()
+    expect(paced).toBe(1)
+    expect(t.status().pending).toBe(3)
+  })
+
+  it('tells about a queued lesson of a repository the team does not accept', async () => {
+    const t = member()
+    status = 500
+    await t.addLearning({ ...input('unlisted'), repo: 'github.com/other/repo' })
+    status = 200
+    const told: string[] = []
+    t.onRefused = (_what, text) => told.push(text)
+    expect(await t.flush()).toBe(0)
+    expect(told).toEqual(['unlisted'])
   })
 
   it('does not stop the other notes a knowledge vault sends', async () => {

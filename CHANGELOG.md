@@ -32,7 +32,8 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
   waiting leaves the queue, and the bell keeps its text, until you discard it, and says why. Importing a backup goes on past it and counts it.
 - **Fixed:** importing a backup no longer stops at a lesson of a repository you have no access to, or at the limits on
   lessons: the first is counted as refused, and the rest wait and are sent later. A waiting lesson of such a repository
-  leaves the queue, and the bell keeps its text.
+  leaves the queue, and the bell keeps its text, as for a repository the team does not accept. After any "too many
+  requests" answer, what is waiting stops being sent until the next try.
 - **Fixed, several teams on one server:** a clean-up that fails for one team is reported to the host's `onError`, not written to the console.
 - The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
 - **Fixed:** a lesson or decision stored under a repository name with capitals is no longer hidden from someone allowed that

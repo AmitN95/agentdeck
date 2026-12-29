@@ -7,7 +7,7 @@ import { atomicPresence } from '../atomic'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
-import { PRESENCE_TTL_MS, closedRepo, notYourRepo, plainly, refusedForGood, type TeamBackend } from './backend'
+import { PRESENCE_TTL_MS, closedRepo, plainly, refusedForGood, type TeamBackend } from './backend'
 import { CloudBackend } from './cloud'
 import { LocalBackend } from './local'
 import { SelfHostedBackend } from './selfhosted'
@@ -40,8 +40,11 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 // Neutralizing every comment opening is enough: without one, no closing form (-->, --!>) has anything to end.
 const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 
-/** A team server's answer when somebody has added lessons faster than it takes them. */
-const PACED = /lessons (in a minute|a day)/
+/**
+ * The server is pacing us, so what else would be sent is refused too and only uses up requests. Any 429 means that, whatever
+ * its words, but for a full review queue, which holds back suggestions only.
+ */
+const paced = (e: unknown) => (e as { status?: number }).status === 429 && !/suggested lessons waiting/.test((e as Error).message)
 
 /** Something a team will never take: what it was, its text, and the server's reason. */
 export type Refused = (what: 'lesson' | 'history entry', text: string, why: string) => void
@@ -414,7 +417,7 @@ export class Team {
 
   /** Whether this refusal is for good and the person was told, so the entry can stop waiting. */
   private told(e: unknown, what: Parameters<Refused>[0], text: string): boolean {
-    if (!this.onRefused || !(refusedForGood(e) || notYourRepo(e))) return false
+    if (!this.onRefused || !(refusedForGood(e) || closedRepo(e))) return false
     this.lastError = undefined
     this.onRefused(what, text, plainly(e).message)
     return true
@@ -509,11 +512,11 @@ export class Team {
         if (r?.skipped === 'limit') why = OLD_LIMIT
         else done.add(l.id)
       } catch (e) {
-        // Refused for good (the team does not accept that repository): retrying would never succeed.
-        if (/accepts only the repositories/.test((e as Error).message) || this.told(e, 'lesson', l.text)) done.add(l.id)
+        // Refused for good (the content, or a repository closed to us): retrying would never succeed.
+        // Without anybody to tell, a repository the team does not accept is still not tried for ever.
+        if (this.told(e, 'lesson', l.text) || /accepts only the repositories/.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
-        // The server is pacing us: the rest would be refused too, so they go on a later pass.
-        if (PACED.test((e as Error).message)) break
+        if (paced(e)) break
       }
     }
     this.pendingReason = why
@@ -527,7 +530,8 @@ export class Team {
         await this.attempt(() => this.backend.addDecision(d))
         sent.add(d.id)
       } catch (e) {
-        if (/accepts only the repositories/.test((e as Error).message) || this.told(e, 'history entry', d.text)) sent.add(d.id)
+        if (this.told(e, 'history entry', d.text) || /accepts only the repositories/.test((e as Error).message)) sent.add(d.id)
+        else if (paced(e)) break
       }
     }
     const queued = this.decisionOutbox()
@@ -629,7 +633,7 @@ export class Team {
         }
         // Anyone else is held to the limits, as for any save: the lesson waits here and is sent later.
         if ((e as { status?: number }).status !== 429) throw e
-        if (PACED.test((e as Error).message)) pacedBy = (e as Error).message
+        if (paced(e)) pacedBy = (e as Error).message
         this.queue(lessons[i], (e as Error).message)
         done.queued++
       }
