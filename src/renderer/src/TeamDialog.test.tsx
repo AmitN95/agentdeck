@@ -297,3 +297,24 @@ describe('team screen: the board', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('no web address')
   })
 })
+
+describe('joining by invite code', () => {
+  const code = (u: string, ssh?: string) => `adk1_${btoa(JSON.stringify({ u, t: 'x', k: 'selfhosted', n: 'A', ...(ssh && { s: { host: ssh } }) }))}`
+
+  it('says where the code leads before you join, and when the way there is not encrypted', async () => {
+    stubApi({ teams: vi.fn(() => Promise.resolve(view)) })
+    const user = userEvent.setup()
+    render(<TeamDialog onClose={() => {}} />)
+    await user.click(await screen.findByRole('button', { name: /Add a team/ }))
+    await user.click(await screen.findByRole('button', { name: /Join a team/ }))
+    const box = screen.getByLabelText('Invite code')
+    await user.type(box, code('http://teams.example.com:8787'))
+    expect(screen.getByText(/Connects to teams\.example\.com:8787\..*plain HTTP/)).toBeTruthy()
+    await user.clear(box)
+    await user.type(box, code('https://teams.example.com'))
+    expect(screen.getByText('Connects to teams.example.com.')).toBeTruthy()
+    await user.clear(box)
+    await user.type(box, code('http://127.0.0.1:8787', 'studio.local'))
+    expect(screen.getByText('Connects over SSH to studio.local.')).toBeTruthy()
+  })
+})

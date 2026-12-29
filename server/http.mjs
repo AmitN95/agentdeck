@@ -2,10 +2,19 @@
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 
-export const listen = (team, port, ready) =>
+/**
+ * Whom failed sign-ins are counted against. Behind proxies, the address is the one the first trusted proxy saw: each
+ * proxy adds one to the right of X-Forwarded-For, so anything further left is whatever the caller chose to send.
+ */
+export function clientAddress(req, proxies = 0) {
+  const seen = proxies > 0 ? String(req.headers['x-forwarded-for'] ?? '').split(',').map((a) => a.trim()).filter(Boolean) : []
+  return seen[seen.length - proxies] || req.socket.remoteAddress
+}
+
+export const listen = (team, port, ready, { proxies = 0 } = {}) =>
   createServer(async (req, res) => {
     try {
-      const { status, headers, body } = await team.handle(req, { address: req.socket.remoteAddress })
+      const { status, headers, body } = await team.handle(req, { address: clientAddress(req, proxies) })
       res.writeHead(status, headers)
       res.end(body)
     } catch (e) {

@@ -10,7 +10,7 @@ import { agentRoutes, profileRoutes } from './agents.mjs'
 import { MAX_LISTED, TICKET, listedAs, modelOf, reasonOf, work } from './work.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
+import { decisionRow, findSecret, historyEntry, norm, record, verdict, visible } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
@@ -866,10 +866,14 @@ export function teamServer({
       // Where the team asks for a second person, a person's own lesson waits too. A restore keeps what it had.
       const status = sent ?? (l.replace !== true && (await secondPerson()) ? 'suggested' : null)
       const meta = await metaOf(l, who)
+      // A restore keeps what was saved; anything new is refused with a secret in it, whatever app sent it.
+      const text = l.replace === true ? str(l.text, 'text', 4000) : str(visible(str(l.text, 'text', 4000)), 'text', 4000)
+      const secret = l.replace === true ? null : findSecret(text)
+      if (secret) throw new HttpError(400, `this lesson looks like it holds ${secret}: take it out and save it again`)
       const lesson = {
         id: uid(l.id),
         repo: line(l.repo, 'repo'),
-        text: str(l.text, 'text', 4000),
+        text,
         author,
         session: line(l.session, 'session'),
         agent: oneOf(l.agent, AGENTS, 'agent'),
@@ -902,7 +906,9 @@ export function teamServer({
       const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta, who)
       const second = await secondPerson()
       oneOf(action, new Set(['approve', 'reject']), 'action')
-      const edited = text === undefined || text === null ? null : str(text, 'text', 4000)
+      const edited = text === undefined || text === null ? null : str(visible(str(text, 'text', 4000)), 'text', 4000)
+      const secret = edited === null ? null : findSecret(edited)
+      if (secret) throw new HttpError(400, `this lesson looks like it holds ${secret}: take it out and approve it again`)
       const lid = uid(id)
       // Read, decided here, and written only if the lesson is still as it was read: two people deciding at once each get their turn.
       for (let turn = 0; turn < 100; turn++) {

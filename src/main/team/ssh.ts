@@ -123,16 +123,23 @@ export class SshTunnel {
   private async open(): Promise<string> {
     const port = await freePort()
     const t = checkTarget(this.target)
-    const p = spawn('ssh', sshArgs(t, ['-N', '-T', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${t.remotePort}`]), {
+    // -v, and no shared connection: ssh then says when its own session starts, which is after the port is its own.
+    const p = spawn('ssh', sshArgs(t, ['-N', '-T', '-v', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${t.remotePort}`]), {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true
     })
+    // -v talks for as long as the tunnel is up: only the end is kept, and whether the session ever started.
     let err = ''
-    p.stderr?.on('data', (d) => (err += d))
+    let started = false
+    p.stderr?.on('data', (d) => {
+      err += d
+      started ||= err.includes('Entering interactive session')
+      err = err.slice(-8000)
+    })
     let exited: number | null | undefined
     p.on('exit', (code) => {
       exited = code
-      this.lastError = explain(err, code)
+      this.lastError = explain(err.replace(/^(debug\d:|OpenSSH_|Authenticated to |Transferred:|Bytes per second:).*$/gm, '').replace(/[\r\n]{2,}/g, '\n'), code)
     })
     p.on('error', (e) => {
       exited = -1
@@ -140,7 +147,8 @@ export class SshTunnel {
     })
     for (let i = 0; i < 100; i++) {
       if (exited !== undefined) throw new Error(this.lastError || 'The SSH tunnel closed.')
-      if (await answers(port)) {
+      // Something answering is not enough: another program could have taken the port before ssh did.
+      if (started && (await answers(port))) {
         this.proc = p
         this.port = port
         return `http://127.0.0.1:${port}`

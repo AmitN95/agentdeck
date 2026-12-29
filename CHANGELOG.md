@@ -3,6 +3,13 @@
 ## Unreleased
 
 - **Fixed:** a review agent's name with characters such as `$` or a backtick reaches Claude Code and Ollama as plain text.
+- **Joining a team** shows the server the invite leads to, and says when the connection is plain HTTP. An invite that is not http or https is refused.
+- **Lessons:** one that looks like it holds a password or a token is not saved, and characters nobody can see are removed.
+- **Team servers:** AgentDeck no longer follows redirects from them. If yours redirects, join it at its final address.
+- **A repository pin** written as an address (`teams.acme.dev`) now matches that server only, not a team with that name.
+- **Failed sign-ins behind a proxy** are counted per caller (`TRUSTED_PROXIES`, set by the AWS and Google Cloud deploys).
+- **AWS:** the server checks the database's certificate after the next `deploy.sh`.
+- **Remote computers:** the SSH tunnel is used only once ssh itself holds the local port.
 
 ## 0.17.2
 

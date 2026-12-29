@@ -155,6 +155,7 @@ export async function report(input, env, { agent = 'claude', request = fetch, gi
       method,
       headers: { authorization: `Bearer ${env.AGENTDECK_TOKEN}`, 'content-type': 'application/json' },
       ...(body && { body: JSON.stringify(body) }),
+      redirect: 'error',
       signal: AbortSignal.timeout(2000)
     })
   /** Takes a session off the board and gives back what it claimed. An agent token may not release; the claim lapses. */

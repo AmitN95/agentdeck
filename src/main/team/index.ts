@@ -14,6 +14,8 @@ import { SelfHostedBackend } from './selfhosted'
 import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
+import { visible } from '../../shared/lessons'
+import { findSecret } from '../knowledge/note'
 import { Credentials, type CredentialStore } from './credentials'
 
 export function makeBackend(config: TeamConfig, home: string, store?: CredentialStore): TeamBackend {
@@ -38,7 +40,7 @@ const OLD_LIMIT = 'this team server still limits suggestions per day: update the
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 /** No control characters (they can hide text from people) and no HTML comments (they can hide text in previews). */
 // Neutralizing every comment opening is enough: without one, no closing form (-->, --!>) has anything to end.
-const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
+const clean = (s: string) => visible(s.replace(CONTROL, '')).replace(/<!--/g, '&lt;!--')
 
 export class Team {
   config: TeamConfig
@@ -360,8 +362,12 @@ export class Team {
   }
 
   private newLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>, status?: Learning['status']): Learning {
+    const text = visible(input.text)
+    const secret = findSecret(text)
+    if (secret) throw new Error(`Not saved: this looks like it holds ${secret}. Take it out and save the lesson again.`)
     return {
       ...input,
+      text,
       id: crypto.randomUUID(),
       author: this.config.user,
       createdAt: new Date().toISOString(),

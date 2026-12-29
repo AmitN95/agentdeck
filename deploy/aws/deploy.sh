@@ -19,6 +19,10 @@ command -v aws >/dev/null && signed_in "aws sts get-caller-identity" "aws config
 command -v docker >/dev/null && signed_in "docker info" "open Docker Desktop and wait until it is running"
 done_preflight
 
+# The server checks the database's certificate against Amazon's own authorities for this region.
+DATABASE_CA="$(curl -fsS "https://truststore.pki.rds.amazonaws.com/$REGION/$REGION-bundle.pem")"
+VARS+=(-var "database_ca=$DATABASE_CA")
+
 terraform init -input=false >/dev/null
 echo "Step 1/3: the image registry (ECR)"
 terraform apply "${VARS[@]}" -target=aws_ecr_repository.server

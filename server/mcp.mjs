@@ -9,7 +9,7 @@ import { lessonMeta } from './lessons.mjs'
 import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
 import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { record, verdict } from './review.mjs'
+import { findSecret, record, verdict, visible } from './review.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 /** The app lists a session while its updated_at is within this window (src/main/team/backend.ts). */
@@ -348,7 +348,10 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
     async save_lesson(a, who, client) {
       const key = await accepted(normalizeRepo(need(a.repo, 'repo')), who)
       // An agent's lesson is a suggestion: kept and visible, but no session reads it until an admin approves it.
-      const lesson = { id: randomUUID(), repo: key, text: need(a.text, 'text', 4000), author: who.name, agent: 'mcp', session: `${optionalLine(a.task, 'task') ?? 'remote agent'} via ${oneLine(client)}` }
+      const text = visible(need(a.text, 'text', 4000))
+      const secret = findSecret(text)
+      if (secret) throw new ToolError(`Not saved: this looks like it holds ${secret}. Take it out and save the lesson again.`)
+      const lesson = { id: randomUUID(), repo: key, text, author: who.name, agent: 'mcp', session: `${optionalLine(a.task, 'task') ?? 'remote agent'} via ${oneLine(client)}` }
       const { meta, error } = lessonMeta({ title: a.title, source: a.source, commit: a.commit, topics: a.topics })
       if (error) throw new ToolError(`Not saved: ${error}.`)
       const v = await verdict(pool, lesson)

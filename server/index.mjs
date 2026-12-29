@@ -1,5 +1,6 @@
 // AgentDeck team server: shared learnings and live session presence for a team, on Node and Postgres.
-// Env: DATABASE_URL, TEAM_TOKEN (admin token(s), comma-separated), TEAM_NAME (shown in the app), PORT (default 8787), DATABASE_SSL, DATABASE_POOL.
+// Env: DATABASE_URL, TEAM_TOKEN (admin token(s), comma-separated), TEAM_NAME (shown in the app), PORT (default 8787), DATABASE_SSL, DATABASE_CA, DATABASE_POOL,
+// TRUSTED_PROXIES (how many proxies in front add to X-Forwarded-For; 0 when the server is reached directly).
 // What it does is in core.mjs; this file only gives it a database, a port and its settings.
 import { ssoSettings } from './sso.mjs'
 import { lifetimes } from './sessions.mjs'
@@ -20,7 +21,7 @@ if (!adminTokens.length) {
   process.exit(1)
 }
 
-const pool = await postgres({ url: DATABASE_URL, max: Number(process.env.DATABASE_POOL ?? 10), ssl: process.env.DATABASE_SSL })
+const pool = await postgres({ url: DATABASE_URL, max: Number(process.env.DATABASE_POOL ?? 10), ssl: process.env.DATABASE_SSL, ca: process.env.DATABASE_CA })
 const slack = slackSettings(process.env)
 const oidc = ssoSettings(process.env)
 const team = teamServer({
@@ -44,4 +45,4 @@ if (slack) {
   digest()
   setInterval(digest, 600_000)
 }
-listen(team, Number(PORT), () => console.log(`AgentDeck team server on :${PORT}`))
+listen(team, Number(PORT), () => console.log(`AgentDeck team server on :${PORT}`), { proxies: Number(process.env.TRUSTED_PROXIES) || 0 })

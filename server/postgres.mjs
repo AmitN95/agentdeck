@@ -6,10 +6,10 @@ import pg from 'pg'
  * Connects, and brings the database to the current schema (safe to repeat).
  *
  * ssl: unset = plain (Docker network, Cloud SQL socket); 'require' = encrypted (AWS RDS inside the VPC);
- * 'verify' = encrypted and the server certificate checked against the system CAs.
+ * 'verify' = encrypted and the server certificate checked against the system CAs, or against `ca` (PEM) when given.
  */
-export async function postgres({ url, max = 10, ssl = '' }) {
-  const pool = new pg.Pool({ connectionString: url, max, ssl: { require: { rejectUnauthorized: false }, verify: { rejectUnauthorized: true } }[ssl] })
+export async function postgres({ url, max = 10, ssl = '', ca = '' }) {
+  const pool = new pg.Pool({ connectionString: url, max, ssl: { require: { rejectUnauthorized: false }, verify: { rejectUnauthorized: true, ...(ca && { ca }) } }[ssl] })
   // A lost connection (the database restarting, a network drop) is logged, and the pool opens a new one: without these
   // listeners Node treats it as an unhandled error and stops the server.
   const lost = (e) => console.error('database connection lost:', e.message)
