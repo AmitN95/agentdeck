@@ -44,6 +44,8 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- A host that embeds the team server can sign browsers in itself (`browserUser`). The server then trusts its answer, so it
+  must come from a sign-in the host checks on every request.
 - On a server with several teams, each team's data is kept apart (its own schema on Postgres) and its sign-ins work only
   there. The holder of `TEAM_TOKEN` can sign in to every team, and anyone with access to the database can read them all:
   teams that must not trust the same operator need their own server.

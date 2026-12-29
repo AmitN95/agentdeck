@@ -15,7 +15,7 @@ import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdic
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
-import { oauth } from './oauth.mjs'
+import { oauth, sameOrigin } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
 import { badValue, downloadsAndRuns, oneLine, noSlash, pathsClash, requestUrl, stored } from './input.mjs'
 
@@ -268,6 +268,11 @@ const MOST_HISTORY_DAYS = 36_500
  * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here, and everyone's sessions
  *   are listed under the name the host gives them.
  * ticketsOnly: only sessions on a ticket are listed, under the ticket instead of their title and branch.
+ * browserUser({ headers }): for a host with hostMembers that signs browsers in itself: who the request is from, as signIn
+ *   answers it ({ id, name, role } of someone in the members table), or null. With it the web console and an assistant's
+ *   connect page work without invite codes. reposOf still applies.
+ * browserDays: how long such a sign-in of an assistant lasts before the browser is asked again, 1 (the default) to 30.
+ *   Revoking the member ends it at once.
  * reposOf(who): the repositories one person sees, asked about everybody who is not an admin. Answers null for every one, or a list of
  *   host/owner/name and host/owner/*, where an empty list is none. What is about another repository is then left out for them, and
  *   refused from them. `who.id` is the person, also for their agent, feed and board, which are members even when an admin made them;
@@ -295,6 +300,8 @@ export function teamServer({
   life: lifeSettings,
   ticketsOnly = false,
   reposOf,
+  browserUser,
+  browserDays = 1,
   historyDays,
   lessonMaximums: maximumsGiven,
   serverSettings,
@@ -468,7 +475,18 @@ export function teamServer({
   const adminHashes = () => tokens.map((t) => sha256(t))
   const signIns = sessionStore({ pool, HttpError, life, adminHashes })
   // Where the host decides who is in the team, there are no invite codes to sign in with.
-  const assistants = !hostMembers && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days })
+  if (browserUser && !hostMembers) throw new Error('browserUser is for a host that decides who is in the team (hostMembers)')
+  if (!wholeIn(browserDays, 1, 30)) throw new Error('browserDays must be a whole number from 1 to 30')
+
+  /** The host's answer for a browser, held to the members table: someone revoked or unknown is nobody. */
+  async function inBrowser(headers) {
+    const theirs = await browserUser({ headers })
+    if (!theirs?.id) return null
+    const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [theirs.id])
+    return rows[0] ?? null
+  }
+
+  const assistants = (!hostMembers || browserUser) && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
@@ -1231,7 +1249,7 @@ export function teamServer({
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
       // Where the host decides who is in the team, the page does not point anyone at invite codes.
-      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(page.text) : page.text }
+      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(browserUser ? page.text.replace('<body>', '<body data-browser-signin>') : page.text) : page.text }
       // This server's own address, as the person reaching it knows it.
       const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
       if (assistants) {
@@ -1240,6 +1258,14 @@ export function teamServer({
       }
       // The calls made before there is a token.
       // A one-time code (or the server's token) signs a browser in to the web console, for half a day.
+      // The same for a browser the host already knows. Its cookie comes along with any request, so only our own pages may ask.
+      if (url.pathname === '/v1/web/session' && req.method === 'POST' && browserUser) {
+        if (!sameOrigin(req.headers, base)) return send(403, { error: 'only this server’s own page can sign a browser in' })
+        const person = await inBrowser(req.headers)
+        if (!person) return send(401, { error: 'not signed in' })
+        const pair = await signIns.open({ memberId: person.id, scope: 'web', maxMs: 12 * 3_600_000 })
+        return send(200, { ...pair, team: teamName, kind })
+      }
       if (url.pathname === '/v1/web/session' && req.method === 'POST' && !hostMembers) {
         if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
         try {

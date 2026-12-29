@@ -11,6 +11,13 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
+/** A request made by a page of this server, not by another site using the person's cookie. */
+export function sameOrigin(headers, base) {
+  const site = headers['sec-fetch-site']
+  if (site) return site === 'same-origin'
+  return !!headers.origin && headers.origin === new URL(base).origin
+}
+
 /** Whether a sign-in may return here: Claude's own pages, a program on the person's computer, or what the host added. */
 export function allowedRedirect(uri, extra = []) {
   if (typeof uri !== 'string' || uri.length > 500) return false
@@ -56,7 +63,7 @@ function asked(q, extra) {
   return { redirect_uri: q.redirect_uri, response_type: 'code', code_challenge: q.code_challenge, code_challenge_method: 'S256', state: String(q.state ?? '').slice(0, 1000), client_id: String(q.client_id ?? '').slice(0, 200) }
 }
 
-export function oauth({ pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, now = Date.now }) {
+export function oauth({ pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, browser, browserDays, now = Date.now }) {
   const consent = (params, error) => {
     const host = new URL(params.redirect_uri).host
     const hidden = Object.entries(params).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')
@@ -78,13 +85,52 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
     )
   }
 
-  async function authorize(req, q, address) {
+  const footer = '<p class="muted small">Only continue if you started this yourself.</p>'
+
+  /** The connect page for a host that knows the browser: one button, and no code to paste. */
+  async function hosted(req, params, base) {
+    const person = await browser(req.headers)
+    if (!person) return html(401, `<h1>Connect to ${esc(teamName)}</h1><p class="error">Sign in to ${esc(teamName)} in this browser first, then reload this page.</p>`)
+    if (req.method === 'POST') {
+      if (!sameOrigin(req.headers, base)) return html(403, `<h1>Cannot connect</h1><p class="error">This request did not come from this page. Start again from your assistant.</p>`)
+      return grant(params, { memberId: person.id }, 'mcp-agent', null)
+    }
+    const hidden = Object.entries(params).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')
+    const page = html(
+      200,
+      `<h1>Connect to ${esc(teamName)}</h1>
+<p class="muted">An assistant at <b>${esc(new URL(params.redirect_uri).host)}</b> wants to use your team’s lessons and show what it is working on. You are signed in as <b>${esc(person.name)}</b>.</p>
+<form method="post" action="authorize">${hidden}<button type="submit" class="primary">Connect</button></form>
+${footer}`,
+      params.redirect_uri
+    )
+    // With no-referrer a browser sends the form with "Origin: null", which would look like another site.
+    page.headers['referrer-policy'] = 'same-origin'
+    return page
+  }
+
+  /** A one-time code for the assistant, sent back where it asked. */
+  async function grant(params, who, scope, name) {
+    const code = randomBytes(32).toString('base64url')
+    await pool.query('delete from oauth_codes where expires_at < $1', [new Date(now()).toISOString()])
+    await pool.query(
+      'insert into oauth_codes (code_hash, member_id, admin_hash, scope, name, redirect_uri, challenge, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [sha256(code), who.memberId ?? null, who.adminHash ?? null, scope, name, params.redirect_uri, params.code_challenge, new Date(now() + CODE_MS).toISOString()]
+    )
+    const to = new URL(params.redirect_uri)
+    to.searchParams.set('code', code)
+    if (params.state) to.searchParams.set('state', params.state)
+    return { status: 302, headers: { ...STYLE, location: to.href }, body: '' }
+  }
+
+  async function authorize(req, q, address, base) {
     let params
     try {
       params = asked(q, redirects)
     } catch (e) {
       return html(400, `<h1>Cannot connect</h1><p class="error">${esc(e.message)}</p>`)
     }
+    if (browser) return hosted(req, params, base)
     if (req.method === 'GET') return consent(params)
     if (await attempts.limited(address)) return consent(params, 'Too many wrong codes. Wait a minute and try again.')
     let who
@@ -98,16 +144,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
     const admin = who.adminHash || who.role === 'admin'
     const scope = q.manage === '1' && admin ? 'mcp-admin' : 'mcp-agent'
     const name = who.adminHash ? String(q.name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 100) || null : null
-    const code = randomBytes(32).toString('base64url')
-    await pool.query('delete from oauth_codes where expires_at < $1', [new Date(now()).toISOString()])
-    await pool.query(
-      'insert into oauth_codes (code_hash, member_id, admin_hash, scope, name, redirect_uri, challenge, expires_at) values ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [sha256(code), who.memberId ?? null, who.adminHash ?? null, scope, name, params.redirect_uri, params.code_challenge, new Date(now() + CODE_MS).toISOString()]
-    )
-    const to = new URL(params.redirect_uri)
-    to.searchParams.set('code', code)
-    if (params.state) to.searchParams.set('state', params.state)
-    return { status: 302, headers: { ...STYLE, location: to.href }, body: '' }
+    return grant(params, who, scope, name)
   }
 
   const answer = ({ token, refreshToken, expiresIn }) => json(200, { access_token: token, token_type: 'Bearer', expires_in: expiresIn, refresh_token: refreshToken })
@@ -143,7 +180,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
     }
     // Someone who signs in with SSO is not kept longer through an assistant than their sign-on lasts.
     const sso = c.member_id && (await pool.query('select 1 as x from sso_members where member_id = $1', [c.member_id])).rows.length
-    return answer(await signIns.open({ memberId: c.member_id, adminHash: c.admin_hash, scope: c.scope, name: c.name, ...(sso && ssoDays ? { maxMs: ssoDays * 86_400_000 } : {}) }))
+    return answer(await signIns.open({ memberId: c.member_id, adminHash: c.admin_hash, scope: c.scope, name: c.name, ...(browser ? { maxMs: browserDays * 86_400_000 } : sso && ssoDays ? { maxMs: ssoDays * 86_400_000 } : {}) }))
   }
 
   return {
@@ -164,7 +201,7 @@ ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
           token_endpoint_auth_methods_supported: ['none']
         })
       if (path === '/oauth/authorize' && (req.method === 'GET' || req.method === 'POST'))
-        return authorize(req, req.method === 'GET' ? Object.fromEntries(url.searchParams) : await form(req, HttpError), address)
+        return authorize(req, req.method === 'GET' ? Object.fromEntries(url.searchParams) : await form(req, HttpError), address, base)
       if (path === '/oauth/token' && req.method === 'POST') return token(req, address)
       if (path === '/oauth/register' && req.method === 'POST') {
         // Nothing is stored: every client is the same public one, held to the allowed return addresses.

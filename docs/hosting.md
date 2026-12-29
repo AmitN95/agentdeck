@@ -106,6 +106,31 @@ const reposOf = (who) => (who.id ? repositoriesOf(who.id) : null)
   never what or whose.
 - **What you read yourself is not cut:** `work`, the webhook and the Slack digest carry the whole team's work.
 
+## Signing in from a browser
+
+With `hostMembers`, nobody has an invite code, so the web console and an assistant's connect page are off. A host that
+already signs browsers in (a session cookie, a proxy that adds a header) can turn them on:
+
+```js
+teamServer({
+  ...options,
+  hostMembers: true,
+  // Who is this request from? { id, name, role } of someone in the members table, or null.
+  browserUser: ({ headers }) => personFromMyOwnSession(headers),
+  reposOf
+})
+```
+
+- Answer only for a sign-in you trust. Behind a proxy that sets a header, make sure nobody can reach the server around it.
+- The person must be in the `members` table (add them there as you do for `signIn`), and their row's role is the one used.
+- Claude's connect page shows one **Connect** button and the person's name. Only this server's own page can press it, so
+  another site cannot connect an assistant using somebody's cookie. An assistant gets the person's lessons and board,
+  never their admin rights.
+- **It ends.** Setting `revoked_at` on the member ends their sign-ins at once. Without that, an assistant asks the browser
+  again after a day (`browserDays`, 1 to 30), and the web console after 12 hours.
+- `reposOf` applies as it does to every other sign-in. It is asked with `{ id, name, role }`.
+
+
 ## Storage
 
 A storage has two functions:

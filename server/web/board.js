@@ -107,9 +107,16 @@ async function api(path, method = 'GET', body) {
   try {
     return await send(path, method, token, body)
   } catch (e) {
-    if (e.status !== 401 || !refreshToken) throw e
-    // The hour-long token ran out: renew once, however many calls found out together.
-    renewing ??= send('v1/session/refresh', 'POST', null, { refreshToken }).then(keep).finally(() => (renewing = null))
+    if (e.status !== 401 || (!refreshToken && !hostSignsIn())) throw e
+    // The hour-long token ran out: renew once, however many calls found out together. When the whole sign-in has
+    // ended, a browser the host knows gets a new one.
+    renewing ??= (refreshToken ? send('v1/session/refresh', 'POST', null, { refreshToken }) : Promise.reject(e))
+      .catch((over) => {
+        if (!hostSignsIn()) throw over
+        return send('v1/web/session', 'POST')
+      })
+      .then(keep)
+      .finally(() => (renewing = null))
     await renewing
     return send(path, method, token, body)
   }
@@ -844,6 +851,13 @@ $('close').append(icon('close', 16))
 
 $('signin').addEventListener('submit', async (e) => {
   e.preventDefault()
+  if (document.body.dataset.browserSignin !== undefined) {
+    sessionStorage.removeItem('signed-out')
+    await signInFromHost()
+    if (token) await start()
+    else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
+    return
+  }
   try {
     await signIn(tokenFrom($('code').value))
     $('code').value = ''
@@ -854,6 +868,8 @@ $('signin').addEventListener('submit', async (e) => {
 })
 $('out').addEventListener('click', () => {
   if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
+  // Otherwise a browser the host knows would sign straight back in.
+  sessionStorage.setItem('signed-out', '1')
   showSignIn()
 })
 $('theme').addEventListener('click', () => {
@@ -873,4 +889,28 @@ document.addEventListener('keydown', (e) => {
     $('search').focus()
   }
 })
-start()
+/** The host knows this server's browser users, and this tab has not been signed out. */
+function hostSignsIn() {
+  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem('signed-out')
+}
+
+/** Where the host signs browsers in itself, ask it; if it does not know this one, the sign-in form stays. */
+async function signInFromHost() {
+  if (token || !hostSignsIn()) return
+  try {
+    const pair = await send('v1/web/session', 'POST')
+    kind = pair.kind
+    sessionStorage.setItem('kind', kind)
+    keep(pair)
+  } catch {
+    // Not signed in there.
+  }
+}
+// There are no invite codes where the host signs people in: the form is one button.
+if (document.body.dataset.browserSignin !== undefined) {
+  $('code').required = false
+  $('code').hidden = true
+  document.querySelector('label[for="code"]').hidden = true
+  document.querySelector('#signin .muted').hidden = true
+}
+signInFromHost().then(start)

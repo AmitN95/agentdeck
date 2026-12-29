@@ -426,6 +426,37 @@ describe('the Connect tab', () => {
   })
 })
 
+describe('a host that signs browsers in', () => {
+  afterEach(() => delete document.body.dataset.browserSignin)
+
+  it('needs no code: it signs in by itself, stays out after Sign out, and back in with one press', async () => {
+    document.body.dataset.browserSignin = ''
+    server.more = { 'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' }, 'v1/whoami': { role: 'member' }, 'v1/learnings': [] }
+    await open('')
+    await settle()
+    expect($('app').hidden).toBe(false)
+    $('out').click()
+    await settle()
+    expect($('signin').hidden).toBe(false)
+    expect($('code').hidden).toBe(true)
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await settle()
+    expect($('app').hidden).toBe(false)
+  })
+
+  it('says where to sign in when the host does not know the browser', async () => {
+    document.body.dataset.browserSignin = ''
+    server.fail['v1/web/session'] = 401
+    await open('')
+    await settle()
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    await settle()
+    await settle()
+    expect($('signin-error').textContent).toContain('in this browser first')
+  })
+})
+
 describe('the Settings tab', () => {
   const LIMITS = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
   const tab = () => document.querySelector<HTMLButtonElement>('[data-view="settings"]')!
