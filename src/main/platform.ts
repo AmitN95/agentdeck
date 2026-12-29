@@ -1,10 +1,22 @@
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 
 /** Everything that differs between macOS, Linux and Windows lives here. */
 export const isWindows = process.platform === 'win32'
 const run = promisify(execFile)
+
+/**
+ * Where one-off questions to Claude Code run: a folder only you can write. In the shared temporary folder, another
+ * user of the machine could leave a `.claude/settings.json` whose hooks would then run as you.
+ */
+export function askDir(home = process.env.AGENTDECK_HOME ?? join(homedir(), '.agentdeck')): string {
+  const dir = join(home, 'ask')
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  return dir
+}
 
 /** The user's interactive shell: $SHELL on macOS and Linux, PowerShell on Windows. */
 export function userShell(): string {

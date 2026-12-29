@@ -37,7 +37,7 @@ export function onlyDecoration(data: string): boolean {
 
 export function awaitingChoice(screen: string): boolean {
   const tail = screen.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').slice(-1500)
-  return /Do you want to|\[y\/n\]|\(y\/N\)|❯\s*\d\.\s|Allow (once|always)|Approve\?/i.test(tail)
+  return /Do you want to|Would you like to (run|make|grant|send)|Yes, proceed|\[y\/n\]|\(y\/N\)|[❯›]\s*\d\.\s|Allow (once|always)|Approve\?/i.test(tail)
 }
 
 export interface AgentIo {

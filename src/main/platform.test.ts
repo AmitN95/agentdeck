@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { invoke, linkDir, quoteArg, runInShell, shellArgs, unlinkDir, userShell, which } from './platform'
+import { askDir, invoke, linkDir, quoteArg, runInShell, shellArgs, unlinkDir, userShell, which } from './platform'
 
 const win = process.platform === 'win32'
 
@@ -76,4 +76,12 @@ describe('folder links', () => {
     expect(existsSync(root)).toBe(true)
     expect(() => unlinkDir(join(root, 'missing'))).not.toThrow()
   })
+})
+
+it('asks one-off questions from a folder only you can write, not the shared temporary folder', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agentdeck-ask-'))
+  const dir = askDir(home)
+  expect(dir).toBe(join(home, 'ask'))
+  if (process.platform !== 'win32') expect(statSync(dir).mode & 0o777).toBe(0o700)
+  rmSync(home, { recursive: true, force: true })
 })

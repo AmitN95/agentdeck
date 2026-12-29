@@ -1,3 +1,4 @@
+import './safe-path'
 import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
 import type { ReviewAsk } from '../shared/asks'

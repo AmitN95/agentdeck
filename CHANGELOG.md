@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed:** handing over a Codex session that is waiting for your approval no longer types into the prompt, which could approve the command.
+- **Fixed:** an agent in a swarm cannot write a message that looks like it came from you.
+- **Fixed on Windows:** a program inside a repository, such as a `git.exe`, is not run in place of the one installed.
+- **Supervisor and task sharing:** their questions to Claude Code run in a folder only you can write, and reviewed text cannot close its own quoting.
 - **Fixed:** a review agent's name with characters such as `$` or a backtick reaches Claude Code and Ollama as plain text.
 - **Joining a team** shows the server the invite leads to, and says when the connection is plain HTTP. An invite that is not http or https is refused.
 - **Lessons:** one that looks like it holds a password or a token is not saved, and characters nobody can see are removed.
