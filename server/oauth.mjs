@@ -63,10 +63,13 @@ function asked(q, extra) {
   return { redirect_uri: q.redirect_uri, response_type: 'code', code_challenge: q.code_challenge, code_challenge_method: 'S256', state: String(q.state ?? '').slice(0, 1000), client_id: String(q.client_id ?? '').slice(0, 200) }
 }
 
-export function oauth({ pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, browser, browserDays, now = Date.now }) {
-  const consent = (params, error) => {
+export function oauth({ keys, pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, browser, browserDays, now = Date.now }) {
+  const consent = async (params, base, error, withKey = true) => {
     const host = new URL(params.redirect_uri).host
     const hidden = Object.entries(params).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')
+    const passkey = keys && withKey
+      ? `<input type="hidden" id="passkey-answer" name="passkey"><button type="button" id="passkey-connect" data-challenge="${esc(await keys.challenge(null))}" data-rp="${esc(new URL(base).hostname)}" hidden>Connect with a passkey</button><script src="../passkey.js" defer></script>`
+      : ''
     return html(
       error ? 400 : 200,
       `<h1>Connect to ${esc(teamName)}</h1>
@@ -78,6 +81,7 @@ export function oauth({ pool, HttpError, signIns, teamName, redirects = [], admi
 <input id="name" name="name" autocomplete="name" maxlength="100">
 <label class="check"><input type="checkbox" name="manage" value="1"> Let this assistant invite and remove people (admins only)</label>
 <button type="submit" class="primary">Connect</button>
+${passkey}
 ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
 </form>
 <p class="muted small">Only continue if you started this yourself. Type the code here, never into a chat.</p>`,
@@ -131,15 +135,24 @@ ${footer}`,
       return html(400, `<h1>Cannot connect</h1><p class="error">${esc(e.message)}</p>`)
     }
     if (browser) return hosted(req, params, base)
-    if (req.method === 'GET') return consent(params)
-    if (await attempts.limited(address)) return consent(params, 'Too many wrong codes. Wait a minute and try again.')
+    if (req.method === 'GET') return consent(params, base)
+    if (await attempts.limited(address)) return consent(params, base, 'Too many wrong codes. Wait a minute and try again.', false)
     let who
     try {
-      who = await signIns.use(q.code)
+      if (keys && q.passkey) {
+        let sent
+        try {
+          sent = JSON.parse(q.passkey)
+        } catch {
+          sent = null
+        }
+        who = await keys.use(sent)
+        who.role ??= 'member'
+      } else who = await signIns.use(q.code)
     } catch (e) {
       if (!(e instanceof HttpError)) throw e
       await attempts.failed(address)
-      return consent(params, 'That code did not work. Codes work once and run out after a while: ask your admin for a new one.')
+      return consent(params, base, q.passkey ? 'That passkey did not work. Use an invite code.' : 'That code did not work. Codes work once and run out after a while: ask your admin for a new one.')
     }
     const admin = who.adminHash || who.role === 'admin'
     const scope = q.manage === '1' && admin ? 'mcp-admin' : 'mcp-agent'

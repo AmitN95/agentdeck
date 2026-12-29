@@ -107,7 +107,7 @@ describe('signing in', () => {
     history.replaceState(null, '', '/t/mobile/board#code=adl_once')
     new Function(web('board.js'))()
     await settle()
-    expect(sessionStorage.getItem('/t/mobile/board')).toBe('adb_session')
+    expect(sessionStorage.getItem('mobile:board')).toBe('adb_session')
     expect(sessionStorage.getItem('board')).toBe('adb_first')
   })
 
@@ -696,6 +696,81 @@ describe('the Settings tab', () => {
       ['v1/server/settings', { defaults: { lessonsPerDay: null }, maximums: { historyDays: 90 } }],
       ['v1/server/teams', { slug: 'mobile', name: 'Mobile' }]
     ])
+  })
+
+  it('goes nowhere for a team name the server would not have', async () => {
+    await signIn(creator)
+    const before = posted().length
+    const option = document.createElement('option')
+    option.value = '../../evil'
+    $('team-switch').append(option)
+    $<HTMLSelectElement>('team-switch').value = option.value
+    $('team-switch').dispatchEvent(new Event('change'))
+    await settle()
+    expect(posted()).toHaveLength(before)
+  })
+
+  it('lets the app approve only when you allow the code it shows', async () => {
+    const hash = 'ab12cd34'.repeat(8)
+    const HELP = { asked: [], toHelp: [], reported: [], apps: [{ id: 'x', name: 'Laptop', createdAt: new Date().toISOString() }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    server.more = { 'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' }, 'v1/whoami': { ...creator, features: ['help'] }, 'v1/help': HELP, 'v1/learnings': [], 'v1/repos': { rules: [] }, 'v1/savers': { savers: [] }, 'v1/settings/limits': LIMITS }
+    await open(`#approve=${hash}&name=Laptop`)
+    expect(document.getElementById('signin-app')!.hidden).toBe(false)
+    expect(location.hash).toContain('approve=')
+    type('code', 'inv_x')
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    for (let i = 0; i < 3; i++) await settle()
+    expect(document.getElementById('app-ask')!.hidden).toBe(false)
+    expect(document.getElementById('app-code')!.textContent).toBe('AB12-CD34-AB12-CD34')
+    expect(document.getElementById('apps')!.textContent).toContain('Laptop')
+    expect(sent.some((c) => c.path === 'v1/help/app')).toBe(false)
+    press('#app-yes')
+    await settle()
+    expect(sent.find((c) => c.path === 'v1/help/app')?.body).toEqual({ hash, name: 'Laptop' })
+  })
+
+  it('stops offering another helper once a request is answered', async () => {
+    const asked = (first: string) => [{ id: '1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), offers: [{ member_id: 'a', name: 'Noa', state: first }, { member_id: 'b', name: 'Omer', state: 'offered' }] }]
+    const HELP = { asked: asked('offered'), toHelp: [], reported: [], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    const asks = () => all('#help-mine button').filter((b) => b.textContent?.startsWith('Ask '))
+    expect(asks()).toHaveLength(2)
+    server.more['v1/help'] = { ...HELP, asked: asked('sent') }
+    press('[data-view="help"]')
+    for (let i = 0; i < 3; i++) await settle()
+    expect(asks()).toHaveLength(0)
+  })
+
+  it('asks everyone in the team unless you choose people, and takes capabilities one at a time', async () => {
+    const HELP = { asked: [], toHelp: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    expect($('help-status').textContent).toBe('You help with figma. Everyone in this team can ask.')
+    press('#help-change')
+    for (let i = 0; i < 4; i++) await settle()
+    expect($('view-account').hidden).toBe(false)
+    expect($('help-askers').hidden).toBe(true)
+    $<HTMLInputElement>('help-add').value = 'AWS, Product Spec'
+    press('#help-add-button')
+    // Saved as it is made, with no Save to remember.
+    await settle()
+    expect(posted().at(-1)).toEqual(['v1/help/settings', { capabilities: ['figma', 'aws', 'product-spec'], askers: null, reads: false, prompts: false }])
+    for (let i = 0; i < 3; i++) await settle()
+    press('#help-chips button')
+    await settle()
+    expect(posted().at(-1)![1]).toMatchObject({ capabilities: [] })
+    for (let i = 0; i < 3; i++) await settle()
+    $<HTMLInputElement>('help-some').checked = true
+    $('help-some').dispatchEvent(new Event('change'))
+    expect($('help-askers').hidden).toBe(false)
+    await settle()
+    expect($('help-saved').textContent).toBe('Pick at least one person.')
+    all('#help-askers input')[1].click()
+    await settle()
+    expect(posted().at(-1)![1]).toMatchObject({ askers: ['b'] })
   })
 
   it('does not show a change made offline as saved', async () => {

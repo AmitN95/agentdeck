@@ -427,6 +427,21 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
   )
 }
 
+/** Agents helping each other: asked for and approved on the team's Help page. */
+function Help({ teamId }: { teamId: string }) {
+  const [error, setError] = useState('')
+  return (
+    <section aria-label="Team help">
+      <h3>Team help</h3>
+      <p className="muted">Ask teammates’ agents for help, and approve their requests, in your browser. Sign in there with an invite code or passkey.</p>
+      <button type="button" onClick={() => (setError(''), void window.api.openHelp(teamId).catch((e) => setError(cleanError(e))))}>
+        Open team Help
+      </button>
+      {error && <p className="warn" role="alert">{error}</p>}
+    </section>
+  )
+}
+
 /** The team board in the browser, and whether your token counts go to it. */
 function Board({ teamId }: { teamId: string }) {
   const [share, setShare] = useState(false)
@@ -568,6 +583,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
         {section === 'now' && (
           <>
             <TeamNow teamId={team.id} />
+            {info?.features?.includes('help') && info.boardPage !== false && <Help teamId={team.id} />}
             {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
             {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
           </>

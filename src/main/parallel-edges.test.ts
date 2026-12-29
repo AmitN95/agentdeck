@@ -164,7 +164,8 @@ describe('what earlier sessions concluded', () => {
 describe('git helpers', () => {
   it('fails plainly on a bad command and on a branch that exists nowhere', async () => {
     const { gitInput, addExistingWorktree } = await import('./git')
-    await expect(gitInput(temp(), ['nonsense'], '')).rejects.toThrow()
+    // More than a pipe holds, so writing it is still going when git has already gone.
+    await expect(gitInput(temp(), ['nonsense'], 'x'.repeat(8_000_000))).rejects.toThrow()
     await expect(addExistingWorktree(temp(), join(temp(), 'w'), 'nowhere')).rejects.toThrow('No branch nowhere')
   })
 })

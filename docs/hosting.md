@@ -52,6 +52,7 @@ Only `pool` is required.
 | `hostMembers` | `true` when your service decides who is in the team. Inviting, removing and promoting are then refused, and the app hides them. Everyone's sessions and lessons, an admin's too, are listed under the name `signIn` gives; only an admin restoring a backup keeps the names in it. A project decision an admin writes is under that name too; history entries restored from a backup keep theirs. The web console has no **Connect** tab. Keep `members` up to date yourself: an agent token stops working when its owner's row has `revoked_at` |
 | `ticketsOnly` | `true` to list only sessions on a ticket, under the ticket: no title and no branch name is kept, and a session without a ticket is not kept at all. The computer's name stays while the session is listed, as the app tells its own sessions by it. A lesson a person or an agent saves keeps the title of the session it came from |
 | `reposOf(who)` | The repositories one person sees, for a service with its own groups: `null` for all of them, or a list of `host/owner/name` and `host/owner/*`. An empty list is none. Without it everyone in the team sees everything. [Who sees what](#who-sees-what) |
+| `readOnly(who)` | `true` for somebody who reads lessons and the board but saves nothing. [Who only reads](#who-only-reads) |
 | `historyDays` | Delete [activity history](#activity-history) older than this many days, 30 or more, when `cleanUp()` runs. Without it everything is kept |
 | `teamName`, `publicUrl` | The team's name, and the address people use, for invite codes made over MCP. By default the address the request came to |
 | `pages` | The board's page, `{ '/board': { type, text }, … }`, from `server/web/`. `boardPages()` in `http.mjs` reads it from disk; on Workers, put the files in your bundle as text. Without it the app doesn't offer the board |
@@ -105,6 +106,32 @@ const reposOf = (who) => (who.id ? repositoriesOf(who.id) : null)
 - **Event numbers** count the whole team's events. From `next` and `latest` a reader can tell how much happens elsewhere,
   never what or whose.
 - **What you read yourself is not cut:** `work`, the webhook and the Slack digest carry the whole team's work.
+
+## Who only reads
+
+A service that manages its own users can give some of them a sign-in that reads and saves nothing:
+
+```js
+const readOnly = (who) => !mayWrite(who.id) // true or false; anything else fails the request
+```
+
+It is asked like `reposOf`: once a request, about everybody who is not an admin, also for their agent, feed and board
+tokens. Such a sign-in reads lessons, the board and history, and its sessions are still listed (title and branch
+included). It cannot save or suggest lessons or decisions, approve, share skills, tools or context, make work plans or
+review requests, hold a ticket, or ask for or give help. Over MCP it is offered only the tools that save nothing. A route added later
+is closed to it until listed. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
+
+## Keys, and erasing
+
+The server refuses keys and passwords it recognises in anything a signed-in person or agent sends to be kept, from the
+app and over MCP, with a message naming the field and never repeating the value. It knows common shapes only, so it is a
+help and not a guarantee. A git remote's sign-in part is not looked at, as only the repository's name is kept.
+
+An admin can erase the words of a lesson or a history entry for good: **Erase text** in the web console or in
+**Tools → Lesson review**, or `POST /v1/erase` with `{ "kind": "lesson" | "history", "id": "…" }`. The lesson stops
+reaching sessions, the history keeps who did what and when, a line says who erased it, and restoring an older backup over
+it does nothing. The same words saved again as a new lesson are a new lesson. It does not reach backups, exports or copies already on people's computers; a key that was stored should
+still be revoked.
 
 ## Signing in from a browser
 
@@ -235,7 +262,7 @@ An invite carries the team's address, so the desktop app, agents and the web con
 **Who does what.**
 
 - The **server owner** (the holder of `TEAM_TOKEN`) creates and closes teams, and sets the server-wide standard values
-  and maximums. In the web console of the first team: **Settings → Teams on this server**. The owner can sign in to
+  and maximums. In the web console of the first team: **Teams & server**. The owner can sign in to
   every team's console with the same code, and invites each team's first admin there.
 - Each **team's admins** set their own limits, within the server's maximums. A limit they leave empty follows the
   server's standard value.

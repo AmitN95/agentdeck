@@ -84,6 +84,35 @@ describe('several teams on one server', () => {
     }
   })
 
+  it('lets the owner’s web page into another team’s console, and nothing else do that', async () => {
+    const s = server()
+    await s.add('platform', 'Platform')
+    const web = (await s.call('/v1/web/session', '', { code: OWNER })).body.token as string
+    const entered = await s.call('/v1/server/teams/enter', web, { slug: 'platform' })
+    expect(entered.body).toMatchObject({ team: 'Platform' })
+    expect((await s.call('/t/platform/v1/whoami', entered.body.token)).body).toMatchObject({ team: 'Platform', role: 'admin' })
+    // The new sign-in belongs to that team alone.
+    expect((await s.call('/v1/whoami', entered.body.token)).status).toBe(401)
+    expect((await s.call('/v1/server/teams/enter', web, { slug: 'nope' })).status).toBe(404)
+    // Not the server token itself, and not an admin member who is signed in on the web page.
+    expect((await s.call('/v1/server/teams/enter', OWNER, { slug: 'platform' })).status).toBe(403)
+    const made = (await s.call('/v1/members', OWNER, { name: 'Ada' })).body
+    await s.call('/v1/members/role', OWNER, { id: made.id, role: 'admin' })
+    const theirs = (await s.call('/v1/web/session', '', { code: made.token })).body.token as string
+    expect((await s.call('/v1/server/teams/enter', theirs, { slug: 'platform' })).status).toBe(403)
+  })
+
+  it('shows the owner’s web page every team’s board, and nobody else', async () => {
+    const s = server()
+    await s.add('platform', 'Platform')
+    const web = (await s.call('/v1/web/session', '', { code: OWNER })).body.token as string
+    const seen = (await s.call('/v1/server/overview', web)).body
+    expect(seen.teams.map((t: { name: string }) => t.name)).toEqual(['First', 'Platform'])
+    expect((await s.call('/v1/server/overview', OWNER)).status).toBe(403)
+    const admin = await s.member('', 'Ada', 'admin')
+    expect((await s.call('/v1/server/overview', admin.token)).status).toBe(403)
+  })
+
   it('refuses a name that is taken or not an address', async () => {
     const s = server()
     await s.add('platform')

@@ -20,6 +20,12 @@ export const serverRoutes = (server, body, HttpError) => {
       ownerOnly(who)
       return server.describe()
     },
+    // Every team's board at once, for the owner's web page.
+    'GET /v1/server/overview': async (_req, _url, who) => {
+      ownerOnly(who)
+      if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+      return { teams: await server.overview() }
+    },
     'POST /v1/server/teams': async (req, _url, who) => {
       ownerOnly(who)
       const { slug, name } = await body(req)
@@ -27,6 +33,15 @@ export const serverRoutes = (server, body, HttpError) => {
       if (typeof name !== 'string' || !name.trim() || name.trim().length > 200) throw new HttpError(400, 'a team needs a name of up to 200 characters')
       if (!(await server.create(slug, name.trim()))) throw new HttpError(409, 'that address is taken, or the database still holds data for it')
       return server.describe()
+    },
+    // The owner's web page moving to another team's console: a sign-in there, for the server token it already holds.
+    'POST /v1/server/teams/enter': async (req, _url, who) => {
+      ownerOnly(who)
+      if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+      const { slug } = await body(req)
+      const pair = await server.enter(String(slug), who.adminHash)
+      if (!pair) throw new HttpError(404, 'no such team')
+      return pair
     },
     'POST /v1/server/teams/close': async (req, _url, who) => {
       ownerOnly(who)
@@ -88,7 +103,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
    * someone is counts there only for a member of that team: the role is the team's, and nobody is its owner.
    */
   function hooks(slug, storage) {
-    const { signIn, browserUser, reposOf, onAnswer } = options
+    const { signIn, browserUser, reposOf, readOnly, onAnswer } = options
     const at = { team: slug }
     const member = async (theirs) => {
       if (!theirs?.id) return null
@@ -99,6 +114,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
       ...(signIn && { signIn: async (token) => member(await signIn(token, at)) }),
       ...(browserUser && { browserUser: (request) => browserUser({ ...request, ...at }) }),
       ...(reposOf && { reposOf: (who) => reposOf(who, at) }),
+      ...(readOnly && { readOnly: (who) => readOnly(who, at) }),
       ...(onAnswer && { onAnswer: (answered) => onAnswer({ ...answered, ...at }) })
     }
   }
@@ -132,6 +148,15 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
         throw e
       }
       return true
+    },
+    async overview() {
+      const out = [{ slug: '', name: teamName, tickets: (await first.board()).tickets }]
+      for (const t of await rows()) if (!t.closed) out.push({ slug: t.slug, name: t.name, tickets: (await (await instance(t.slug, t.name)).board()).tickets })
+      return out
+    },
+    async enter(slug, adminHash) {
+      const team = NAME.test(slug) ? await row(slug) : null
+      return team && !team.closed ? (await instance(slug, team.name)).openWeb(adminHash) : null
     },
     async close(slug, closed) {
       return !!(await pool.query('update server_teams set closed = $2 where slug = $1', [slug, closed])).rowCount

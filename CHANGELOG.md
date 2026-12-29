@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+- **Team server: emails, phone and ID numbers** in shared text are saved with a warning by default. The team's creator
+  can have them refused or not checked, under the web console's settings.
+- **The hook script sends nothing about a repository your team does not accept**, as the app already did.
+- **Agents suggest asking for help on their own.** An agent is told what your teammates offer to help with and weighs,
+  for each task, whether to suggest asking; you still approve the text before anyone sees it. Sessions AgentDeck starts
+  now have the help tools too.
+- **Team server: keys and passwords are refused** in lessons, decisions, sessions, help requests and everything else kept
+  for the team, from the app and over MCP. The app checks a lesson before it leaves your computer.
+- **Team server: an admin can erase the words** of a lesson or a history entry for good, in the web console or in Lesson
+  review. Who did it and when stays. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
+- **Hosted servers can make a sign-in read-only** (`readOnly(who)`): it reads lessons and the board and saves nothing,
+  also over MCP.
+- **Narrow sidebar:** the view buttons show their icons only, so their names no longer run into each other.
+- An assistant can no longer make a new invite code for someone who already joined (the code would sign it in as them);
+  the creator does that on the web page or in AgentDeck. Using a new code on the web page ends that person's other
+  browser sign-ins.
+- **Passkeys for the team's web page:** sign in, and connect an assistant, with Touch ID, a phone or a security key.
+  Add one after signing in with a code once. Needs HTTPS or `localhost`. D1 hosts also apply
+  `server/migrations/d1/0009_passkeys.sql`.
+- **Team web page:** each team's console keeps its own sign-in, and the server's owner switches between teams from a
+  menu without typing the code again. Server-wide settings moved to **Teams & server**. **Help** lists requests by what
+  needs you; what you help with and your passkeys are under **My account**, where everyone in the team can ask you
+  unless you choose people.
+- **Help, after review:** pick a helper on the web page, see how many requests wait from any page, open Help from the
+  app's team panel, and save settings as you change them. Approval prompts say what Accept and Decline do and quote a
+  teammate's words. The notifier handles several teams and says when a token stops working.
+- **Help notifications and reported skills:** your agent reports what it can help with from its connected tools, and you
+  approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
+  you. The team page gets a list layout, a per-person filter, help in a list and an **All teams** view for the
+  server's owner.
+- **Help in the app:** a **Help** screen does what the web page's does. Approving from it needs a key you switch on once
+  from the web page, kept in your system keychain. Requests arrive as notifications, and approved help runs in a session
+  you can watch. When the agent drafts its report, the report and **Send report** appear under that session.
+- Claude Code now receives the text of a help request and its report, and the notes about help that waits. D1 hosts also apply `server/migrations/d1/0011_help_approvers.sql`.
+- **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
+  that part and reports back, and a person approves every text and every piece of work, on the team's web page, in the app or, for those who turn it on,
+  in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP
+  tools `help_review`, `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`,
+  `list_helpers`. Update the server by re-running its setup or deploy script; D1 hosts also apply
+  `server/migrations/d1/0008_help.sql`. Not on Supabase.
+- An agent can no longer use `invite_member` to make a sign-in code for its own person.
+
 Changes to the team server. Update it by re-running its setup or deploy script; D1 hosts also apply `server/migrations/d1/0006_lesson_quota.sql`, which saving a lesson now needs.
 
 - **Limits on lessons:** each person can save or suggest 30 a minute and 1,000 a day (UTC), in the app and over MCP, and have 200 suggestions waiting for review. An admin restoring a backup is not held to it. Lessons past the limit wait in the app and are sent later.

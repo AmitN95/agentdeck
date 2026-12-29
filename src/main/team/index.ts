@@ -4,6 +4,7 @@ import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicPresence } from '../atomic'
+import { forgetHelpTokens } from './agenthelp'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
@@ -15,6 +16,7 @@ import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
 import { Credentials, type CredentialStore } from './credentials'
+import { findSecret, secretIn, secretMessage } from '../../../server/secrets.mjs'
 
 export function makeBackend(config: TeamConfig, home: string, store?: CredentialStore): TeamBackend {
   if (config.backend === 'local') return new LocalBackend(home)
@@ -150,6 +152,7 @@ export class Team {
     if (this.backend !== backend) this.backend.close?.()
     this.backend = backend
     this.writeConfig()
+    forgetHelpTokens(this.dir)
     this.lastError = undefined
     if (old.kind !== backend.kind) this.published.clear()
     this.reported.clear()
@@ -364,6 +367,7 @@ export class Team {
   /** A lesson a person saves: approved at once (an AI agent's lesson goes through suggestLesson instead). */
   async addLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<Learning> {
     const learning = this.newLearning(input)
+    this.holdBack(learning)
     try {
       await this.attempt(() => this.backend.addLearning(learning))
     } catch (e) {
@@ -390,6 +394,7 @@ export class Team {
    */
   async suggestLesson(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<{ learning: Learning } | { skipped: Exclude<Verdict, 'ok'> }> {
     const learning = this.newLearning(input, 'suggested')
+    this.holdBack(learning)
     const verdict = suggestionVerdict(learning, await this.learnings(input.repo))
     if (verdict !== 'ok') return { skipped: verdict }
     try {
@@ -410,7 +415,8 @@ export class Team {
    * itself answered, so it is not shown as unreachable.
    */
   private throwRefused(e: unknown): void {
-    if (!refusedForGood(e)) return
+    // Also a repository the team does not take, or a sign-in that only reads: said now, rather than queued.
+    if (!(refusedForGood(e) || /accepts only the repositories|can only read/.test((e as Error).message))) return
     this.lastError = undefined
     throw plainly(e)
   }
@@ -421,6 +427,13 @@ export class Team {
     this.lastError = undefined
     this.onRefused(what, text, plainly(e).message)
     return true
+  }
+
+  /** Point of no return: a key in a lesson is refused here, on this computer, before anything is sent or queued. */
+  private holdBack(learning: Learning): void {
+    if (this.config.backend === 'local') return
+    const found = secretIn(learning)
+    if (found) throw new Error(secretMessage(found))
   }
 
   private queue(learning: Learning, why: string): void {
@@ -642,6 +655,18 @@ export class Team {
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */
+  /** Whether you can erase text here: the admin of a team server that knows how. */
+  async canErase(): Promise<boolean> {
+    if (!this.server()) return false
+    const info = await this.info().catch(() => null)
+    return info?.role === 'admin' && !!info.features?.includes('erase')
+  }
+
+  async erase(kind: 'lesson' | 'history', id: string): Promise<void> {
+    if (!(await this.canErase()) || !this.backend.erase) throw new Error(`Only the admin of ${this.name} can erase text`)
+    await this.attempt(() => this.backend.erase!(kind, id))
+  }
+
   queuedIds(): Set<string> {
     return new Set(this.outbox().map((l) => l.id))
   }
@@ -711,7 +736,7 @@ export class Team {
       user: this.config.user,
       machine: this.machine,
       title: sharedTitle(s),
-      branch: s.branch,
+      branch: findSecret(s.branch ?? '') ? '' : s.branch,
       agent: s.agent,
       status: s.status,
       ...(models.get(s.id) && { model: models.get(s.id) }),
@@ -780,6 +805,32 @@ export class Team {
   async stopSharingTokens(): Promise<void> {
     this.reported.clear()
     await this.backend.stopSharingTokens?.().catch(() => undefined)
+  }
+
+  async helpUrl(): Promise<string> {
+    if (!this.backend.helpLink || !(await this.info())?.features?.includes('help')) throw new Error('Team help needs a team server that is up to date: re-run its setup or deploy script.')
+    return this.backend.helpLink()
+  }
+
+  /** Where the approval key may go: the server's address, or the SSH tunnel's far end. */
+  helpServer(): string {
+    const { ssh, url } = this.config
+    return ssh ? `ssh ${ssh.host} ${ssh.port ?? ''} ${ssh.remotePort ?? ''}` : String(url ?? '')
+  }
+
+  /** Whether this team's server takes help requests, so an agent here is told it may ask. Offline counts as no. */
+  async hasHelp(): Promise<boolean> {
+    return !!(await this.info().catch(() => null))?.features?.includes('help')
+  }
+
+  async helpInApp(): Promise<boolean> {
+    return !!(await this.info())?.features?.includes('help-app')
+  }
+
+  helpCall<T>(path: string, approval: string | undefined, body?: unknown): Promise<T> {
+    const server = this.server()
+    if (!server) throw new Error('This team has no team server.')
+    return server.help<T>(path, approval, body)
   }
 
   async boardUrl(): Promise<string> {

@@ -333,6 +333,13 @@ if (process.env.SKIP_DOCKER) {
         const n = (await admin.decisions(proj)).length
         await admin.decide(proj, second.learning.id, 'approve')
         check((await admin.decisions(proj)).length === n, 'review: approving what is approved again writes nothing')
+        if (sql) {
+          const leak = (await dana.suggestLesson(input('A customer’s phone number', 'Leak session'))) as { learning: { id: string } }
+          const erased = await as(OWNER, '/v1/erase', { method: 'POST', body: JSON.stringify({ kind: 'lesson', id: leak.learning.id }) })
+          const gone = (await admin.decisions(proj)).filter((d) => d.subject === leak.learning.id)
+          check(erased.status === 200 && gone.length > 1 && gone.every((d) => d.text.startsWith('Erased by ')), 'erase: an admin takes a lesson’s words out of its history')
+          check(/append-only/.test(await sql("update decisions set actor = 'forged'").then(() => '', String)), 'erase: and nothing else of an entry can change')
+        }
         // A suggestion sent again (an outbox retry) is stored once and counted once.
         const resend = (await dana.suggestLesson(input('Retry me', 'Retry session'))) as { learning: Learning }
         await danaS.addLearning(resend.learning)

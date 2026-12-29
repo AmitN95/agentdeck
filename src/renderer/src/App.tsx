@@ -29,6 +29,7 @@ import type { ProfileView } from '../../shared/profiles'
 import { ProfilePicker } from './Profiles'
 import { RivalModelTip } from './RivalModelTip'
 import { TeamDialog } from './TeamDialog'
+import { HelpReport, HelpView, useHelp } from './Help'
 import { ContextNote } from './InitialContext'
 import { SettingsDialog } from './SettingsDialog'
 import { LearningDialog } from './LearningDialog'
@@ -64,7 +65,7 @@ interface TeamGroup {
 }
 
 /** Team › project › sessions, with teammates' live sessions under the project they are working on. */
-type View = 'sessions' | 'overview' | 'tools'
+type View = 'sessions' | 'overview' | 'tools' | 'help'
 
 function buildTree(view: TeamsView | null, sessions: Session[], teammates: Presence[]): TeamGroup[] {
   const teams = view?.teams ?? [{ id: 'personal', name: 'Personal', ok: true }]
@@ -92,6 +93,8 @@ export function App() {
   const [newTeam, setNewTeam] = useState<string | undefined>()
   const [teams, setTeams] = useState<TeamsView | null>(null)
   const suggested = useReviewCount()
+  const help = useHelp()
+  const [helpTeam, setHelpTeam] = useState<string>()
   const [teammates, setTeammates] = useState<Presence[]>([])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -104,6 +107,14 @@ export function App() {
   const openRef = useRef<(id: string) => void>(() => {})
   const stepRef = useRef<(by: number) => void>(() => {})
   const nextRef = useRef<() => void>(() => {})
+  const helpRef = useRef<(c: { id?: string; team?: string }) => void>(() => {})
+  // A notification about help goes to the session doing it, which shows the report; else to the Help screen.
+  helpRef.current = (c) => {
+    const doing = c.id ? sessions.find((s) => s.help?.request === c.id) : undefined
+    if (doing) return openRef.current(doing.id)
+    setHelpTeam(c.team)
+    setView('help')
+  }
   // The app menu and the menu bar / tray icon.
   useEffect(
     () =>
@@ -151,12 +162,13 @@ export function App() {
         } else if (c.type === 'step-session') stepRef.current(c.by)
         else if (c.type === 'next-for-you') nextRef.current()
         else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
+        else if (c.type === 'help') helpRef.current(c)
       }),
     []
   )
   const [view, setViewState] = useState<View>(() => {
     const v = localStorage.getItem('agentdeck.view')
-    return v === 'overview' || v === 'tools' ? v : 'sessions'
+    return v === 'overview' || v === 'tools' || v === 'help' ? v : 'sessions'
   })
   const setView = (v: View) => {
     localStorage.setItem('agentdeck.view', v)
@@ -314,20 +326,27 @@ export function App() {
           </button>
         )}
         <div className="tabs view-switch" role="group" aria-label="View">
-          <button aria-current={view === 'sessions' ? 'page' : undefined} className={view === 'sessions' ? 'on' : ''} onClick={() => setView('sessions')}>
+          <button aria-current={view === 'sessions' ? 'page' : undefined} className={view === 'sessions' ? 'on' : ''} onClick={() => setView('sessions')} title="Sessions">
             <Icon name="terminal" size={14} />
-            Sessions
+            <span className="view-name">Sessions</span>
           </button>
           <button aria-pressed={panel || view === 'overview'} className={panel || view === 'overview' ? 'on' : ''} onClick={popped ? () => window.api.popOutOverview() : toggleOverview} title={`Show or hide the Overview (${MOD}0)`}>
             <Icon name="overview" size={14} />
-            Overview
+            <span className="view-name">Overview</span>
             <ReviewBadge count={suggested} />
             {hasAwayNews(sessions, awaySince) && <span className="away-dot" aria-label="News from while you were away" />}
           </button>
-          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')}>
+          <button aria-current={view === 'tools' ? 'page' : undefined} className={view === 'tools' ? 'on' : ''} onClick={() => openTools('review')} title="Tools">
             <Icon name="tools" size={14} />
-            Tools
+            <span className="view-name">Tools</span>
           </button>
+          {help.teams.length > 0 && (
+            <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
+              <Icon name="helping" size={14} />
+              <span className="view-name">Help</span>
+              {help.count > 0 && <span className="tab-badge">{help.count}</span>}
+            </button>
+          )}
         </div>
         <SearchBox query={query} onQuery={setQuery} />
         {query.trim() ? (
@@ -476,6 +495,7 @@ export function App() {
             if (c.type === 'open-session') openSession(c.id)
             else if (c.type === 'open-plan') (setView('sessions'), setOpenPlan(c.key))
             else if (c.type === 'tools') setView('tools')
+            else if (c.type === 'help') helpRef.current(c)
             else if (c.type === 'review') openTools('review')
             else if (c.type === 'settings') (setSettingsTab(c.tab), setShowSettings(true))
             else setView('sessions')
@@ -490,6 +510,8 @@ export function App() {
       <main className="main">
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+        ) : view === 'help' ? (
+          <HelpView loaded={help.loaded} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpTeam} sessions={sessions} onOpen={openSession} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
@@ -498,6 +520,7 @@ export function App() {
               <SessionView
                 key={active.id}
                 session={active}
+                help={help}
                 action={pendingAction?.id === active.id ? pendingAction : undefined}
                 onActionDone={() => setPendingAction(null)}
               />
@@ -507,6 +530,7 @@ export function App() {
                 <SessionView
                   key={split.id}
                   session={split}
+                  help={help}
                   action={pendingAction?.id === split.id ? pendingAction : undefined}
                   onActionDone={() => setPendingAction(null)}
                   onCloseSplit={() => setSplitId(null)}
@@ -629,11 +653,13 @@ const shortcut = (key: string) => (isMac ? `⇧⌘${key === 'Enter' ? '↩' : ke
 
 function SessionView({
   session,
+  help,
   action,
   onActionDone,
   onCloseSplit
 }: {
   session: Session
+  help: ReturnType<typeof useHelp>
   action?: { action: 'rename' | 'learning' | 'changes'; n: number }
   onActionDone?: () => void
   onCloseSplit?: () => void
@@ -754,6 +780,7 @@ function SessionView({
         <TerminalPane id={session.id} visible={tab === 'terminal'} />
         <StoppedNotice session={session} onResume={() => void run(window.api.restart(session.id))} />
       </div>
+      {session.help && <HelpReport session={session} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} />}
       {tab === 'changes' && <Changes session={session} onError={setError} />}
       {learning && <LearningDialog session={session} onClose={() => setLearning(false)} />}
     </div>

@@ -32,12 +32,12 @@ export class SelfHostedBackend implements TeamBackend {
     this.onClose?.()
   }
 
-  private async call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  private async call<T>(path: string, method = 'GET', body?: unknown, more?: Record<string, string>): Promise<T> {
     const base = await this.base()
     const send = (token: string) =>
       http<T>(base + path, {
         method,
-        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...more },
         body: body === undefined ? undefined : JSON.stringify(body)
       })
     if (typeof this.auth === 'string') return send(this.auth)
@@ -291,6 +291,10 @@ export class SelfHostedBackend implements TeamBackend {
     await this.call('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}) })
   }
 
+  async erase(kind: 'lesson' | 'history', id: string): Promise<void> {
+    await this.call('/v1/erase', 'POST', { kind, id })
+  }
+
   async listDecisions(repo: string, since?: string): Promise<Decision[]> {
     const from = since ? `&since=${encodeURIComponent(since)}` : ''
     if (repo !== 'all') return this.call(`/v1/decisions?repo=${encodeURIComponent(repo)}${from}`)
@@ -354,6 +358,16 @@ export class SelfHostedBackend implements TeamBackend {
 
   async stopSharingTokens(): Promise<void> {
     await this.call('/v1/work/tokens', 'DELETE')
+  }
+
+  /** Team help for the app (help.ts). `approval` is this computer's secret, without which the server only lets it read. */
+  help<T>(path: string, approval: string | undefined, body?: unknown): Promise<T> {
+    return this.call<T>(`/v1/help${path}`, body === undefined ? 'GET' : 'POST', body, approval ? { 'x-agentdeck-approval': approval } : undefined)
+  }
+
+  /** The Help page in the browser. */
+  async helpLink(): Promise<string> {
+    return `${await this.base()}/board#help`
   }
 
   async boardLink(name: string): Promise<string> {

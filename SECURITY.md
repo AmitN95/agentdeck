@@ -44,6 +44,38 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- **Keys in shared text** (team server): common shapes of keys and passwords are refused from the app and over MCP, on
+  every route and tool. Anything in another shape gets through, so treat it as a safety net. An admin can erase what got
+  in; revoke it as well. Sign-ins a host marks read-only save nothing.
+- **Passkeys** (team server): the server keeps only public keys and checks the site, a challenge it made that is used
+  once, that the person was verified, the signature and the counter. Only a browser signed in to the web page can add or
+  remove one; agent, app and assistant sign-ins cannot do it directly. Admins are trusted: whoever can make an invite
+  code (the creator's app sign-in or server token) can sign in as that member, as before passkeys, and then add one.
+  Removing a passkey or using a new code ends the other browser sign-ins it could have opened. A passkey opens the web page and the assistant connect page,
+  nothing else. Whoever holds an unused invite code can sign in as that person and add one, so send codes privately, and
+  check **Passkeys** for keys you do not know.
+- **Help notifications** (optional) run a script from your own team server as Claude Code hooks on your computer: read
+  it before you install it, as you would any hook. Its token only lists request ids, steps and repository names, and
+  nothing the server sends is quoted to your agent. A skill your agent reports is shown to nobody until you offer it. The
+  server's owner can enter every team's console from their own web sign-in, and signing out ends all of them.
+- **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
+  the work and a report: in a browser signed in to the team's web page, in AgentDeck on a computer they allowed, or in a
+  prompt their assistant's app shows them (MCP elicitation, browser sign-ins only, once per question). No tool call
+  approves by itself, and agent tokens cannot approve. The app's sign-in is a file agents on that computer can read, so
+  it cannot approve alone: the app also sends a key kept encrypted by the system keychain, which the person allows on the
+  web page by comparing a code, and which the server stores only as a hash. The app sends it only to the server it was
+  made for, saves it only on macOS (elsewhere it lasts until the app closes) and turns approvals off when started with
+  remote debugging. It does not stop a program that can drive the screen or read the app's memory, or one that replaces
+  the app. The server cannot tell an app's prompt from any other program answering it: something that reads the assistant's stored sign-in,
+  or a Claude Code `Elicitation` hook (check project hooks before trusting a repository), can answer it. Prompts are off until a person turns
+  them on, on the web page. Switching helping on happens only on the page. An approval covers the text that was shown, and a changed report needs
+  it again. Agents get others' text inside a quote marked with a random word and labelled as information; hidden and
+  reordering characters are removed; text that looks like a key or token is refused. None of this guarantees safety:
+  read before you approve. Still trusted: the server's owner and the team's creator (who can make a sign-in code for
+  anyone), and any program that can drive your signed-in browser.
+- **A helping session** (app) reads a teammate's text through the team server's tools with an agent token written to a
+  private file for that session. It is started in the default permission mode and the text is quoted to it as
+  information, but your Claude Code allow rules still apply: watch it, and keep broad allow rules off.
 - A host that embeds the team server can sign browsers in itself (`browserUser`). The server then trusts its answer, so it
   must come from a sign-in the host checks on every request.
 - On a server with several teams, each team's data is kept apart (its own schema on Postgres) and its sign-ins work only
