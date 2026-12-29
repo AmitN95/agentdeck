@@ -13,6 +13,9 @@ let server: Server
 let url = ''
 let up = true
 let rejectAll = false
+/** How many more lessons the server takes before it asks to slow down. */
+let room = Infinity
+let paced = 0
 let lessons: Learning[] = []
 let presence: Array<Record<string, unknown>> = []
 let hits = 0
@@ -31,6 +34,7 @@ beforeAll(async () => {
       if (u.pathname === '/v1/whoami') return reply(200, { ok: true, role: 'member', owner: false, name: 'Dana', team: 'Acme' })
       if (u.pathname === '/v1/learnings' && req.method === 'POST') {
         if (body.repo === 'github.com/other/repo') return reply(403, { error: 'this team accepts only the repositories its admin listed' })
+        if (room-- <= 0) return paced++, reply(429, { error: 'more than 30 lessons in a minute; try again in a minute' })
         if (!lessons.some((l) => l.id === body.id)) lessons.push(body)
         return reply(200, { ok: true })
       }
@@ -52,6 +56,8 @@ afterAll(() => new Promise<void>((r) => server.close(() => r())))
 beforeEach(() => {
   up = true
   rejectAll = false
+  room = Infinity
+  paced = 0
   lessons = []
   presence = []
   hits = 0
@@ -92,6 +98,19 @@ describe('a team server that goes offline', () => {
     await t.flush()
     await t.flush()
     expect(lessons.map((x) => x.id)).toEqual([a.id, b.id])
+  })
+
+  it('stops sending when the server asks it to slow down, and sends the rest later', async () => {
+    const t = member()
+    up = false
+    for (const text of ['one', 'two', 'three', 'four']) await t.addLearning({ repo: REPO, text, session: 's', agent: 'claude' })
+    up = true
+    room = 1
+    expect(await t.flush()).toBe(3)
+    expect(paced).toBe(1)
+    room = Infinity
+    expect(await t.flush()).toBe(0)
+    expect(lessons.map((l) => l.text)).toEqual(['one', 'two', 'three', 'four'])
   })
 
   it('keeps what is still unreachable in the outbox across a restart', async () => {

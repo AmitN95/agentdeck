@@ -63,27 +63,35 @@ export async function verdict(db, { id, repo, text }) {
 }
 
 /** How many lessons one person may save or suggest in a day (UTC), and how many of theirs may wait for review. */
-export const DAILY_LESSONS = 100
+export const LESSONS_A_MINUTE = 30
+export const DAILY_LESSONS = 1000
 export const MAX_WAITING = 200
 
 /**
- * Takes one of this person's lessons for today, before it is checked and stored. Answers { refused } with why not, or
- * { giveBack } to call when nothing was stored after all. The day's count is taken in one statement, so requests sent at
- * once cannot pass it.
+ * Takes one of this person's lessons for this minute and today, before it is checked and stored. Answers { refused } with
+ * why not, or { giveBack } to call when nothing was stored after all: that returns the day's count only, because the work
+ * of checking it was done, and the minute is what paces that work. Both are taken in one statement, so requests sent at
+ * once cannot pass them.
  */
 export async function takeLesson(db, member, suggested) {
   if (suggested) {
     const waiting = await db.query("select count(*)::int as n from learnings where author_id = $1 and status = 'suggested'", [member])
     if (waiting.rows[0].n >= MAX_WAITING) return { refused: `you have ${MAX_WAITING} suggested lessons waiting; some need to be reviewed first` }
   }
-  const day = new Date().toISOString().slice(0, 10)
+  const minute = new Date().toISOString().slice(0, 16)
+  const day = minute.slice(0, 10)
   const { rows } = await db.query(
-    `insert into lesson_quota (member, day, n) values ($1, $2, 1)
-     on conflict (member) do update set day = $2, n = case when lesson_quota.day = $2 then lesson_quota.n + 1 else 1 end
-     where lesson_quota.day <> $2 or lesson_quota.n < $3 returning n`,
-    [member, day, DAILY_LESSONS]
+    `insert into lesson_quota (member, day, n, minute, m) values ($1, $2, 1, $3, 1)
+     on conflict (member) do update set day = $2, n = case when lesson_quota.day = $2 then lesson_quota.n + 1 else 1 end,
+       minute = $3, m = case when lesson_quota.minute = $3 then lesson_quota.m + 1 else 1 end
+     where (lesson_quota.day <> $2 or lesson_quota.n < $4) and (lesson_quota.minute <> $3 or lesson_quota.m < $5) returning n`,
+    [member, day, minute, DAILY_LESSONS, LESSONS_A_MINUTE]
   )
-  if (!rows.length) return { refused: `you reached the limit of ${DAILY_LESSONS} lessons a day; it starts again at midnight UTC` }
+  if (!rows.length) {
+    const used = await db.query('select day, n from lesson_quota where member = $1', [member])
+    if (used.rows[0]?.day === day && used.rows[0].n >= DAILY_LESSONS) return { refused: `you reached the limit of ${DAILY_LESSONS} lessons a day; it starts again at midnight UTC` }
+    return { refused: `more than ${LESSONS_A_MINUTE} lessons in a minute; try again in a minute` }
+  }
   return { giveBack: () => db.query('update lesson_quota set n = n - 1 where member = $1 and day = $2 and n > 0', [member, day]) }
 }
 

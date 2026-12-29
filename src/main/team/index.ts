@@ -461,6 +461,8 @@ export class Team {
         // Refused for good (the team does not accept that repository): retrying would never succeed.
         if (/accepts only the repositories/.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
+        // The server is pacing us: the rest would be refused too, so they go on a later pass.
+        if (/lessons (in a minute|a day)/.test((e as Error).message)) break
       }
     }
     this.pendingReason = why

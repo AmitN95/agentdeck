@@ -286,11 +286,13 @@ alter table work_events add column if not exists reason text;
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
 
--- How many lessons each person added today (UTC): one row per person, so a daily limit holds for every way to add one.
+-- How many lessons each person added this minute and today (UTC): one row per person, so the limits hold for every way to add one.
 create table if not exists lesson_quota (
   member text primary key,
   day    text not null,
-  n      int not null
+  n      int not null,
+  minute text not null,
+  m      int not null
 );
 create index if not exists learnings_waiting on learnings (author_id) where status = 'suggested';
 

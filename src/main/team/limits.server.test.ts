@@ -1,14 +1,14 @@
 // @vitest-environment node
-// What one person can make a team server store and do: lessons a day, suggestions waiting, MCP batches, and the
+// What one person can make a team server store and do: lessons a minute and a day, suggestions waiting, MCP batches, and the
 // history of a lesson an admin writes over.
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: the server is plain JavaScript
 import { teamServer } from '../../../server/core.mjs'
 // @ts-expect-error: the server is plain JavaScript
 import { d1 } from '../../../server/d1.mjs'
 // @ts-expect-error: the server is plain JavaScript
-import { DAILY_LESSONS, MAX_WAITING, replacedAs, takeLesson } from '../../../server/review.mjs'
+import { DAILY_LESSONS, LESSONS_A_MINUTE, MAX_WAITING, replacedAs, takeLesson } from '../../../server/review.mjs'
 // @ts-expect-error: a test helper in plain JavaScript
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
 import { join } from './test/join'
@@ -35,21 +35,22 @@ const tool = (name: string, args: object) => ({ jsonrpc: '2.0', id: randomUUID()
 
 /** Sets what somebody has used of today's lessons. */
 const used = (pool: { query: (sql: string, params: unknown[]) => Promise<unknown> }, member: string, n: number, day = new Date().toISOString().slice(0, 10)) =>
-  pool.query('insert into lesson_quota (member, day, n) values ($1, $2, $3) on conflict (member) do update set day = $2, n = $3', [member, day, n])
+  pool.query("insert into lesson_quota (member, day, n, minute, m) values ($1, $2, $3, '', 0) on conflict (member) do update set day = $2, n = $3, minute = '', m = 0", [member, day, n])
 
 describe('the daily limit on lessons', () => {
-  it('takes a member’s hundredth lesson and no more, saved or suggested, by the app or over MCP', async () => {
+  it('takes a member’s thousandth lesson and no more, saved or suggested, by the app or over MCP', async () => {
     const t = team()
     const dana = await t.member('Dana')
     const save = (over: object = {}) => t.call('POST', '/v1/learnings', lesson(over), dana.token)
-    for (let i = 0; i < DAILY_LESSONS; i++) expect((await save()).status).toBe(200)
+    await used(t.pool, dana.id, DAILY_LESSONS - 2)
+    for (let i = 0; i < 2; i++) expect((await save()).status).toBe(200)
     const refused = await save()
-    expect(refused).toEqual({ status: 429, body: { error: 'you reached the limit of 100 lessons a day; it starts again at midnight UTC' } })
+    expect(refused).toEqual({ status: 429, body: { error: 'you reached the limit of 1000 lessons a day; it starts again at midnight UTC' } })
     expect((await save({ status: 'suggested' })).status).toBe(429)
     const mcp = await t.call('POST', '/mcp', tool('save_lesson', { repo: REPO, text: 'another one' }), dana.token)
-    expect(mcp.body.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('limit of 100 lessons a day') }] })
-    expect((await t.call('GET', `/v1/learnings?repo=${REPO}`)).body).toHaveLength(DAILY_LESSONS)
-    // Somebody else has their own hundred.
+    expect(mcp.body.result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('limit of 1000 lessons a day') }] })
+    expect((await t.call('GET', `/v1/learnings?repo=${REPO}`)).body).toHaveLength(2)
+    // Somebody else has their own count.
     const omer = await t.member('Omer')
     expect((await t.call('POST', '/v1/learnings', lesson(), omer.token)).status).toBe(200)
   })
@@ -90,6 +91,28 @@ describe('the daily limit on lessons', () => {
     await used(t.pool, 'm', DAILY_LESSONS - 3)
     const taken = await Promise.all(Array.from({ length: 10 }, () => takeLesson(t.pool, 'm', false)))
     expect(taken.filter((r: { giveBack?: unknown }) => r.giveBack)).toHaveLength(3)
+    const paced = await Promise.all(Array.from({ length: LESSONS_A_MINUTE + 10 }, () => takeLesson(t.pool, 'n', false)))
+    expect(paced.filter((r: { giveBack?: unknown }) => r.giveBack)).toHaveLength(LESSONS_A_MINUTE)
+  })
+})
+
+describe('the pace of lessons', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('is thirty a minute for each person, repeats included, and opens again the next minute', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:05Z') })
+    const t = team()
+    const dana = await t.member('Dana')
+    const first = lesson({ status: 'suggested' })
+    const save = (over: object = {}) => t.call('POST', '/v1/learnings', lesson(over), dana.token)
+    expect((await t.call('POST', '/v1/learnings', first, dana.token)).status).toBe(200)
+    // Each of these is checked against the saved lessons and dropped: it costs a check, so it counts for the minute.
+    for (let i = 1; i < LESSONS_A_MINUTE; i++) expect((await save({ status: 'suggested', text: first.text })).body).toEqual({ ok: true, skipped: 'duplicate' })
+    expect(await save()).toEqual({ status: 429, body: { error: 'more than 30 lessons in a minute; try again in a minute' } })
+    const mcp = await t.call('POST', '/mcp', tool('save_lesson', { repo: REPO, text: 'over MCP too' }), dana.token)
+    expect(mcp.body.result.content[0].text).toContain('try again in a minute')
+    vi.setSystemTime(new Date('2026-06-01T10:01:00Z'))
+    expect((await save()).status).toBe(200)
   })
 })
 
