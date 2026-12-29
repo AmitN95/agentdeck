@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- **`condense`** removes its temporary output file when it has shown all of it, and names the ones it keeps unpredictably. `TOOLS.md` now says who accepted what.
+- **Erasing a removed member’s data:** in the team’s window, **Erase data…** deletes their sign-in email, their private agent and profile copies, the help they asked for or gave, their passkeys and their activity record. Nothing is deleted on its own; their name stays on lessons and history. Team servers need the update.
+- **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
+- **Atomic Chat sessions ask before they run a command** or change a file outside their worktree. One you are not watching waits for your answer.
+- **AWS and Google Cloud deploys** keep Terraform's state, which holds the admin token and database password, readable only by you.
+- **Git backups** need the backup folder to be the top of its repository. A folder inside another repository now gets dated copies, so lessons are not pushed to that repository's origin.
+- **Knowledge vault:** an agent saves notes for its own project only, a note left in the inbox cannot name its author, and a folder that links out of the vault is ignored.
+- **Fixed:** handing over a Codex session that is waiting for your approval no longer types into the prompt, which could approve the command.
+- **Fixed:** an agent in a swarm cannot write a message that looks like it came from you.
+- **Fixed on Windows:** a program inside a repository, such as a `git.exe`, is not run in place of the one installed.
+- **Supervisor and task sharing:** their questions to Claude Code run in a folder only you can write, and reviewed text cannot close its own quoting.
+- **Fixed:** a review agent's name with characters such as `$` or a backtick reaches Claude Code and Ollama as plain text.
+- **Joining a team** shows the server the invite leads to, and says when the connection is plain HTTP. An invite that is not http or https is refused.
+- **Lessons:** one that looks like it holds a password or a token is not saved, and characters nobody can see are removed.
+- **Team servers:** AgentDeck no longer follows redirects from them. If yours redirects, join it at its final address.
+- **A repository pin** written as an address (`teams.acme.dev`) now matches that server only, not a team with that name.
+- **Failed sign-ins behind a proxy** are counted per caller (`TRUSTED_PROXIES`, set by the AWS and Google Cloud deploys).
+- **AWS:** the server checks the database's certificate after the next `deploy.sh`.
+- **Remote computers:** the SSH tunnel is used only once ssh itself holds the local port.
 - **Team server: emails, phone and ID numbers** in shared text are saved with a warning by default. The team's creator
   can have them refused or not checked, under the web console's settings.
 - **The hook script sends nothing about a repository your team does not accept**, as the app already did.

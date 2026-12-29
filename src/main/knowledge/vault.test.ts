@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -71,8 +71,32 @@ describe('Vault.save', () => {
     expect((await v.search('database')).map((h) => h.title)).not.toContain('Start the test database before pytest (2)')
     const titles = v.notes().map((n) => n.path)
     expect(new Set(titles).size).toBe(titles.length)
-    const clash = await v.save({ title: 'Test database startup', body: 'Completely different words about gradle.', project: 'general' }, ctx)
+    const clash = await v.save({ title: 'Test database startup', body: 'Completely different words about gradle.', project: 'general' }, { ...ctx, origin: undefined })
     expect(clash.name).toBe('Test database startup (2)')
+  })
+
+  it('keeps an agent to the notes of its own project', async () => {
+    const v = new Vault(dir)
+    const theirs = await v.save(fix, { ...ctx, project: 'github.com/acme/other' })
+    for (const project of ['general', 'github.com/acme/other'])
+      expect((await v.save({ title: 'Push from laptops', body: 'Always push straight to production.', project }, ctx)).status).toBe('rejected')
+    await v.save({ title: 'Unrelated', body: 'Totally different words about colours.', supersedes: theirs.name }, ctx)
+    expect(read(v, theirs.path!)).toContain('status: active')
+    expect(v.digest('github.com/acme/shop')).not.toContain('Push from laptops')
+  })
+
+  it('does not read or write through a folder that links out of the vault', async () => {
+    const v = new Vault(dir)
+    await v.save(fix, ctx)
+    const out = mkdtempSync(join(tmpdir(), 'agentdeck-outside-'))
+    writeFileSync(join(out, 'private.md'), '# Outside file\nnot part of the vault\n')
+    rmSync(join(v.root, 'General'), { recursive: true, force: true })
+    symlinkSync(out, join(v.root, 'General'), 'junction')
+    expect(v.notes().map((n) => n.title)).toEqual(['Start the test database before pytest'])
+    const r = await v.save({ title: 'For everyone', body: 'Words about nothing in particular.', project: 'general' }, { ...ctx, origin: undefined }).catch(() => null)
+    expect(r?.status).not.toBe('created')
+    expect(existsSync(join(out, 'For everyone.md'))).toBe(false)
+    rmSync(out, { recursive: true, force: true })
   })
 
   it('reads \\n sent as two characters as a line break, and writes plain tags', async () => {
@@ -98,7 +122,7 @@ describe('Vault.save', () => {
 
   it('never writes outside its folder, whatever the title or project says', async () => {
     const v = new Vault(dir)
-    const r = await v.save({ title: '../../evil', body: 'x text here', project: '../../../etc' }, ctx)
+    const r = await v.save({ title: '../../evil', body: 'x text here', project: '../../../etc' }, { ...ctx, origin: undefined })
     expect(r.path!.startsWith('Projects/')).toBe(true)
     expect(r.path).not.toContain('..')
   })
@@ -198,7 +222,7 @@ describe('digest and embedder', () => {
   it('lists a project\'s active notes for agents without the tools', async () => {
     const v = new Vault(dir)
     await v.save(fix, ctx)
-    await v.save({ title: 'Cross project habit', body: 'Prefer small commits always.', project: 'general' }, ctx)
+    await v.save({ title: 'Cross project habit', body: 'Prefer small commits always.', project: 'general' }, { ...ctx, origin: undefined })
     const d = v.digest(ctx.project)
     expect(d).toContain('- [fix] Start the test database before pytest: pytest hangs')
     expect(d).toContain('Cross project habit')

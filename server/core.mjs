@@ -13,7 +13,7 @@ import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, liste
 import { serverRoutes } from './teams.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
+import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, visible, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { helpDesk, helpRoutes } from './help.mjs'
@@ -1020,6 +1020,39 @@ export function teamServer({
       return { ok: true }
     },
 
+    // What a removed member's account leaves that is about them: their sign-in email, the private copies of their agents
+    // and profiles, and the record of their activity. Their name stays on lessons and in the history.
+    'POST /v1/members/erase': async (req, _url, who) => {
+      admin(who)
+      ownMembers()
+      const id = uid((await body(req)).id)
+      const { rows } = await pool.query('select name, role from members where id = $1 and revoked_at is not null', [id])
+      if (!rows[0]) throw new HttpError(409, 'remove this person from the team first')
+      if (rows[0].role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can erase an admin's data")
+      const { name } = rows[0]
+      // Events carry a name, not a member: with two people of one name, only those tied to this one's sessions go.
+      const namesake = (await pool.query('select 1 as x from members where name = $1 and id <> $2 limit 1', [name, id])).rows.length
+      await pool.batch([
+        // The link to the identity provider stays, without the email: it is what keeps them from signing in again.
+        ['update sso_members set email = $2 where member_id = $1', [id, '']],
+        ['delete from agent_defs where owner = $1', [id]],
+        ['delete from profile_defs where owner = $1', [id]],
+        ['delete from work_events where session in (select session from session_work where member = $1)', [id]],
+        ...(namesake ? [] : [['delete from work_events where user_name = $1', [name]]]),
+        ['delete from session_work where member = $1', [id]],
+        ['delete from lesson_given where member = $1', [id]],
+        ['delete from presence where owner = $1', [id]],
+        ['delete from ticket_claims where member = $1', [id]],
+        ['delete from review_asks where from_id = $1 or to_id = $1', [id]],
+        // Team help: what they asked (with its offers), what they offered or reported, what they help with, and their devices.
+        ['delete from help_log where actor = $1 or request_id in (select id from help_requests where from_id = $1)', [id]],
+        ['delete from help_offers where member = $1 or request_id in (select id from help_requests where from_id = $1)', [id]],
+        ['delete from help_requests where from_id = $1', [id]],
+        ...['help_settings', 'help_prompts', 'help_reported', 'help_notify', 'help_approvers', 'passkeys', 'lesson_quota'].map((table) => [`delete from ${table} where member = $1`, [id]])
+      ])
+      return { ok: true }
+    },
+
     // Making someone an admin (or a member again) is the creator's call alone: the holder of the server's own admin token.
     'POST /v1/members/role': async (req, _url, who) => {
       if (!who.owner) throw new HttpError(403, "only the team's creator can make someone an admin")
@@ -1065,10 +1098,11 @@ export function teamServer({
       // Where the team asks for a second person, a person's own lesson waits too. A restore keeps what it had.
       const status = sent ?? (l.replace !== true && (await secondPerson()) ? 'suggested' : null)
       const meta = await metaOf(l, who)
+      const text = l.replace === true ? str(l.text, 'text', 4000) : str(visible(str(l.text, 'text', 4000)), 'text', 4000)
       const lesson = {
         id: uid(l.id),
         repo: line(l.repo, 'repo'),
-        text: str(l.text, 'text', 4000),
+        text,
         author,
         session: line(l.session, 'session'),
         agent: oneOf(l.agent, AGENTS, 'agent'),
@@ -1123,7 +1157,7 @@ export function teamServer({
       const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta, who)
       const second = await secondPerson()
       oneOf(action, new Set(['approve', 'reject']), 'action')
-      const edited = text === undefined || text === null ? null : str(text, 'text', 4000)
+      const edited = text === undefined || text === null ? null : str(visible(str(text, 'text', 4000)), 'text', 4000)
       const lid = uid(id)
       // What is left of an erased lesson is the note that it was erased: that never reaches a session.
       if ((await pool.query('select 1 from erasures where target = $1', [lid])).rows.length) throw new HttpError(409, 'this lesson was erased')

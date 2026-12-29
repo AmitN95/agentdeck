@@ -42,7 +42,7 @@ const ABOUT = {
   admin: [
     'POST /v1/feed-token', 'DELETE /v1/feed-token', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/savers', 'POST /v1/context/decide', 'POST /v1/skills/decide',
     'POST /v1/tools/decide', 'GET /v1/versions', 'POST /v1/versions/restore', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/members', 'POST /v1/members',
-    'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role'
+    'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'POST /v1/members/erase'
   ]
 }
 /** The same for what an agent can call. */

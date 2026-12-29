@@ -105,8 +105,10 @@ export const notYourRepo = (e: unknown) => forbidden(e, /you have no access to /
 export const closedRepo = (e: unknown) => notYourRepo(e) || forbidden(e, /accepts only the repositories/)
 
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
-    throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)
+  // No redirects: the request carries the team's key and what you save, and both stay with the address you joined.
+  const res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error & { cause?: Error }) => {
+    const why = /redirect/i.test(e.cause?.message ?? '') ? 'it redirects to another address, which AgentDeck does not follow. Use the server’s final address' : e.message
+    throw new Error(`Cannot reach ${new URL(url).host}: ${why}`)
   })
   const text = await res.text()
   if (!res.ok) {

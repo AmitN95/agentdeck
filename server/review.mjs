@@ -6,6 +6,11 @@ const wordsOf = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? [])
 const CHANGES_MEANING = /\d|^(not|no|never|without|only|except|dont|don|doesn|isn|cannot|can|t|לא|אל|בלי|רק)$/
 export const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
 
+// The app's rule too (src/shared/lessons.ts).
+
+/** Text with nothing a person approving it could not see: characters with no shape go, odd line breaks become ones. */
+export const visible = (s) => String(s).replace(/[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u2028\u2029]/g, '\n')
+
 /** Whether a new lesson says nothing an existing one does not (src/shared/review.ts has the same rule and explains it). */
 export function sameLesson(candidate, existing) {
   const a = wordsOf(candidate)

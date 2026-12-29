@@ -1137,6 +1137,8 @@ export interface Api {
   /** A new one-time code for someone already in the team. */
   reinviteMember(teamId: string, memberId: string): Promise<string>
   revokeMember(teamId: string, memberId: string): Promise<void>
+  /** Erases what a removed member's account leaves that is about them. */
+  eraseMember(teamId: string, memberId: string): Promise<void>
   /** Creator only: make a member an admin, or an admin a member again. */
   setMemberRole(teamId: string, memberId: string, role: 'admin' | 'member'): Promise<void>
   /** The team's MCP endpoint and your token, for connecting remote agents. Null for Personal and Supabase. */

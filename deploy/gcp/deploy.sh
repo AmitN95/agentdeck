@@ -4,6 +4,9 @@
 # Terraform shows each plan and asks before creating anything.
 set -euo pipefail
 cd "$(dirname "$0")"
+# Terraform's state holds the admin token and the database password: only you may read it, also one written before.
+umask 077
+chmod 600 terraform.tfstate terraform.tfstate.backup 2>/dev/null || true
 # shellcheck source=../preflight.sh
 source ../preflight.sh
 PROJECT="${1:?usage: ./deploy.sh <project-id> [region] [\"Team name\"]}"

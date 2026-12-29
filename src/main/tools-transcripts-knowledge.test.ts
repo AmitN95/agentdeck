@@ -172,13 +172,15 @@ describe('knowledge MCP and inbox', () => {
   it('files notes dropped in an inbox folder, and sets aside what it cannot read', async () => {
     const v = new Vault(tmp())
     const inbox = tmp()
-    writeFileSync(join(inbox, 'good.md'), '---\ntitle: Start the database first\nagent: codex\n---\n**When:** tests hang.\n**Do:** `docker compose up -d db`.\n')
+    writeFileSync(join(inbox, 'good.md'), '---\ntitle: Start the database first\nagent: codex\nauthor: Dana\n---\n**When:** tests hang.\n**Do:** `docker compose up -d db`.\n')
     writeFileSync(join(inbox, 'huge.md'), 'x'.repeat(600_000))
     writeFileSync(join(inbox, 'ignored.txt'), 'not a note')
     const n = await ingestInbox(v, inbox, 'github.com/acme/shop')
     expect(n).toBeGreaterThanOrEqual(1)
     expect(existsSync(join(inbox, 'huge.md.rejected'))).toBe(true)
     expect(existsSync(join(inbox, 'good.md'))).toBe(false)
+    // Nobody files a note under somebody else's name.
+    expect(v.notes().map((x) => x.author)).toEqual(['an agent'])
     expect(await ingestInbox(v, join(inbox, 'no-such-folder'), 'p')).toBe(0)
   })
 })

@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Decision, Learning } from '../../shared/types'
 import type { AddResult, TeamBackend } from './backend'
 import { LocalBackend } from './local'
@@ -37,6 +37,21 @@ const flaky = (team: Team) => {
   team.backend = b
   return state
 }
+
+describe('Team: erasing a removed member', () => {
+  it('asks the team server', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adk-rv-'))
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url: 'https://team.test', token: 't' }))
+    const seen: string[] = []
+    vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit = {}) => {
+      seen.push(`${new URL(String(url)).pathname} ${String(init.body)}`)
+      return Response.json({ ok: true })
+    })
+    await new Team(home).eraseMember('b')
+    expect(seen).toContain('/v1/members/erase {"id":"b"}')
+    vi.unstubAllGlobals()
+  })
+})
 
 describe('Team: suggested lessons', () => {
   it('saves a lesson a person writes as approved, and records it', async () => {

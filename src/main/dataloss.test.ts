@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { gitBackup } from './gitbackup'
+import { gitBackup, isGitRepo } from './gitbackup'
 import { removeWorktree, unsaved } from './git'
 import { ingestInbox } from './knowledge/inbox'
 import { addSeen, markSuperseded } from './knowledge/note'
@@ -80,9 +80,11 @@ describe('git backups', () => {
     sh(dir, 'commit', '-qm', 'not for pushing')
     const folder = join(dir, 'agentdeck')
     mkdirSync(folder)
-    const r = await gitBackup(folder, 'lessons\n', 'backup', priv)
-    expect(r).toMatchObject({ committed: true, pushed: false })
+    // Not even the lessons: the folder belongs to somebody else's repository.
+    expect(await isGitRepo(folder)).toBe(false)
+    await expect(gitBackup(folder, 'lessons\n', 'backup', priv)).rejects.toThrow('not the top folder')
     expect(sh(origin, 'log', '--format=%s', 'main')).not.toContain('not for pushing')
+    expect(sh(dir, 'status', '--porcelain')).toBe('')
   })
 
   it('waits when GitHub cannot say whether the repository is private', async () => {

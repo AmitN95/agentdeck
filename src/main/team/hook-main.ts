@@ -1,4 +1,5 @@
 // The process entry of the lesson hooks: see hook.ts.
+import '../safe-path'
 import { runHook } from './hook'
 
 const input = async () => {

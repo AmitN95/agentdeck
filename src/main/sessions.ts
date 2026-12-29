@@ -1,3 +1,5 @@
+import { userEnv } from './safe-path'
+import { removeSessionFiles } from './session-files'
 import type { ProfileHub, ProfileLaunch } from './profiles'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, statSync } from 'node:fs'
@@ -734,7 +736,7 @@ export class SessionManager extends EventEmitter {
       cols: 120,
       rows: 32,
       env: {
-        ...process.env,
+        ...userEnv(),
         TERM: 'xterm-256color',
         ...portEnv(session),
         COLORTERM: 'truecolor',
@@ -1229,6 +1231,7 @@ export class SessionManager extends EventEmitter {
     unlinkDir(join(s.worktree, '.agentdeck'))
     // A branch that was here before the session is never deleted with it.
     await g.removeWorktree(s.repo, s.worktree, s.branch, deleteBranch && !s.borrowed)
+    removeSessionFiles(HOME, s.id, s.worktree)
     this.profiles?.hub.forget(id)
     this.sessions = this.sessions.filter((x) => x.id !== id)
     this.changed()

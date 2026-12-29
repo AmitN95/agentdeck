@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, chmodS
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { Endpoint } from './atomic-engine'
+import { PI_APPROVAL } from './pi-approval'
 import { invoke, isWindows, quoteArg, shellArgs, userShell } from './platform'
 import { execFile } from 'node:child_process'
 
@@ -81,6 +82,10 @@ export function preparePi(worktree: string, model: string, server: Endpoint, mcp
     models.flatMap((m) => (m.window ? [[`atomic/${m.id}`, { reserveTokens: Math.floor(m.window / 4), keepRecentTokens: Math.min(Math.floor(m.window / 4), 20_000) }]] : []))
   )
   write(join(dir, 'settings.json'), { ...saved(join(dir, 'settings.json')), defaultProvider: 'atomic', defaultModel: model, compaction: { modelOverrides } })
+  // Pi asks nothing on its own: this makes it ask before a command or a change outside the worktree. It loads from the
+  // session's own folder, so no command line can leave it out.
+  mkdirSync(join(dir, 'extensions'), { recursive: true })
+  writeFileSync(join(dir, 'extensions', 'agentdeck-approval.js'), PI_APPROVAL)
   // Declared to the model like built-in tools: a small local model will not go looking for them.
   write(join(dir, 'mcp.json'), { mcpServers: Object.fromEntries(Object.entries(mcpServers).map(([name, s]) => [name, { ...(s as object), exposure: 'direct' }])) })
   return dir

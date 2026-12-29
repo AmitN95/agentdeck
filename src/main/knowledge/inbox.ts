@@ -39,7 +39,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       const { data, body: rest } = splitFrontmatter(text)
       const str = (v: string | string[] | undefined) => oneLine(Array.isArray(v) ? v.join(', ') : v)
       const title = str(data.title) || oneLine(/^#\s+(.+)$/m.exec(rest)?.[1]) || f.replace(/\.md$/, '')
-      const ctx: Context = { project, author: str(data.author) || 'an agent', agent: str(data.agent) || 'inbox', session: str(data.session), origin: 'agent' }
+      const ctx: Context = { project, author: 'an agent', agent: str(data.agent) || 'inbox', session: str(data.session), origin: 'agent' }
       const r = await vault.save({ title, type: str(data.type) || undefined, tags: cleanTags(data.tags), body: rest.replace(/^\s*#\s+.+\n?/, '') }, ctx)
       lines.push(`- ${f}: ${r.message}`)
       if (r.status === 'rejected') renameSync(file, `${file}.rejected`)

@@ -54,12 +54,13 @@ export const CONDENSE = `#!/bin/sh
 # Runs a command and prints what matters: errors and failures, then the last lines. The full output is saved
 # to a private file whose path is printed at the end. Usage: condense 'npm test'   or   condense npm test
 umask 077
-log="\${TMPDIR:-/tmp}/agentdeck-$(date +%s)-$$.log"
+log=$(mktemp "\${TMPDIR:-/tmp}/agentdeck-XXXXXX") || exit 1
 if [ $# -eq 1 ]; then sh -c "$1" >"$log" 2>&1; else "$@" >"$log" 2>&1; fi
 code=$?
 lines=$(wc -l <"$log" | tr -d ' ')
 if [ "$lines" -le 60 ]; then
   cat "$log"
+  rm -f "$log"
 else
   grep -n -i -E 'error|fail|panic|exception|traceback|✗|✕' "$log" | head -n 40
   echo '…'
@@ -423,7 +424,8 @@ export function toolsMarkdown(commands: TeamTool[], notes: TeamTool[], savers: S
   const lines = [
     '# Tools for this project',
     '',
-    'Made by AgentDeck from work that agents kept repeating here; the person you work with accepted each one.',
+    'AgentDeck put these here. A person accepted each command and note: the one you work with, or an admin of their team.',
+    'condense and the token savers come with AgentDeck.',
     'Use them instead of doing the same steps by hand. Run commands from the repository root.',
     ''
   ]

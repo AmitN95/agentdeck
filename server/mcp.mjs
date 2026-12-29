@@ -11,7 +11,7 @@ import { inRules } from './repos.mjs'
 import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work.mjs'
 import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { record, takeLesson, verdict } from './review.mjs'
+import { record, takeLesson, verdict, visible } from './review.mjs'
 import { CONFIDENCE, HELP_JUDGE, HELP_TOOLS_NOTE, HelpError, MAX_NEED, MAX_REPORT } from './help.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
@@ -576,7 +576,8 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
     async save_lesson(a, who, client) {
       const key = await accepted(normalizeRepo(need(a.repo, 'repo')), who)
       // An agent's lesson is a suggestion: kept and visible, but no session reads it until an admin approves it.
-      const lesson = { id: randomUUID(), repo: key, text: need(a.text, 'text', 4000), author: who.name, agent: 'mcp', session: `${optionalLine(a.task, 'task') ?? 'remote agent'} via ${oneLine(client)}` }
+      const text = visible(need(a.text, 'text', 4000))
+      const lesson = { id: randomUUID(), repo: key, text, author: who.name, agent: 'mcp', session: `${optionalLine(a.task, 'task') ?? 'remote agent'} via ${oneLine(client)}` }
       const { meta, error } = lessonMeta({ title: a.title, source: a.source, commit: a.commit, topics: a.topics })
       if (error) throw new ToolError(`Not saved: ${error}.`)
       const room = await takeLesson(pool, who.id ?? 'admin', true, maximums)

@@ -94,7 +94,7 @@ export function agentCommand(agent: AgentId, bin: string, resume: boolean, cwd: 
     const rc = agent === 'claude' && remote !== undefined ? ` --remote-control ${quoteText(remoteName(remote))}` : ''
     const text = initial ? `${hint} ${CONTEXT_POINTER}` : hint
     // --mcp-config takes any number of values: a flag must follow it, or it would swallow the first message.
-    return `${base}${cont}${m}${rc}${extras?.flags ? ` ${extras.flags}` : ''} --append-system-prompt ${JSON.stringify(extras?.hint ? `${text} ${extras.hint}` : text)}${first}`
+    return `${base}${cont}${m}${rc}${extras?.flags ? ` ${extras.flags}` : ''} --append-system-prompt ${quoteText(extras?.hint ? `${text} ${extras.hint}` : text)}${first}`
   }
   const x = extras?.flags ? ` ${extras.flags}` : ''
   if (agent === 'codex' && resume) return `${base}${x} resume --last${m}`

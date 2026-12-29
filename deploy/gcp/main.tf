@@ -194,6 +194,11 @@ resource "google_cloud_run_v2_service" "server" {
         name  = "AGENTDECK_KIND"
         value = "gcp"
       }
+      # Cloud Run's front end adds the caller's address to X-Forwarded-For.
+      env {
+        name  = "TRUSTED_PROXIES"
+        value = "1"
+      }
       env {
         name  = "TEAM_NAME"
         value = var.team_name

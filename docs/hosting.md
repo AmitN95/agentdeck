@@ -216,6 +216,16 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 
 **Updating an existing server.** Members' apps swap their old token for a rotating sign-in the first time they connect. Update the apps first: an app from before this cannot join with the new codes. Agent and feed tokens older than their limit stop working at once, so make new ones for CI. On D1 hosts, apply `server/migrations/d1/0003_sso.sql` and `0004_sessions.sql`.
 
+## Behind a proxy
+
+Failed sign-ins are counted per address. Set `TRUSTED_PROXIES` to the number of proxies in front of the server that add
+to `X-Forwarded-For`, so one caller's mistakes do not hold back everyone's. Leave it unset when the server is reached
+directly: a caller could write any address. The Google Cloud and AWS deploys set it; on Railway or your own proxy, set it
+once you know what the proxy adds.
+
+`DATABASE_SSL=verify` checks a managed database's certificate, against the system's authorities or the PEM in
+`DATABASE_CA`. The AWS deploy does this with Amazon's authorities for its region.
+
 ## Limits
 
 Admins change these in the web console (`<server>/board`, **Settings**) or in the desktop app (**Sharing rules**). An

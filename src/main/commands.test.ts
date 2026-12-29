@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,9 +54,16 @@ describe('agentCommand', () => {
 
     it('never puts anything on the command line but a fixed sentence, which the shell cannot expand', () => {
       const claude = agentCommand('claude', '/bin/claude', false, cwd, undefined, undefined, undefined, true)
-      const sentence = /--append-system-prompt "([^"]*)"/.exec(claude)![1]
+      const sentence = /--append-system-prompt '([^']*)'/.exec(claude)![1]
       expect(sentence).not.toMatch(/[$`\\]/)
     })
+  })
+
+  // A review agent's name is part of the system prompt, and it can come from a backup file or a server.
+  it.skipIf(process.platform === 'win32')('hands Claude Code a name in the system prompt as plain text, never as a command', () => {
+    const hint = 'The user chose their "Review $(echo ran) `echo ran`" agent.'
+    const cmd = agentCommand('claude', '/bin/echo', false, cwd, undefined, undefined, { flags: '', hint })
+    expect(execFileSync('/bin/sh', ['-c', cmd], { encoding: 'utf8' })).toContain(hint)
   })
 
   it('resumes Codex with its own flag', () => {

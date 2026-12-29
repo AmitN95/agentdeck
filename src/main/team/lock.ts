@@ -57,7 +57,9 @@ const hostOf = (s: string): string => {
 export function pinAllows(pin: RepoPin | null, team: { personal: boolean; name: string; url?: string }): boolean {
   if (!pin || team.personal) return true
   const host = team.url ? hostOf(team.url) : ''
-  return pin.teams.some((t) => t.toLowerCase() === team.name.toLowerCase() || (!!host && hostOf(t) === host))
+  // An entry written as an address (it has a dot or a port) means that server, so no other server can pass by taking
+  // it as its name. Anything else is a team's name.
+  return pin.teams.some((t) => (/^[^\s]+[.:][^\s]+$/.test(t.trim()) ? !!host && hostOf(t) === host : t.toLowerCase() === team.name.toLowerCase()))
 }
 
 /** Why a team may not have a repository, or null when it may. */

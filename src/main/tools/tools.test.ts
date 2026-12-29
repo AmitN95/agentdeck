@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -6,6 +7,7 @@ import type { Session } from '../../shared/types'
 import { DESTRUCTIVE, detect, type SessionLog } from './detect'
 import { parseClaude, parseCodex, type Step } from './reader'
 import { draftCommand, normalize, redact, splitCommand } from './template'
+import { CONDENSE } from './index'
 
 const step = (raw: string, o: Partial<Step> = {}): Step => ({ kind: 'bash', raw, ok: true, rejected: false, outTokens: 100, ms: 2000, at: 0, ...o })
 let clock = Date.parse('2026-12-01T09:00:00Z')
@@ -15,6 +17,18 @@ const log = (id: string, steps: Step[], repoKey = 'github.com/acme/shop'): Sessi
   agent: 'claude',
   repoKey,
   steps: steps.map((s) => ({ ...s, at: (clock += 30_000) }))
+})
+
+describe.skipIf(process.platform === 'win32')('condense', () => {
+  it('leaves no file behind when it showed all of it, and keeps a private one when it did not', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adk-condense-'))
+    const run = (cmd: string) => execFileSync('sh', ['-c', CONDENSE, 'condense', cmd], { env: { ...process.env, TMPDIR: dir } }).toString()
+    expect(run('echo hello')).toBe('hello\n')
+    expect(readdirSync(dir)).toEqual([])
+    expect(run('seq 100')).toContain('full output: ')
+    const [kept] = readdirSync(dir)
+    expect(statSync(join(dir, kept)).mode & 0o777).toBe(0o600)
+  })
 })
 
 describe('templates', () => {

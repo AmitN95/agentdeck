@@ -126,6 +126,7 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
   const [name, setName] = useState(user)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const target = inviteTarget(code)
   const join = async () => {
     setBusy(true)
     setError('')
@@ -142,6 +143,12 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
       <h2>Join a team</h2>
       <label>Invite code</label>
       <textarea aria-label="Invite code" autoFocus rows={3} value={code} onChange={(e) => setCode(e.target.value)} placeholder="adk1_…" />
+      {target && (
+        <p className="muted">
+          {target.ssh ? `Connects over SSH to ${target.ssh}.` : `Connects to ${target.host}.`}
+          {target.plain && ' This server uses plain HTTP: your sign-in and what you share cross the network unencrypted. Join only on a network you trust.'}
+        </p>
+      )}
       <label>Your name, as teammates will see it</label>
       <input aria-label="Your name, as teammates will see it" value={name} onChange={(e) => setName(e.target.value)} />
       {error && <div className="error">{error}</div>}
@@ -325,16 +332,20 @@ function AskAssistant({ prompt }: { prompt: string }) {
   )
 }
 
-/** True for an invite to a server over plain HTTP on another machine (tokens would cross the network unencrypted). */
-function plainHttp(code: string): boolean {
+/** Where an invite code leads, and whether its tokens would cross the network unencrypted. Null until the code reads. */
+function inviteTarget(code: string): { host: string; ssh?: string; plain: boolean } | null {
   try {
-    const j = JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/'))) as { u?: string }
+    const raw = code.trim().replace(/^agentdeck:\/\/join\/?\??(code=)?/i, '')
+    const j = JSON.parse(atob(raw.slice(5).replace(/-/g, '+').replace(/_/g, '/'))) as { u?: string; s?: { host?: unknown } }
     const u = new URL(j.u ?? '')
-    return u.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
+    const ssh = typeof j.s?.host === 'string' ? j.s.host : undefined
+    return { host: u.host, ssh, plain: !ssh && u.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname) }
   } catch {
-    return false
+    return null
   }
 }
+
+const plainHttp = (code: string): boolean => !!inviteTarget(code)?.plain
 
 function CreateCloud({ where, pre, dir, user, onDone }: { where: 'gcp' | 'aws' | 'railway'; pre: Prerequisites | null; dir: string; user: string; onDone: () => void }) {
   const [project, setProject] = useState('')
@@ -486,7 +497,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
   const [invited, setInvited] = useState<{ name: string; code: string } | null>(null)
   const [error, setError] = useState('')
   /** What is waiting for a yes: leaving the team, a role change or removing someone. */
-  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | null>(null)
+  const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | { kind: 'erase'; m: Member } | null>(null)
   const load = () => {
     void window.api.teamInfo(team.id).then((i) => {
       setInfo(i)
@@ -647,6 +658,19 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                     )}
                   </div>
                 ))}
+                {!info.hostMembers && info.features?.includes('erase') && members.some((m) => m.revoked) && (
+                  <>
+                    <p className="muted">Removed</p>
+                    {members
+                      .filter((m) => m.revoked)
+                      .map((m) => (
+                        <div key={m.id} className="member">
+                          <span>{m.name}</span>
+                          {(info.owner || m.role !== 'admin') && <button onClick={() => setAsking({ kind: 'erase', m })}>Erase data…</button>}
+                        </div>
+                      ))}
+                  </>
+                )}
               </>
             )}
             {info?.role === 'member' && <p className="muted">{info.hostMembers ? HOST_MEMBERS : 'Ask your team admin to invite more people.'}</p>}
@@ -724,6 +748,25 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           onCancel={() => setAsking(null)}
         >
           <p>Their invite code and everything signed in with it stop working at once.</p>
+        </ConfirmDialog>
+      )}
+      {asking?.kind === 'erase' && (
+        <ConfirmDialog
+          title={`Erase ${asking.m.name}’s data?`}
+          confirmLabel="Erase data"
+          danger
+          onConfirm={async () => {
+            const m = asking.m
+            setAsking(null)
+            await window.api.eraseMember(team.id, m.id).catch((e) => setError(cleanError(e)))
+            load()
+          }}
+          onCancel={() => setAsking(null)}
+        >
+          <p>
+            Their sign-in email, the private copies of their agents and profiles, the help they asked for or gave, and the record of their activity are deleted for good. Their name stays on lessons and in the
+            history. Backups made earlier keep everything.
+          </p>
         </ConfirmDialog>
       )}
     </>

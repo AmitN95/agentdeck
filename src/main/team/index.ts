@@ -15,6 +15,7 @@ import { SelfHostedBackend } from './selfhosted'
 import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
+import { visible } from '../../shared/lessons'
 import { Credentials, type CredentialStore } from './credentials'
 import { findSecret, secretIn, secretMessage } from '../../../server/secrets.mjs'
 
@@ -40,7 +41,7 @@ const OLD_LIMIT = 'this team server still limits suggestions per day: update the
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 /** No control characters (they can hide text from people) and no HTML comments (they can hide text in previews). */
 // Neutralizing every comment opening is enough: without one, no closing form (-->, --!>) has anything to end.
-const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
+const clean = (s: string) => visible(s.replace(CONTROL, '')).replace(/<!--/g, '&lt;!--')
 
 /**
  * The server is pacing us, so what else would be sent is refused too and only uses up requests. Any 429 means that, whatever
@@ -258,6 +259,10 @@ export class Team {
     await this.server()?.revokeMember(id)
   }
 
+  async eraseMember(id: string): Promise<void> {
+    await this.server()?.eraseMember(id)
+  }
+
   async setRole(id: string, role: 'admin' | 'member'): Promise<void> {
     await this.server()?.setMemberRole(id, role)
   }
@@ -379,8 +384,10 @@ export class Team {
   }
 
   private newLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>, status?: Learning['status']): Learning {
+    const text = visible(input.text)
     return {
       ...input,
+      text,
       id: crypto.randomUUID(),
       author: this.config.user,
       createdAt: new Date().toISOString(),
@@ -431,7 +438,6 @@ export class Team {
 
   /** Point of no return: a key in a lesson is refused here, on this computer, before anything is sent or queued. */
   private holdBack(learning: Learning): void {
-    if (this.config.backend === 'local') return
     const found = secretIn(learning)
     if (found) throw new Error(secretMessage(found))
   }

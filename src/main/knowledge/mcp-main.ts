@@ -1,4 +1,5 @@
 // Entry of the standalone MCP server an agent starts: node knowledge-mcp.js --vault <dir> --project <repo> …
+import '../safe-path'
 import { ollamaEmbedder } from './embed'
 import { serve } from './mcp'
 import { Vault } from './vault'

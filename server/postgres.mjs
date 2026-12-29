@@ -7,12 +7,12 @@ import pg from 'pg'
  *
  * schema: keep everything in this schema instead (a further team on the same server, teams.mjs). fresh: it must be new.
  * ssl: unset = plain (Docker network, Cloud SQL socket); 'require' = encrypted (AWS RDS inside the VPC);
- * 'verify' = encrypted and the server certificate checked against the system CAs.
+ * 'verify' = encrypted and the server certificate checked against the system CAs, or against `ca` (PEM) when given.
  */
-export async function postgres({ url, max = 10, ssl = '', schema, fresh = false }) {
+export async function postgres({ url, max = 10, ssl = '', ca = '', schema, fresh = false }) {
   // A team's own schema and nothing else: without `public` in the path, its queries cannot reach another team's tables.
   const options = schema ? `-c search_path=${schema}` : undefined
-  const pool = new pg.Pool({ connectionString: url, max, options, ssl: { require: { rejectUnauthorized: false }, verify: { rejectUnauthorized: true } }[ssl] })
+  const pool = new pg.Pool({ connectionString: url, max, options, ssl: { require: { rejectUnauthorized: false }, verify: { rejectUnauthorized: true, ...(ca && { ca }) } }[ssl] })
   // A lost connection (the database restarting, a network drop) is logged, and the pool opens a new one: without these
   // listeners Node treats it as an unhandled error and stops the server.
   const lost = (e) => console.error('database connection lost:', e.message)
