@@ -2,6 +2,7 @@
 // It reads no environment, opens no port and starts no timer, so the same rules run anywhere JavaScript does.
 // index.mjs hosts it on Node and Postgres (Docker, and every cloud in deploy/); docs/hosting.md says how to host it elsewhere.
 import { secretIn, secretMessage } from './secrets.mjs'
+import { MODES, personalIn, personalRefusal, personalWarning } from './personal.mjs'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { mcp } from './mcp.mjs'
@@ -59,8 +60,7 @@ async function body(req) {
   // Every route takes an object or a list.
   if (data === null || typeof data !== 'object') throw new HttpError(400, 'invalid JSON')
   // What a signed-in person or agent sends to be kept is read for keys first. Not the sign-in routes, which carry them.
-  const found = req.screen && secretIn(data)
-  if (found) throw new HttpError(400, secretMessage(found))
+  if (req.screen) req.warning = await req.screen(data)
   return data
 }
 
@@ -219,7 +219,7 @@ const FEED_PREFIX = 'feed_'
 
 const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
-const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
+const AGENT_ROUTES = new Set(['GET /v1/repos', 'PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'POST /v1/erase', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // Asking the team for help: these refuse every other sign-in.
@@ -521,6 +521,21 @@ export function teamServer({
     return answer
   }
   const cannotSave = () => `Your sign-in can only read: ${teamName} does not take anything saved from it.`
+
+  /** What the team does about personal details: warn (the default), block or off. */
+  async function personalMode() {
+    const { rows } = await pool.query("select value from team_settings where key = 'personal_data'")
+    return MODES.has(rows[0]?.value) ? rows[0].value : 'warn'
+  }
+  /** Reads what is about to be kept: a key is always refused; a personal detail as the team chose. */
+  async function screen(data) {
+    const secret = secretIn(data)
+    if (secret) return { refused: secretMessage(secret) }
+    const personal = personalIn(data)
+    if (!personal) return {}
+    const mode = await personalMode()
+    return mode === 'block' ? { refused: personalRefusal(personal) } : mode === 'warn' ? { warning: personalWarning(personal) } : {}
+  }
 
   async function identify(req, address) {
     const raw = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
@@ -843,7 +858,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, ...(who.reader ? { readOnly: true } : {}), team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, ...(who.reader ? { readOnly: true } : {}), team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), personalData: await personalMode(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -908,12 +923,13 @@ export function teamServer({
     // like making someone an admin.
     'POST /v1/settings/review': async (req, _url, who) => {
       if (!who.owner) throw new HttpError(403, "only the team's creator can change who approves lessons")
-      const { reviewBy: value, secondPerson: second } = await body(req)
+      const { reviewBy: value, secondPerson: second, personalData: personal } = await body(req)
       const set = (key, v) => pool.query('insert into team_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, v])
-      if (value === undefined && typeof second !== 'boolean') throw new HttpError(400, 'invalid reviewBy')
+      if (value === undefined && typeof second !== 'boolean' && personal === undefined) throw new HttpError(400, 'invalid reviewBy')
+      if (personal !== undefined) await set('personal_data', oneOf(personal, MODES, 'personalData'))
       if (value !== undefined) await set('review_by', oneOf(value, new Set(['admin', 'members']), 'reviewBy'))
       if (typeof second === 'boolean') await set('second_person', second ? 'on' : 'off')
-      return { ok: true, reviewBy: await reviewBy(), secondPerson: await secondPerson() }
+      return { ok: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), personalData: await personalMode() }
     },
 
     // Members: an admin invites people (each gets a personal token, shown once) and can revoke them.
@@ -1280,7 +1296,7 @@ export function teamServer({
     }
   }
 
-  const handleMcp = mcp({
+  const handleMcp = mcp({ screen,
     pool,
     desk,
     maximums: inForce,
@@ -1419,7 +1435,6 @@ export function teamServer({
         if (who.feed || who.board || who.link) return send(403, { error: 'this sign-in only reads' })
         // Held on to before the tools are listed or run.
         who.reader = await onlyReads(who)
-        req.screen = false
         const asked = await body(req)
         call.tools = []
         const [status, out] = await handleMcp(asked, who, req.headers, { base, ran: call.tools })
@@ -1442,8 +1457,14 @@ export function teamServer({
         who.reader = true
       }
       req.base = base
-      req.screen = !url.pathname.startsWith('/v1/web/passkeys')
-      return send(200, await route(req, url, who))
+      if (!url.pathname.startsWith('/v1/web/passkeys'))
+        req.screen = async (data) => {
+          const { refused, warning } = await screen(data)
+          if (refused) throw new HttpError(400, refused)
+          return warning
+        }
+      const out = await route(req, url, who)
+      return send(200, req.warning && out && !Array.isArray(out) ? { ...out, warning: req.warning } : out)
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.message })
       if (badValue(e)) return send(400, { error: 'invalid value' })

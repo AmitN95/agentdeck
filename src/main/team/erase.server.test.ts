@@ -47,7 +47,7 @@ describe('erasing what should never have been stored', () => {
     // Nor can it be approved back into sessions.
     expect((await send('POST', '/v1/learnings/decide', { id: l.id, action: 'approve' })).status).toBe(409)
     // A backup taken before cannot bring it back.
-    expect((await send('POST', '/v1/learnings', { ...l, replace: true, status: undefined })).body).toEqual({ ok: true, skipped: 'rejected' })
+    expect((await send('POST', '/v1/learnings', { ...l, replace: true, status: undefined })).body).toMatchObject({ ok: true, skipped: 'rejected' })
     expect((await rows('learnings'))[0].text).toMatch(/^Erased by/)
   })
 

@@ -11,7 +11,6 @@ import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, takeLesson, verdict } from './review.mjs'
 import { CONFIDENCE, HELP_JUDGE, HELP_TOOLS_NOTE, HelpError, MAX_NEED, MAX_REPORT } from './help.mjs'
-import { secretIn, secretMessage } from './secrets.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 /** The version without a handshake, where each request says its own. The one in which a tool call can ask the person something. */
@@ -260,7 +259,7 @@ const day = (d) => new Date(d).toISOString().slice(0, 10)
  * was asked at, when the host knows it, and `ran` is filled with the names of the tools that did what was asked, never what was given to them.
  * `whyNot`, `maySee`, `mayClaim`, `acceptedOnly`, `within` and `lessonsFor` say which repositories the team accepts and this person sees (see core.mjs).
  */
-export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, whyNot, maximums, maySee, mayClaim, acceptedOnly, within, lessonsFor, hostMembers = false, ticketsOnly = false }) {
+export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind = 'selfhosted', publicUrl, whyNot, maximums, maySee, mayClaim, acceptedOnly, within, lessonsFor, hostMembers = false, ticketsOnly = false, screen }) {
   // Where the host decides who is in the team, there is nobody to invite or remove here.
   const offered = hostMembers ? TOOLS.filter((t) => t.name !== 'invite_member' && t.name !== 'remove_member') : TOOLS
   // What a sign-in that only reads is offered: nothing that keeps text for the team.
@@ -697,14 +696,15 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         const can = meta[`${META}clientCapabilities`]?.elicitation
         const call = modern ? { form: !!can && (!!can.form || !Object.keys(can).length), state: params.requestState, responses: params.inputResponses } : undefined
         // Before any tool reads them: what an agent writes is kept for the team, and keys are not.
-        const found = secretIn(params.arguments)
-        if (found) return reply({ ...ok(secretMessage(found)), isError: true })
+        const { refused, warning } = await screen(params.arguments)
+        if (refused) return reply({ ...ok(refused), isError: true })
         try {
           // The call made again with the person's answer does only what they answered: the tool does not run twice.
           const again = typeof call?.state === 'string' && PROMPTING.has(params.name) && canPrompt(who, call)
           const result = again ? await helping(() => answered(who, call))({}, who) : await tool(params.arguments ?? {}, who, state.client, headers, state.base, call)
           state.ran.push(params.name)
-          return reply(result)
+          if (!warning || result.isError || !result.content) return reply(result)
+          return reply({ ...result, content: [...result.content, { type: 'text', text: warning }] })
         } catch (e) {
           if (e instanceof ToolError) return reply({ ...ok(e.message), isError: true })
           throw e

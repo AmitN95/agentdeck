@@ -637,7 +637,9 @@ function drawSettings(limitsToo = false) {
   $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change who approves lessons.'
   $('review-by').value = me.reviewBy
   $('second-person').checked = !!me.secondPerson
-  $('review-by').disabled = $('second-person').disabled = !me.owner
+  $('personal-data').value = me.personalData ?? 'warn'
+  $('personal-data').closest('.setting').hidden = !me.personalData
+  $('review-by').disabled = $('second-person').disabled = $('personal-data').disabled = !me.owner
 
   fillLimits(!limitsToo)
   drawServer(!limitsToo)
@@ -1377,6 +1379,7 @@ $('add-repo').addEventListener('submit', async (e) => {
   if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() })) $('repo-pattern').value = ''
 })
 $('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }))
+$('personal-data').addEventListener('change', () => void set('v1/settings/review', { personalData: $('personal-data').value }))
 $('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }))
 $('add-team').addEventListener('submit', async (e) => {
   e.preventDefault()
