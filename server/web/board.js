@@ -843,6 +843,8 @@ async function signInWithPasskey() {
 const ownerToken = () => sessionStorage.getItem('board')
 
 async function enterTeam(slug) {
+  // The name goes into the address: only what the server accepts as one.
+  if (slug && !/^[a-z][a-z0-9-]{1,30}$/.test(slug)) return
   if (slug) {
     const pair = await send(`${ROOT}v1/server/teams/enter`, 'POST', ownerToken(), { slug })
     sessionStorage.setItem(`${slug}:board`, pair.token)
