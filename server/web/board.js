@@ -851,7 +851,7 @@ async function enterTeam(slug) {
     sessionStorage.setItem(`${slug}:refresh`, pair.refreshToken)
     sessionStorage.setItem(`${slug}:kind`, pair.kind)
   }
-  location.assign(`${ROOT}${slug ? `t/${slug}/` : ''}board`)
+  location.assign(`${ROOT}${slug ? `t/${encodeURIComponent(slug)}/` : ''}board`)
 }
 
 /** The team menu, and the server's own page: only for its owner, on a server that holds several teams. */
