@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
+- **AWS and Google Cloud deploys** keep Terraform's state, which holds the admin token and database password, readable only by you.
 - **Git backups** need the backup folder to be the top of its repository. A folder inside another repository now gets dated copies, so lessons are not pushed to that repository's origin.
 - **Knowledge vault:** an agent saves notes for its own project only, a note left in the inbox cannot name its author, and a folder that links out of the vault is ignored.
 - **Fixed:** handing over a Codex session that is waiting for your approval no longer types into the prompt, which could approve the command.

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -76,5 +76,14 @@ describe('a team server’s address', () => {
     expect(clientAddress(req('6.6.6.6, 1.1.1.1, 2.2.2.2'), 2)).toBe('1.1.1.1')
     expect(clientAddress(req('1.1.1.1'), 1)).toBe('1.1.1.1')
     expect(clientAddress(req(), 2)).toBe('10.0.0.1')
+  })
+})
+
+describe('cloud deploys', () => {
+  it.each(['aws', 'gcp'])('%s keeps the Terraform state, with its secrets, to you', (cloud) => {
+    const script = readFileSync(new URL(`../../../deploy/${cloud}/deploy.sh`, import.meta.url), 'utf8')
+    expect(script.indexOf('umask 077')).toBeGreaterThan(-1)
+    expect(script.indexOf('umask 077')).toBeLessThan(script.indexOf('terraform init'))
+    expect(script).toContain('chmod 600 terraform.tfstate')
   })
 })

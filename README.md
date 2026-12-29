@@ -140,6 +140,8 @@ restarts it and checks that it answers. For the cloud deploys, run the deploy sc
 
 Run `server/setup.sh` from a second clone (or for a second team) without touching the first server: `AGENTDECK_PROJECT=other PORT=8788 server/setup.sh`. Without `--lan` the server listens on this computer only, so its invite codes work on this computer; add `--lan` for teammates.
 
+The AWS and Google Cloud scripts keep Terraform's state in `deploy/<cloud>/terraform.tfstate` on the computer that ran them. It holds the admin token and the database password: keep that computer's disk encrypted, never commit or send the file, and keep a copy somewhere safe, or a later run cannot update the same server. On AWS, people reach CloudFront over HTTPS, but CloudFront reaches the load balancer over plain HTTP, because HTTPS there needs a domain and certificate of your own.
+
 Each deploy script checks your tools and sign-in, asks before creating anything, and ends by printing your admin invite code. Running it again updates the same server. Offline? Lessons wait in an outbox and upload when you're back. (Deploy scripts are bash: on Windows run them in WSL or Git Bash.)
 
 ### Connect remote agents over MCP

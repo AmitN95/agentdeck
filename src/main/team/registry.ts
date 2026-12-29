@@ -165,6 +165,8 @@ export class Teams {
     if (id === PERSONAL || !this.teams.has(id)) return
     this.teams.get(id)?.close()
     rmSync(join(this.root, id), { recursive: true, force: true })
+    // The team's lessons, skills and tools as written out for sessions.
+    rmSync(join(this.home, 'context', id), { recursive: true, force: true })
     this.teams.delete(id)
     for (const [repo, t] of Object.entries(this.registry.repoTeams)) if (t === id) delete this.registry.repoTeams[repo]
     this.save()
