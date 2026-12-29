@@ -29,15 +29,21 @@ const SHAPES = [
   // Not a placeholder, and not the throwaway database on this computer.
   [/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/:@]+:(?!\$|<|\{|\*|(?:password|pass|secret|xxx+)@)[^\s/@]+@(?!localhost\b|127\.0\.0\.1\b)/i, 'an address with a password in it']
 ]
-// Also as part of a longer name (CLIENT_SECRET, SECRET_KEY, DB_PASSWORD). A call or a property is code, not a value.
-const ASSIGNED = /(?<![A-Za-z0-9])(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)(?:[_-][A-Za-z0-9]{1,20}){0,3}["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{16,})(?![A-Za-z0-9+/=_-]|\(|\.[A-Za-z_]|\[)/gi
+// Also as part of a longer name (CLIENT_SECRET, SECRET_KEY, DB_PASSWORD). The value is taken whole and what follows it is
+// looked at afterwards: a lookahead here would make the match start again at every name inside a long run, for minutes.
+const ASSIGNED = /(?<![A-Za-z0-9])(?:password|passwd|secret|token|api[_-]?key|private[_-]?key)(?:[_-][A-Za-z0-9]{1,20}){0,3}["']?\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{16,})/gi
+/** A call or a property after it: that was code, not a value. */
+const CODE = /^(?:\(|\[|\.[A-Za-z_])/
 /** An id is not a password, whatever the field is called. */
 const AN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** What in the text looks like a secret ("a GitHub token"), or null. */
 export function findSecret(text) {
   for (const [shape, what] of SHAPES) if (shape.test(text)) return what
-  for (const m of text.matchAll(ASSIGNED)) if (/\d/.test(m[1]) && /[A-Za-z]/.test(m[1]) && !AN_ID.test(m[1])) return 'a password or token'
+  for (const m of text.matchAll(ASSIGNED)) {
+    const end = m.index + m[0].length
+    if (/\d/.test(m[1]) && /[A-Za-z]/.test(m[1]) && !AN_ID.test(m[1]) && !CODE.test(text.slice(end, end + 2))) return 'a password or token'
+  }
   return null
 }
 

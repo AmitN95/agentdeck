@@ -19,8 +19,8 @@ const GITHUB = `ghp_${'a1B2'.repeat(9)}`
 function team() {
   const pool = d1(openD1())
   const server = teamServer({ pool, adminTokens: [OWNER] })
-  const send = async (method: string, path: string, body?: unknown) => {
-    const res = await server.fetch(new Request(`https://team.test${path}`, { method, headers: { authorization: `Bearer ${OWNER}`, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) }), {})
+  const send = async (method: string, path: string, body?: unknown, more: Record<string, string> = {}) => {
+    const res = await server.fetch(new Request(`https://team.test${path}`, { method, headers: { authorization: `Bearer ${OWNER}`, 'content-type': 'application/json', ...more }, ...(body ? { body: JSON.stringify(body) } : {}) }), {})
     return { status: res.status, body: (await res.json()) as any }
   }
   const tool = async (name: string, args: object) => (await send('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body.result
@@ -73,12 +73,15 @@ describe('keys and passwords', () => {
 
   it('reads a large hostile text in a moment', () => {
     const size = 1_000_000
-    for (const piece of ['eyJ-', 'eyJ.', 'sk-', 'a://a:', 'password_', 'secret-a_', 'token=', 'Bearer ', 'rt_', '-----BEGIN ', 'aws_secret_access_key', '0', 'a', '@a.', '+1 ']) {
-      const text = piece.repeat(Math.ceil(size / piece.length))
-      const started = performance.now()
-      findSecret(text)
-      findPersonal(text)
-      expect(performance.now() - started, piece).toBeLessThan(1_500)
+    for (const piece of ['eyJ-', 'eyJ.', 'sk-', 'a://a:', 'password_', 'secret-a_', 'token=', 'Bearer ', 'rt_', '-----BEGIN ', 'aws_secret_access_key', '0', 'a', '@a.', '+1 ', 'api_key=a-', 'token: ', 'secret = "', 'eyJaaaaaaaaaaa.eyJ']) {
+      // And ending in each thing that could make a match fail at the very end and start over.
+      for (const end of ['', '(', '!', '.x']) {
+        const text = piece.repeat(Math.ceil(size / piece.length)) + end
+        const started = performance.now()
+        findSecret(text)
+        findPersonal(text)
+        expect(performance.now() - started, piece + end).toBeLessThan(1_500)
+      }
     }
   })
 
@@ -98,6 +101,8 @@ describe('keys and passwords', () => {
     expect((await send('POST', '/v1/learnings', lesson({ topics: deep }))).body.error).toContain('too deeply')
     expect(await stored('learnings')).toEqual([])
     expect((await tool('start_session', { repo: REPO, title: 'Look' })).isError).toBeFalsy()
+    await send('POST', '/mcp', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'save_lesson', arguments: { repo: REPO, text: 'Run the seed first' } } }, { 'user-agent': GITHUB })
+    expect(JSON.stringify([await stored('learnings'), await stored('decisions'), await stored('presence')])).not.toContain('ghp_')
   })
 
   it('keeps the other sessions on the board when one title holds a key', async () => {

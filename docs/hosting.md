@@ -130,7 +130,7 @@ help and not a guarantee. A git remote's sign-in part is not looked at, as only 
 An admin can erase the words of a lesson or a history entry for good: **Erase text** in the web console or in
 **Tools → Lesson review**, or `POST /v1/erase` with `{ "kind": "lesson" | "history", "id": "…" }`. The lesson stops
 reaching sessions, the history keeps who did what and when, a line says who erased it, and restoring an older backup over
-it does nothing. It does not reach backups, exports or copies already on people's computers; a key that was stored should
+it does nothing. The same words saved again as a new lesson are a new lesson. It does not reach backups, exports or copies already on people's computers; a key that was stored should
 still be revoked.
 
 ## Signing in from a browser

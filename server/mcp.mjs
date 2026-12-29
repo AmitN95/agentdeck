@@ -492,7 +492,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       await pool.query(
         `insert into presence (id, repo, user_name, machine, title, branch, agent, status, updated_at, owner, tickets, reason, model)
          values ($2, $3, $4, $5, $6, $7, $8, $9, ${stamp}, $10, $11, $12, $13)`,
-        [listedFor(mins), id, key, who.name, `remote · ${findSecret(String(client)) ? 'agent' : oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
+        [listedFor(mins), id, key, who.name, `remote · ${oneLine(client)}`, as.title, as.branch, agent, status, who.id ?? 'admin', ticket ? [ticket] : [], why, uses]
       )
       const unseen = a.can_help && !who.reader ? await desk.reportSkills(who, a.can_help, mins) : []
       // What teammates offer here, so the agent can weigh asking without being told that help exists. Tags only.
@@ -699,6 +699,8 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         // Before any tool reads them: what an agent writes is kept for the team, and keys are not.
         const { refused, warning } = await screen(params.arguments)
         if (refused) return reply({ ...ok(refused), isError: true })
+        // What the client calls itself is kept with what it saves, and shown to teammates.
+        if (state.client && findSecret(state.client)) state.client = 'agent'
         try {
           // The call made again with the person's answer does only what they answered: the tool does not run twice.
           const again = typeof call?.state === 'string' && PROMPTING.has(params.name) && canPrompt(who, call)
