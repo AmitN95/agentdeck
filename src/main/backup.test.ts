@@ -85,7 +85,7 @@ function fakeTeams(...list: FakeTeam[]): Teams {
     canReplace: async () => t.replace ?? false,
     restore: async (lessons: Learning[], replace: boolean) => {
       t.restored.push({ lessons, replace })
-      return 0
+      return { refused: 0, queued: 0 }
     },
     decisions: async () => {
       if (t.fail) throw new Error(t.fail)
@@ -264,7 +264,7 @@ describe('importing a backup', () => {
   it('applies each conflict choice: keep, replace, or both under a new id', async () => {
     const mine = team('t1', 'Acme', [lesson('a', 'Use pnpm'), lesson('b', 'Run tests last'), lesson('d', 'Different')], { replace: true })
     const result = await apply(fakeTeams(mine), backupFile(), { old1: 't1' }, { b: 'replace', d: 'both' })
-    expect(result).toEqual({ added: 2, replaced: 1, kept: 0, refused: 0 })
+    expect(result).toEqual({ added: 2, replaced: 1, kept: 0, refused: 0, queued: 0 })
     const [fresh, replaced] = mine.restored
     expect(fresh.replace).toBe(false)
     expect(fresh.lessons.map((l) => l.text)).toEqual(['New lesson', 'Other text'])
@@ -275,7 +275,7 @@ describe('importing a backup', () => {
   it('keeps the current lesson when replacing is not allowed or nothing was chosen', async () => {
     const mine = team('t1', 'Acme', [lesson('b', 'Run tests last'), lesson('d', 'Different')], { replace: false })
     const result = await apply(fakeTeams(mine), backupFile(), { old1: 't1', old2: 'nope' }, { b: 'replace' })
-    expect(result).toEqual({ added: 2, replaced: 0, kept: 2, refused: 0 })
+    expect(result).toEqual({ added: 2, replaced: 0, kept: 2, refused: 0, queued: 0 })
     expect(mine.restored[1]).toEqual({ lessons: [], replace: true })
   })
 })

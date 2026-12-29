@@ -30,6 +30,9 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **Fixed:** a lesson the team server will never take (text that looks like a key, too long) no longer waits to upload
   for ever while the app says it was saved. Saving it shows the server's reason and keeps what you typed. One already
   waiting leaves the queue, and the bell keeps its text, until you discard it, and says why. Importing a backup goes on past it and counts it.
+- **Fixed:** importing a backup no longer stops at a lesson of a repository you have no access to, or at the limits on
+  lessons: the first is counted as refused, and the rest wait and are sent later. A waiting lesson of such a repository
+  leaves the queue, and the bell keeps its text.
 - **Fixed, several teams on one server:** a clean-up that fails for one team is reported to the host's `onError`, not written to the console.
 - The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
 - **Fixed:** a lesson or decision stored under a repository name with capitals is no longer hidden from someone allowed that

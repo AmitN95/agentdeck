@@ -18,6 +18,8 @@ import { Teams } from './registry'
 let server: Server
 let url = ''
 let status = 200
+let room = Infinity
+let paced = 0
 const SAID = 'this looks like a key or a password; take it out and save again'
 let taken: string[] = []
 
@@ -33,6 +35,8 @@ beforeAll(async () => {
       if (u.pathname === '/v1/repos') return reply(200, { rules: [] })
       if (req.method === 'POST' && (u.pathname === '/v1/learnings' || u.pathname === '/v1/decisions')) {
         if (status !== 200) return reply(status, { error: 'not now' })
+        if (body.repo === 'github.com/closed/repo') return reply(403, { error: `you have no access to ${body.repo} in this team; ask one of its admins` })
+        if (room-- <= 0) return (paced++, reply(429, { error: 'you have added too many lessons; try again later' }))
         if (/sk-secret/.test(body.text)) return reply(400, { error: SAID })
         taken.push(body.text)
         return reply(200, { ok: true })
@@ -46,6 +50,8 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((r) => server.close(() => r())))
 beforeEach(() => {
   status = 200
+  room = Infinity
+  paced = 0
   taken = []
 })
 
@@ -110,8 +116,46 @@ describe('a lesson the team will never take', () => {
     const lessons = ['one', 'key sk-secret', 'two'].map((text) => ({ ...input(text), id: crypto.randomUUID(), author: 'dana', createdAt: new Date().toISOString() }))
     writeFileSync(file, writeBackup({ exportedAt: new Date().toISOString(), teams: [{ id: 'a', name: 'Acme', lessons }] } as never))
     const teams = { has: () => true, get: () => t } as unknown as Teams
-    expect(await apply(teams, file, { a: 'x' }, {})).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1 })
+    expect(await apply(teams, file, { a: 'x' }, {})).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0 })
     expect(taken).toEqual(['one', 'two'])
+  })
+
+  const backup = (lessons: { repo: string; text: string }[]) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'adk-refused-file-')), 'b.md')
+    const rows = lessons.map((l) => ({ ...input(l.text), repo: l.repo, id: crypto.randomUUID(), author: 'dana', createdAt: new Date().toISOString() }))
+    writeFileSync(file, writeBackup({ exportedAt: new Date().toISOString(), teams: [{ id: 'a', name: 'Acme', lessons: rows }] } as never))
+    return file
+  }
+  const restoring = (t: Team, file: string) => apply({ has: () => true, get: () => t } as unknown as Teams, file, { a: 'x' }, {})
+
+  it('goes on past a repository the person’s groups leave out', async () => {
+    const t = member()
+    const file = backup([{ repo: REPO, text: 'one' }, { repo: 'github.com/closed/repo', text: 'theirs' }, { repo: REPO, text: 'two' }])
+    expect(await restoring(t, file)).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0 })
+    expect(taken).toEqual(['one', 'two'])
+  })
+
+  it('keeps what an import is too fast for, and sends it later', async () => {
+    const t = member()
+    room = 1
+    const file = backup(['one', 'two', 'three'].map((text) => ({ repo: REPO, text })))
+    expect(await restoring(t, file)).toEqual({ added: 3, replaced: 0, kept: 0, refused: 0, queued: 2 })
+    room = Infinity
+    expect(await t.flush()).toBe(0)
+    expect(taken).toEqual(['one', 'two', 'three'])
+  })
+
+  it('drops a queued lesson for a repository no longer theirs, and tells them', async () => {
+    const t = member()
+    status = 500
+    await t.addLearning({ ...input('theirs'), repo: 'github.com/closed/repo' })
+    await t.record({ ...entry('decided'), repo: 'github.com/closed/repo' })
+    status = 200
+    const told: string[] = []
+    t.onRefused = (_what, text, why) => told.push(`${text}: ${why}`)
+    expect(await t.flush()).toBe(0)
+    expect(told).toEqual(['theirs', 'decided'].map((x) => `${x}: you have no access to github.com/closed/repo in this team; ask one of its admins`))
+    expect(t.status()).toMatchObject({ ok: true, pending: 0 })
   })
 
   it('does not stop the other notes a knowledge vault sends', async () => {

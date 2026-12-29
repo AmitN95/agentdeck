@@ -7,7 +7,7 @@ import { atomicPresence } from '../atomic'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
-import { PRESENCE_TTL_MS, plainly, refusedForGood, type TeamBackend } from './backend'
+import { PRESENCE_TTL_MS, closedRepo, notYourRepo, plainly, refusedForGood, type TeamBackend } from './backend'
 import { CloudBackend } from './cloud'
 import { LocalBackend } from './local'
 import { SelfHostedBackend } from './selfhosted'
@@ -414,7 +414,7 @@ export class Team {
 
   /** Whether this refusal is for good and the person was told, so the entry can stop waiting. */
   private told(e: unknown, what: Parameters<Refused>[0], text: string): boolean {
-    if (!this.onRefused || !refusedForGood(e)) return false
+    if (!this.onRefused || !(refusedForGood(e) || notYourRepo(e))) return false
     this.lastError = undefined
     this.onRefused(what, text, plainly(e).message)
     return true
@@ -606,28 +606,35 @@ export class Team {
     return (await this.info().catch(() => null))?.role === 'admin'
   }
 
-  /** Writes restored lessons as they are (ids, authors and dates kept). Returns how many the team refused for good. */
-  async restore(lessons: Learning[], replace: boolean): Promise<number> {
-    let refused = 0
+  /**
+   * Writes restored lessons as they are (ids, authors and dates kept). Returns how many the team will not take from you,
+   * and how many wait to be sent later.
+   */
+  async restore(lessons: Learning[], replace: boolean): Promise<{ refused: number; queued: number }> {
+    const done = { refused: 0, queued: 0 }
     // A team server holds an admin's restore to no limits when it is told that this is one.
     const restored = this.server() && !replace ? lessons.map((l) => ({ ...l, restore: true })) : lessons
+    let pacedBy = ''
     for (const [i, l] of restored.entries()) {
       try {
+        // Once the server is pacing us the rest would be refused too: they wait without being sent.
+        if (pacedBy) throw Object.assign(new Error(pacedBy), { status: 429 })
         await this.attempt(() => this.backend.addLearning(l, replace))
       } catch (e) {
         // One lesson the team will never take does not stop the others: the backup still has it.
-        if (refusedForGood(e)) {
+        if (refusedForGood(e) || closedRepo(e)) {
           this.lastError = undefined
-          refused++
+          done.refused++
           continue
         }
-        // Anyone else is paced like any other save: the lesson waits here and is sent later, and the restore goes on.
-        // The same for suggestions once too many are waiting: they go when some have been reviewed.
-        if (!PACED.test((e as Error).message) && !/suggested lessons waiting/.test((e as Error).message)) throw e
+        // Anyone else is held to the limits, as for any save: the lesson waits here and is sent later.
+        if ((e as { status?: number }).status !== 429) throw e
+        if (PACED.test((e as Error).message)) pacedBy = (e as Error).message
         this.queue(lessons[i], (e as Error).message)
+        done.queued++
       }
     }
-    return refused
+    return done
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */

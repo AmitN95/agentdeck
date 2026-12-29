@@ -130,9 +130,9 @@ export async function apply(
   file: string,
   mapping: Record<string, string>,
   choices: Record<string, 'keep' | 'replace' | 'both'>
-): Promise<{ added: number; replaced: number; kept: number; refused: number }> {
+): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }> {
   const b = readBackupFile(file)
-  const result = { added: 0, replaced: 0, kept: 0, refused: 0 }
+  const result = { added: 0, replaced: 0, kept: 0, refused: 0, queued: 0 }
   for (const src of b.teams) {
     const to = mapping[src.id]
     if (!to || !teams.has(to)) continue
@@ -151,9 +151,10 @@ export async function apply(
     const notReplaced = await team.restore(replace, true)
     // The history of the lessons restored (and of the project) comes back with them; an entry already there is left alone.
     await team.restoreDecisions((b.decisions ?? []).filter((d) => d.teamId === src.id))
-    result.added += fresh.length - notAdded
-    result.replaced += replace.length - notReplaced
-    result.refused += notAdded + notReplaced
+    result.added += fresh.length - notAdded.refused
+    result.replaced += replace.length - notReplaced.refused
+    result.refused += notAdded.refused + notReplaced.refused
+    result.queued += notAdded.queued + notReplaced.queued
   }
   return result
 }

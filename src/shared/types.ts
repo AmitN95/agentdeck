@@ -897,7 +897,7 @@ export interface Api {
   /** Compares each mapped backup team (backup team id → your team id) with what that team has now. */
   reviewImport(file: string, mapping: Record<string, string>): Promise<ImportReview[]>
   /** Imports: new lessons always; each conflict as decided (keyed by lesson id). */
-  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number }>
+  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }>
   /** Compares the backup's tools with the ones you use now. */
   reviewToolImport(file: string): Promise<ToolImportReview>
   applyToolImport(file: string, choices: Record<string, ToolImportChoice>): Promise<{ added: number; replaced: number; kept: number }>

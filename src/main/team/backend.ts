@@ -93,6 +93,14 @@ export function plainly(e: unknown): Error {
   return error
 }
 
+const forbidden = (e: unknown, words: RegExp) => (e as { status?: number }).status === 403 && words.test((e as Error).message)
+
+/** The person's groups do not include the repository (server/repos.mjs, notYours). */
+export const notYourRepo = (e: unknown) => forbidden(e, /you have no access to /)
+
+/** The team takes nothing about this repository from this person: its admin's list, or the person's groups. */
+export const closedRepo = (e: unknown) => notYourRepo(e) || forbidden(e, /accepts only the repositories/)
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
     throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)
