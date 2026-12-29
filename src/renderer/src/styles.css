@@ -514,7 +514,7 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .check-row input { margin-top: 3px; }
 .team-limits label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .team-limits label input { flex: none; width: 110px; }
-.team-limits button { margin-top: 12px; }
+.team-limits button { margin-top: 12px; align-self: flex-start; width: fit-content; display: block; }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */
 input[type='checkbox']:not(.switch), input[type='radio'] { width: 16px; height: 16px; flex: none; padding: 0; box-shadow: none; accent-color: var(--accent); }
 .check-row { align-items: flex-start; gap: 10px; }

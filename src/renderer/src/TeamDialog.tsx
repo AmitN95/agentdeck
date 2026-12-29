@@ -964,7 +964,9 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
   const days = form.historyDays === '' ? null : Number(form.historyDays)
   if (days !== now.historyDays) change.historyDays = days
   const kept = [now.historyDays, now.hostHistoryDays].filter((d): d is number => !!d)
-  const deletes = !!change.historyDays && (!kept.length || change.historyDays < Math.min(...kept))
+  // No warning for a number that cannot be saved.
+  const allowed = (d: number) => Number.isInteger(d) && d >= now.minHistoryDays && d <= (now.hostHistoryDays ?? 36_500)
+  const deletes = !!change.historyDays && allowed(change.historyDays) && (!kept.length || change.historyDays < Math.min(...kept))
   const edit = (name: keyof typeof form, value: string) => {
     setSaved(false)
     setError('')
@@ -997,10 +999,10 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
       ))}
       <label>
         Days of activity history to keep{' '}
-        <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? undefined} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
+        <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
       </label>
       <p className="muted">
-        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Empty keeps everything.'} Lessons and the decision history are always kept.
+        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'All means nothing is deleted.'} Lessons and the decision history are always kept.
         {owner ? '' : ' Only the team’s creator can change the days.'}
       </p>
       {deletes && <p className="error">Activity older than {change.historyDays} days will be deleted within an hour. This cannot be undone.</p>}

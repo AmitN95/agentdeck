@@ -283,6 +283,16 @@ describe('Team screen: repositories and remote agents', () => {
     expect(await screen.findByText(/must be a whole number/)).toBeTruthy()
   })
 
+  it('shows All for an empty history box, and warns only about a number that can be saved', async () => {
+    withLimits(true, { teamLimits: vi.fn(() => Promise.resolve(limits)) })
+    const days = (await screen.findByLabelText('Days of activity history to keep')) as HTMLInputElement
+    expect(days.placeholder).toBe('All')
+    await userEvent.type(days, '5')
+    expect(screen.queryByText(/will be deleted/)).toBeNull()
+    await userEvent.type(days, '0')
+    expect(screen.getByText(/older than 50 days will be deleted/)).toBeTruthy()
+  })
+
   it('says why the limits could not be read', async () => {
     withLimits(true, { teamLimits: vi.fn(() => Promise.reject(new Error('cannot reach the server'))) })
     expect(await screen.findByText(/cannot reach the server/)).toBeTruthy()
