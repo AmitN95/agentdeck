@@ -575,6 +575,21 @@ describe('the Settings tab', () => {
     expect(all('#savers input')[1]).toBe(box)
   })
 
+  it('follows a limit somebody else changed, so saving does not undo it', async () => {
+    await signIn(creator)
+    await show()
+    enter('lessonsPerMinute', '10')
+    server.more['v1/settings/limits'] = { ...LIMITS, limits: { ...LIMITS.limits, lessonsPerDay: 500 }, historyDays: 60 }
+    all('#savers input')[1].click()
+    await settle()
+    await settle()
+    expect(field('lessonsPerDay').value).toBe('500')
+    expect(field('historyDays').value).toBe('60')
+    expect(field('lessonsPerMinute').value).toBe('10')
+    await fire('limits', 'submit')
+    expect(posted().at(-1)).toEqual(['v1/settings/limits', { lessonsPerMinute: 10 }])
+  })
+
   it('does not show a change made offline as saved', async () => {
     await signIn(creator)
     await show()

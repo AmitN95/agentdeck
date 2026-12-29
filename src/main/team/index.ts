@@ -582,7 +582,8 @@ export class Team {
         await this.attempt(() => this.backend.addLearning(l, replace))
       } catch (e) {
         // Anyone else is paced like any other save: the lesson waits here and is sent later, and the restore goes on.
-        if (!PACED.test((e as Error).message)) throw e
+        // The same for suggestions once too many are waiting: they go when some have been reviewed.
+        if (!PACED.test((e as Error).message) && !/suggested lessons waiting/.test((e as Error).message)) throw e
         this.queue(lessons[i], (e as Error).message)
       }
     }

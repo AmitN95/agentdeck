@@ -495,19 +495,26 @@ function drawSettings(limitsToo = false) {
   $('second-person').checked = !!me.secondPerson
   $('review-by').disabled = $('second-person').disabled = !me.owner
 
-  if (limitsToo) fillLimits()
-  else limitsChanged()
+  fillLimits(!limitsToo)
   drawSavers()
 }
 
-function fillLimits() {
+/** What each box was last filled with: a box that differs from it was typed in. */
+let filled = {}
+
+/** With `keepTyped`, a box somebody typed in stays, and the others follow what is in force now. */
+function fillLimits(keepTyped) {
   const { limits } = settings
   const form = $('limits').elements
+  const put = (name, value) => {
+    if (!keepTyped || form[name].value === filled[name]) form[name].value = value
+    filled[name] = String(value)
+  }
   for (const name of LIMIT_NAMES) {
-    form[name].value = limits.limits[name]
+    put(name, limits.limits[name])
     form[name].max = limits.maximums[name]
   }
-  form.historyDays.value = limits.historyDays ?? ''
+  put('historyDays', limits.historyDays ?? '')
   form.historyDays.min = limits.minHistoryDays
   form.historyDays.max = limits.hostHistoryDays ?? 36_500
   form.historyDays.placeholder = String(limits.hostHistoryDays ?? 'All')
@@ -542,7 +549,7 @@ function limitsChange() {
   const change = {}
   for (const name of LIMIT_NAMES) if (form[name].value !== String(limits[name])) change[name] = form[name].value === '' ? null : Number(form[name].value)
   const days = form.historyDays.value === '' ? null : Number(form.historyDays.value)
-  if (days !== historyDays) change.historyDays = days
+  if (me.owner && days !== historyDays) change.historyDays = days
   return change
 }
 

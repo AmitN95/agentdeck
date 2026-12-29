@@ -16,6 +16,7 @@ let rejectAll = false
 /** How many more lessons the server takes before it asks to slow down. */
 let room = Infinity
 let paced = 0
+let refusal = 'more than 30 lessons in a minute; try again in a minute'
 let settings: unknown
 let lessons: Learning[] = []
 let presence: Array<Record<string, unknown>> = []
@@ -35,7 +36,7 @@ beforeAll(async () => {
       if (u.pathname === '/v1/whoami') return reply(200, { ok: true, role: 'member', owner: false, name: 'Dana', team: 'Acme' })
       if (u.pathname === '/v1/learnings' && req.method === 'POST') {
         if (body.repo === 'github.com/other/repo') return reply(403, { error: 'this team accepts only the repositories its admin listed' })
-        if (room-- <= 0) return paced++, reply(429, { error: 'more than 30 lessons in a minute; try again in a minute' })
+        if (room-- <= 0) return paced++, reply(429, { error: refusal })
         if (!lessons.some((l) => l.id === body.id)) lessons.push(body)
         return reply(200, { ok: true })
       }
@@ -60,6 +61,7 @@ beforeEach(() => {
   rejectAll = false
   room = Infinity
   paced = 0
+  refusal = 'more than 30 lessons in a minute; try again in a minute'
   lessons = []
   presence = []
   hits = 0
@@ -133,6 +135,15 @@ describe('a team server that goes offline', () => {
     expect(await t.flush()).toBe(0)
     up = false
     await expect(t.restore([lessonOf('four')], false)).rejects.toThrow()
+  })
+
+  it('finishes a restore when too many suggestions are waiting', async () => {
+    const t = member()
+    const lessonOf = (text: string): Learning => ({ id: text, repo: REPO, text, author: 'dana', session: 's', agent: 'claude', createdAt: new Date().toISOString() })
+    refusal = 'you have 200 suggested lessons waiting; some need to be reviewed first'
+    room = 1
+    await t.restore(['one', 'two', 'three'].map(lessonOf), false)
+    expect(t.status().pending).toBe(2)
   })
 
   it('keeps what is still unreachable in the outbox across a restart', async () => {
