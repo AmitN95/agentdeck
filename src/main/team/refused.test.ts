@@ -142,6 +142,19 @@ describe('a lesson the team will never take', () => {
     expect(told).toEqual(['Acme: x', 'Personal: y'])
   })
 
+  it('never drops a notice that holds a refused text, for newer ones or Clear all', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'adk-refused-keep-')), 'n.json')
+    const inbox = new Inbox(file)
+    inbox.add(refusedNote('Acme', 'lesson', 'the only copy', 'why'))
+    for (let i = 0; i < 120; i++) inbox.add({ kind: 'done', title: 't', body: 'b', command: { type: 'open-session', id: `${i}` } })
+    expect(inbox.list()).toHaveLength(101)
+    expect(new Inbox(file).list().at(-1)!.text).toBe('the only copy')
+    inbox.dismiss()
+    expect(inbox.list().map((n) => n.text)).toEqual(['the only copy'])
+    inbox.dismiss(inbox.list()[0].id)
+    expect(inbox.list()).toEqual([])
+  })
+
   it('keeps each refused text in its own notice', () => {
     const inbox = new Inbox(join(mkdtempSync(join(tmpdir(), 'adk-refused-inbox-')), 'n.json'))
     inbox.add(refusedNote('Acme', 'lesson', 'first', 'why'))

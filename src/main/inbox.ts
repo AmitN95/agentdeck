@@ -5,6 +5,12 @@ import type { AppCommand, Notice, NoticeKind } from '../shared/types'
 
 const KEEP = 100
 
+/** The newest KEEP, and every notice that holds a text: it is the only copy, so only the person discards it. */
+const kept = (items: Notice[]) => {
+  let n = 0
+  return items.filter((i) => i.text || ++n <= KEEP)
+}
+
 /** What the two commands are about: a newer notice about the same thing replaces the older one. */
 const about = (kind: NoticeKind, c: AppCommand) => `${kind}:${c.type}:${'id' in c ? c.id : 'key' in c ? c.key : ''}`
 
@@ -21,7 +27,7 @@ export class Inbox {
   ) {
     try {
       const saved = JSON.parse(readFileSync(file, 'utf8')) as Notice[]
-      this.items = Array.isArray(saved) ? saved.filter((n) => n?.id && n.command?.type).slice(0, KEEP) : []
+      this.items = Array.isArray(saved) ? kept(saved.filter((n) => n?.id && n.command?.type)) : []
     } catch {
       this.items = []
     }
@@ -44,13 +50,13 @@ export class Inbox {
     this.save(this.items.map((n) => (!id || n.id === id ? { ...n, read: true } : n)))
   }
 
-  /** Removes one, or all. */
+  /** Removes one, or all but those holding a text, which go one at a time. */
   dismiss(id?: string): void {
-    this.save(id ? this.items.filter((n) => n.id !== id) : [])
+    this.save(this.items.filter((n) => (id ? n.id !== id : !!n.text)))
   }
 
   private save(items: Notice[]): void {
-    this.items = items.slice(0, KEEP)
+    this.items = kept(items)
     try {
       mkdirSync(dirname(this.file), { recursive: true })
       writeFileSync(this.file, JSON.stringify(this.items), { mode: 0o600 })
