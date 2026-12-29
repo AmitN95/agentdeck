@@ -299,3 +299,16 @@ button.primary:hover { background: #0058b0; }
 .panel.start p { margin: 8px auto 16px; max-width: 46ch; }
 .tell { display: flex; flex-direction: column; gap: 4px; }
 .offer > button { align-self: flex-start; }
+
+#help-mine { grid-template-columns: 1.4fr 1fr 1fr; grid-auto-flow: row; }
+#help-mine.none { grid-template-columns: none; }
+.offer-head > button { margin-inline-start: auto; }
+.ticket .chips.quiet { opacity: 0.75; }
+.ticket .row select { width: auto; }
+@media (max-width: 900px) { #help-mine { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .nav { flex-wrap: nowrap; overflow-x: auto; }
+  .nav .repo { flex: none; }
+  .nav .group-title { display: none; }
+  #help-mine .column { border: 0; background: none; padding: 0; }
+}

@@ -110,7 +110,8 @@ What to expect:
 - **Before you approve,** your agent sees who asks and which capability, not the text. Tick *My agent may read a request
   before I approve it* if you want it to rate its confidence on the text; it is then exposed to what a teammate wrote
   before you have read it.
-- **Cancel** or **Decline** any time before a report is sent. Switching helping off declines everything waiting on you.
+- **Cancel** or **Decline** any time before a report is sent. While you are not offering help to someone, what they asked of you shows as unavailable and comes back if you offer again, though
+  work you had approved needs your approval again.
 - **Limits:** 10 open requests and 30 a day a person, 5 helpers a request. Confidence belongs to one request and goes
   with it: nothing is scored or ranked.
 - **Cost:** approved work runs on the helper's own account. The server cannot cap what their agent spends.

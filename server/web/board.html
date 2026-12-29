@@ -87,6 +87,7 @@
 
       <section id="view-help" class="stack" hidden>
         <div class="panel help-bar"><span id="help-status"></span><button type="button" id="help-change">Change</button></div>
+        <div id="help-new" class="panel" hidden></div>
         <div id="help-mine" class="columns"></div>
       </section>
 
@@ -110,7 +111,7 @@
           <fieldset id="help-askers" class="chips" aria-label="People who can ask you" hidden></fieldset>
           <label class="setting check"><input id="help-reads" type="checkbox"><span>Let my agent read a request before I approve it<small class="muted">So it can say how confident it is.</small></span></label>
           <label class="setting check"><input id="help-prompts" type="checkbox"><span>Ask me to approve inside my assistant’s app<small class="muted">Anything that can read that app’s sign-in could answer for me.</small></span></label>
-          <div class="save"><button type="submit" class="primary">Save</button><span id="help-saved" class="muted" role="status"></span></div>
+          <div class="save"><span id="help-saved" class="muted" role="status"></span></div>
         </form>
  <section id="notify-panel" class="panel">
           <h2>Notifications in Claude Code</h2>

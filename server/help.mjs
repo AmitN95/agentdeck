@@ -323,12 +323,21 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
       const base = { id: r.id, repo: r.repo, tags: r.tags, expiresAt: r.expires_at.toISOString() }
       if (r.from_id === id) {
         if (!(await maySee(r.repo, who))) continue
+        const shown = []
+        for (const o of theirs) {
+          const gone = o.state !== 'sent' && o.state !== 'declined' && !(await eligible(r, team.get(o.member)))
+          shown.push({ member_id: o.member, name: o.name, state: gone ? 'unavailable' : o.state === 'drafted' ? 'approved' : o.state, ...(o.confidence ? { confidence: o.confidence } : {}), ...(o.state === 'sent' ? { report: o.report } : {}) })
+        }
+        // Said only when there is no one left to ask, not when the first of several says no.
+        const out = new Set(shown.filter((o) => o.state === 'declined' || o.state === 'unavailable').map((o) => o.member_id))
+        const nobody = r.state === 'open' && !!shown.length && out.size === shown.length && (await helpers(who, { repo: r.repo, tags: r.tags })).every((x) => out.has(x.member_id))
         asked.push({
           ...base,
+          nobody,
           need: r.need,
           hash: textHash(r.need),
           state: r.state,
-          offers: theirs.map((o) => ({ member_id: o.member, name: o.name, state: o.state === 'drafted' ? 'approved' : o.state, ...(o.confidence ? { confidence: o.confidence } : {}), ...(o.state === 'sent' ? { report: o.report } : {}) }))
+          offers: shown
         })
         continue
       }
@@ -362,13 +371,16 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   // What only a person does.
 
-  async function withdrawUnfit(who) {
+  /**
+   * An approval does not outlive the offer behind it: what you approved and no longer qualify for has to be approved
+   * again if you come back to it. Nothing else is written, so an offer or a draft is never lost to a half-made setting.
+   */
+  async function unapprove(who) {
     const id = me(who)
-    const { rows } = await pool.query(`select r.* from help_requests r join help_offers o on o.request_id = r.id where o.member = $1 and o.state not in ('sent', 'declined') and r.expires_at > now() limit 200`, [id])
+    const { rows } = await pool.query(`select r.* from help_requests r join help_offers o on o.request_id = r.id where o.member = $1 and o.state = 'approved' and r.expires_at > now() limit 200`, [id])
     const person = (await people()).get(id)
     for (const r of rows) {
-      if (await eligible(r, person)) continue
-      await pool.query(`update help_offers set state = 'declined', report = null, updated_at = now() where request_id = $1 and member = $2 and state <> 'sent'`, [r.id, id])
+      if (!(await eligible(r, person))) await pool.query(`update help_offers set state = 'chosen', updated_at = now() where request_id = $1 and member = $2 and state = 'approved'`, [r.id, id])
     }
   }
 
@@ -382,7 +394,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
        on conflict (member) do update set tags = excluded.tags, askers = excluded.askers, reads = excluded.reads, prompts = excluded.prompts`,
       [id, stored(capabilities), askers && stored(askers), input?.reads === true, input?.prompts === true]
     )
-    await withdrawUnfit(who)
+    await unapprove(who)
     // Prompts switched off also ends the ones already asked.
     if (input?.prompts !== true) await pool.query('delete from help_prompts where member = $1', [id])
     return { ok: true }
@@ -409,7 +421,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     if (!['offered', 'never', 'new'].includes(state)) refuse(400, 'offered, never or new')
     const { rowCount } = await pool.query('update help_reported set state = $3 where member = $1 and tag = $2', [me(who), String(tag), state])
     if (!rowCount) refuse(404, 'your agent has not reported that')
-    if (state !== 'offered') await withdrawUnfit(who)
+    if (state !== 'offered') await unapprove(who)
     return { ok: true }
   }
 
@@ -420,8 +432,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const mine = (r) => {
       if (r.state === 'waiting') return 'approve-request'
       if (r.offers.some((o) => o.state === 'sent')) return 'report'
-      if (r.state === 'open' && r.offers.length && r.offers.every((o) => o.state === 'declined')) return 'nobody'
-      return r.state === 'open' && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined') ? 'choose' : null
+      if (r.nobody) return 'nobody'
+      return r.state === 'open' && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined' || o.state === 'unavailable') ? 'choose' : null
     }
     // A second offer or report, or a redrafted one, is news again.
     const notice = (r, what) => ({ id: r.id, what, repo: r.repo, v: textHash(JSON.stringify([r.state, r.offers?.map((o) => [o.member_id, o.state]), r.reportHash])).slice(0, 16) })
@@ -553,6 +565,8 @@ export function helpRoutes({ desk, body, HttpError }) {
       return { ...inbox, settings, reported, notify: await desk.notifying(who), teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
     }),
     'POST /v1/help/settings': person((who, b) => desk.saveSettings(who, b)),
+    // A person offers for themselves, as their agent can.
+    'POST /v1/help/offer': person((who, b) => desk.offer(who, b.id, b.confidence)),
     // The asker picks a helper themselves, as their agent can.
     'POST /v1/help/choose': person((who, b) => desk.choose(who, b.id, b.member)),
     'POST /v1/help/skill': person((who, b) => desk.decideSkill(who, b.tag, b.state)),

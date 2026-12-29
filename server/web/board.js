@@ -156,6 +156,8 @@ async function signIn(given) {
 
 function showSignIn(message) {
   clearInterval(timer)
+  badge(0)
+  if (location.hash && !location.hash.startsWith('#code=')) history.replaceState(null, '', location.pathname)
   token = null
   data = null
   drawn = ''
@@ -314,7 +316,7 @@ function drawOverview() {
   const counted = (t, column) => t.tickets.filter((x) => x.column === column).length
   $('team-cards').replaceChildren(
     ...teams.map((t) => {
-      const b = el('button', 'tile team-tile', el('strong', '', t.name), el('small', '', `${counted(t, 'waiting')} need a person · ${counted(t, 'working')} working · ${counted(t, 'review')} in review`))
+      const b = el('button', 'tile team-tile', el('strong', '', t.name), el('small', '', `${counted(t, 'waiting')} ${counted(t, 'waiting') === 1 ? 'needs' : 'need'} a person · ${counted(t, 'working')} working · ${counted(t, 'review')} in review`))
       b.type = 'button'
       b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
       return b
@@ -875,8 +877,9 @@ function helpCard({ who, name = who, says, status: [tone, status], r, text, full
   const days = Math.ceil((new Date(r.expiresAt) - Date.now()) / 86_400_000)
   const due = days <= 0 ? 'Expired' : days === 1 ? 'Expires today' : `Expires in ${days} days`
   const head = el('div', 'ticket-head', el('span', avatarClass(who), initials(who)), el('span', 'ticket-who', el('strong', '', name), el('small', '', says)), el('time', '', due))
-  const chips = el('span', 'chips', chip(tone, '', status), ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
-  return el('article', `panel ticket ${tone}`, head, text && words(text, full, r.id), chips, ...body.filter(Boolean))
+  const state = el('span', 'chips', chip(tone, '', status))
+  const chips = el('span', 'chips quiet', ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
+  return el('article', `panel ticket ${tone}`, head, state, text && words(text, full, r.id), chips, ...body.filter(Boolean))
 }
 
 /** Which long texts the person opened, so a refresh does not fold them again. */
@@ -909,6 +912,18 @@ function tell(text) {
 
 const note = (text) => el('p', 'muted', text)
 
+/** Offering yourself: only a name and how sure you are reach the asker. */
+function offering(r) {
+  const sure = el('select', '', ...['high', 'medium', 'low'].map((v) => {
+    const option = el('option', '', `${v} confidence`)
+    option.value = v
+    return option
+  }))
+  sure.value = 'medium'
+  sure.setAttribute('aria-label', 'How sure are you')
+  return el('div', 'row', action('Offer to help', 'primary', () => helpDo('offer', { id: r.id, confidence: sure.value })), sure)
+}
+
 function toHelpCard(r) {
   const stop = () => helpDo('cancel', { id: r.id })
   // A written report is lost by declining, so that asks twice.
@@ -924,12 +939,12 @@ function toHelpCard(r) {
     approved: [['green', 'Approved'], tell(`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`)],
     sent: [['violet', 'Report sent'], null],
     offered: [['blue', 'You offered'], note(`Waiting for ${r.from} to choose.`)],
-    open: [['blue', 'Open'], tell(`Offer to help ${r.from} with request ${r.id}.`)]
+    open: [['blue', 'Open'], offering(r)]
   }[r.state] ?? [['blue', 'Open'], null]
   return card('asks the team', status, r.need, false, next, r.state !== 'sent' && el('div', 'row', decline))
 }
 
-const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'] }
+const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'], unavailable: ['gray', 'no longer available'] }
 
 function askedCard(r) {
   const offers = r.offers.map((o) =>
@@ -938,18 +953,19 @@ function askedCard(r) {
       r.state === 'open' && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
       o.report && words(o.report, false, r.id)))
   const answered = r.offers.some((o) => o.state === 'sent')
-  const cancel = r.state !== 'closed' && !answered && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
+  // Once answered there is still something to cancel while another chosen helper has not reported.
+  const cancel = r.state !== 'closed' && (!answered || r.offers.some((o) => o.state === 'chosen' || o.state === 'approved')) && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
   const card = (says, status, full, ...body) => helpCard({ who: me?.name ?? 'You', name: 'You', says, status, r, text: r.need, full }, ...body)
   if (r.state === 'waiting')
     return card('Your agent wants to ask the team', ['amber', 'Needs your approval'], true, note('Teammates with these skills see this text once you approve it.'),
       el('div', 'row', action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
-  const live = r.offers.filter((o) => o.state !== 'declined').length
-  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : answered ? ['violet', 'Answered'] : pickable(r) ? ['amber', 'Pick a helper'] : live ? ['green', 'Working'] : r.offers.length ? ['gray', 'Everyone declined'] : ['blue', 'Waiting for offers']
+  const live = r.offers.filter((o) => o.state !== 'declined' && o.state !== 'unavailable').length
+  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : answered ? ['violet', 'Answered'] : pickable(r) ? ['amber', 'Pick a helper'] : live ? ['green', 'Working'] : r.nobody ? ['gray', 'Nobody can help'] : ['blue', 'Waiting for offers']
   return card('Your request', status, false, ...offers, cancel && el('div', 'row', cancel))
 }
 
 /** Offers came in and nobody is chosen yet. */
-const pickable = (r) => r.state === 'open' && !!r.offers && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined')
+const pickable = (r) => r.state === 'open' && !!r.offers && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined' || o.state === 'unavailable')
 
 /** The count beside Help in the menu and in the tab's title. */
 const PAGE_TITLE = document.title
@@ -962,11 +978,15 @@ function drawHelp() {
   const changed = !!helpDrawn
   helpDrawn = JSON.stringify(help)
   // What waits for you comes first.
-  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted' || pickable(r)
+  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted' || pickable(r) || (!!r.from && (r.state === 'open' || r.state === 'approved'))
   const done = (r) => r.state === 'closed' || r.state === 'sent' || r.offers?.some((o) => o.state === 'sent')
   const group = (r) => (waits(r) ? 'Needs you' : done(r) ? 'Done' : 'In progress')
   const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
   badge(cards.filter((c) => c[0] === 'Needs you').length)
+  const fresh = (help.reported ?? []).filter((r) => r.state === 'new')
+  $('help-new').hidden = !fresh.length
+  $('help-new').replaceChildren(
+    ...fresh.map((r) => el('div', 'skill', el('span', '', 'Your agent can also help with ', el('strong', '', r.tag)), el('div', 'row', action('Offer', 'primary', () => helpDo('skill', { tag: r.tag, state: 'offered' })), action('Hide', '', () => helpDo('skill', { tag: r.tag, state: 'never' }))))))
   const start = el('button', 'primary', 'Choose what you help with')
   start.type = 'button'
   start.addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
@@ -1081,7 +1101,7 @@ async function loadTeams() {
       sessionStorage.setItem('teams', JSON.stringify(list))
     }
   } else if (SLUG && me.owner) list = JSON.parse(sessionStorage.getItem('teams') || 'null')
-  document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = SLUG !== '' || !list
+  document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = !list
   $('team-switch').hidden = !list || list.length < 2
   $('team-switch').replaceChildren(
     ...(list ?? []).map((t) => {
@@ -1216,7 +1236,8 @@ async function goWhereAsked() {
   const at = asked
   asked = ''
   if (at.startsWith('ticket=')) {
-    const t = data.tickets.find((x) => x.ticket === decodeURIComponent(at.slice(7)))
+    // The address is anyone's to write: compared encoded, so a broken one simply matches nothing.
+    const t = data.tickets.find((x) => encodeURIComponent(x.ticket) === at.slice(7))
     if (t) await openSheet(t)
   } else if (at && at !== 'board' && document.querySelector(`[data-view="${CSS.escape(at)}"]:not([hidden])`)) await show(at)
 }
@@ -1293,6 +1314,7 @@ $('help-add').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return
   e.preventDefault()
   addCapability()
+  autosave()
 })
 for (const id of ['help-everyone', 'help-some']) $(id).addEventListener('change', () => ($('help-askers').hidden = !$('help-some').checked))
 $('help-settings').addEventListener('submit', (e) => {
@@ -1387,7 +1409,13 @@ $('theme').addEventListener('click', () => {
   localStorage.setItem('theme', theme)
   applyTheme(theme)
 })
-for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => data && show(b.dataset.view).catch((e) => fail(e.message)))
+for (const b of document.querySelectorAll('[data-view]'))
+  b.addEventListener('click', () => {
+    if (!data) return
+    // Those two are the server's: from another team's page they are on the first one.
+    if (SLUG && (b.dataset.view === 'teams' || b.dataset.view === 'server')) return location.assign(`${ROOT}board#${b.dataset.view}`)
+    void show(b.dataset.view).catch((e) => fail(e.message))
+  })
 $('mine').addEventListener('click', () => data && ((mine = !mine), draw()))
 $('search').addEventListener('input', () => data && ((view = view === 'lessons' ? 'lessons' : 'board'), draw()))
 $('close').addEventListener('click', () => $('sheet').close())

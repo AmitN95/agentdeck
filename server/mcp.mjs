@@ -314,7 +314,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
     report: (p) => `Your agent wrote this report to ${oneLine(p.from)}. Accept: it is sent. Decline: it stays on the team’s web page.`
   }
   /** Every line marked as quoted, so nothing in it passes for the question; long runs of blank lines are one. */
-  const marked = (text) => text.replace(/\n{3,}/g, '\n\n').split('\n').map((l) => `> ${l}`).join('\n')
+  const marked = (text) => text.replace(/[^\S\n]{8,}/g, '    ').replace(/\n{3,}/g, '\n\n').split('\n').map((l) => `> ${l}`).join('\n')
   /** A text of more lines than this is read on the web page, where none of it can be scrolled out of sight. */
   const PROMPT_LINES = 40
   /** The result that makes the app ask, or null where it is not to. */

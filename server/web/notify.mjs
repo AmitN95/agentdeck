@@ -30,8 +30,10 @@ const STEPS = {
 /** Steps that touch a project: taken only in a session opened on it. Elsewhere, the person is just told. */
 const ON_PROJECT = ['do', 'choose', 'report']
 const ELSEWHERE = 'Something in team help waits for a session on another project. Do not call any help tool here: tell your person to open the Help page, which names the project.'
-/** A step nobody took is said again after this long. */
+/** A step that waits on this side and was not taken is said again after this long, and only this many times. */
 const AGAIN = 30 * 60_000
+const REPEATED = ['approve-request', 'choose', 'approve-work', 'do', 'approve-report']
+const TIMES = 3
 
 export const places = (home = homedir()) => ({
   dir: join(home, '.agentdeck-notify'),
@@ -74,15 +76,16 @@ function read(file) {
   }
 }
 
-/** Takes a step for this session, unless another took it a short while ago. */
-function claim(mark, again) {
+/** Takes a step for this session, unless another took it a short while ago or it has been said often enough. */
+function claim(mark, again, times = 1) {
   try {
-    writeFileSync(mark, '', { flag: 'wx' })
+    writeFileSync(mark, '1', { flag: 'wx' })
     return true
   } catch {
     try {
-      if (Date.now() - statSync(mark).mtimeMs < again) return false
-      writeFileSync(mark, '')
+      const said = Number(readFileSync(mark, 'utf8'))
+      if (said >= times || Date.now() - statSync(mark).mtimeMs < again) return false
+      writeFileSync(mark, String(said + 1))
       return true
     } catch {
       return false
@@ -108,7 +111,7 @@ export async function news({ server, token }, dir, repo = '', get = fetch) {
     // Work runs only in a session on the project it was asked about, so another project's files are not at hand.
     const away = ON_PROJECT.includes(n.what) && n.repo !== repo
     const mark = join(dir, 'seen', createHash('sha256').update(`${server} ${n.id} ${n.what} ${n.v}${away ? ' away' : ''}`).digest('hex'))
-    if (!claim(mark, away ? Infinity : AGAIN)) continue
+    if (!claim(mark, AGAIN, !away && REPEATED.includes(n.what) ? TIMES : 1)) continue
     fresh.push(away ? ELSEWHERE : `AgentDeck team help (request ${n.id}): ${STEPS[n.what]}`)
   }
   if (fresh.length) writeFileSync(log, [...recent, Date.now()].join('\n'), { mode: 0o600 })
@@ -234,7 +237,7 @@ async function wait() {
           if (!e.over) continue
           teams = teams.filter((t) => t !== team)
           // Said once, so a token that ran out is not mistaken for a quiet team.
-          if (claim(join(at.dir, `over-${createHash('sha256').update(team.token).digest('hex').slice(0, 16)}`), Infinity))
+          if (claim(join(at.dir, `over-${createHash('sha256').update(team.token).digest('hex').slice(0, 16)}`), AGAIN))
             fresh.push('AgentDeck team help: a notification token no longer works. Tell your person to get a new one on the team’s web page (My account).')
         }
       }

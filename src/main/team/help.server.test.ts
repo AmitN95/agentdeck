@@ -395,28 +395,33 @@ describe('what the reviews found', () => {
     expect(found.find((h: { name: string }) => h.name === 'Omer')).toMatchObject({ capabilities: ['aws'], online: false })
     const id = await s.ask()
     await s.open(id)
+    expect((await s.noa.post('offer', { id, confidence: 'high' })).status).toBe(200)
+    expect((await s.dana.page()).asked[0].offers).toMatchObject([{ name: 'Noa', state: 'offered', confidence: 'high' }])
     expect((await s.dana.post('choose', { id, member: s.noa.id })).status).toBe(200)
     expect((await s.omer.post('choose', { id, member: s.noa.id })).status).toBe(404)
     expect((await s.send('POST', '/v1/help/choose', { id, member: s.noa.id }, s.dana.agent)).status).toBe(403)
   })
 
-  it('ends an offer its maker no longer qualifies for, and tells the asker when nobody is left', async () => {
+  it('shows an offer as unavailable while its maker does not qualify, and loses nothing', async () => {
     const s = await scene()
     const id = await s.ask()
     await s.open(id)
     await s.dana.post('choose', { id, member: s.noa.id })
     await s.noa.post('settings', { capabilities: ['figma'], askers: [s.omer.id] })
     const offers = (await s.dana.page()).asked[0].offers
-    expect(offers).toMatchObject([{ name: 'Noa', state: 'declined' }])
+    expect(offers).toMatchObject([{ name: 'Noa', state: 'unavailable' }])
     const token = (await s.dana.post('notify', {})).body.token as string
     const notices = (await s.send('GET', '/v1/help/notices', undefined, token)).body.notices
     expect(notices.map((n: { what: string }) => n.what)).toEqual(['nobody'])
+    // Allowed again, the choice is still there.
+    await s.noa.post('settings', { capabilities: ['figma'], askers: null })
+    expect((await s.dana.page()).asked[0].offers).toMatchObject([{ name: 'Noa', state: 'chosen' }])
   })
 
   it('gives one address only so many passkey challenges a minute', async () => {
     const s = await scene()
     let last = 200
-    for (let i = 0; i < 31; i++) last = (await s.send('POST', '/v1/web/passkeys/challenge', {}, '')).status
+    for (let i = 0; i < 301; i++) last = (await s.send('POST', '/v1/web/passkeys/challenge', {}, '')).status
     expect(last).toBe(429)
   })
 })
