@@ -75,6 +75,15 @@ export async function acceptingOllama<T extends { agent?: string }, R>(rows: T[]
   }
 }
 
+/**
+ * Whether the server will never take this content, however often it is sent. A server or Supabase schema that is only out
+ * of date is not that: it takes the same content after its update.
+ */
+export function refusedForGood(e: unknown): boolean {
+  const { status, message } = e as Error & { status?: number }
+  return (status === 400 || status === 413 || status === 422) && !/PGRST20\d|invalid agent|agent_check/.test(message)
+}
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
     throw new Error(`Cannot reach ${new URL(url).host}: ${e.message}`)
@@ -89,7 +98,7 @@ export async function http<T>(url: string, init: RequestInit & { timeoutMs?: num
       /* not JSON */
     }
     const reason = res.status === 401 || (res.status === 403 && !said) ? 'the token was rejected' : (said || text).slice(0, 300)
-    throw new Error(`${new URL(url).host} answered ${res.status}: ${reason}`)
+    throw Object.assign(new Error(`${new URL(url).host} answered ${res.status}: ${reason}`), { status: res.status })
   }
   return (text ? JSON.parse(text) : undefined) as T
 }

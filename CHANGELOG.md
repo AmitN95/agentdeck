@@ -27,6 +27,9 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **Fix:** choosing a different vault folder left out what the previous one had been given.
 - **Fixed:** the web console keeps a separate sign-in for each team on one server, and a new team's address answers only
   once its storage has been checked.
+- **Fixed:** a lesson the team server will never take (text that looks like a key, too long) no longer waits to upload
+  for ever while the app says it was saved. Saving it shows the server's reason and keeps what you typed. One already
+  waiting leaves the queue, and the bell keeps its text and says why. Importing a backup goes on past it and counts it.
 - The README, docs and site say up front that the app is optional: a team server alone works from Claude.
 
 ## 0.17.2

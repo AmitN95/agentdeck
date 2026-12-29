@@ -1164,6 +1164,7 @@ legend .optional { margin-inline-start: 6px; }
 .bell-panel li > div { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bell-panel li strong { font-size: 13px; overflow-wrap: anywhere; }
 .bell-icon { color: var(--muted); }
+.bell-text { display: block; max-height: 110px; overflow-y: auto; margin-top: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 pre.old-version { margin: 4px 0 6px; padding: 8px 10px; max-height: 200px; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: 8px; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Every warning and error message carries the warning triangle, in the message's own color. One rule, so a new message

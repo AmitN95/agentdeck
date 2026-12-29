@@ -1,0 +1,159 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { apply } from '../backup'
+import { Inbox } from '../inbox'
+import { refusedNote } from '../notify'
+import { SessionManager } from '../sessions'
+import { writeBackup } from '../../shared/lessons'
+import { refusedForGood } from './backend'
+import { handle } from './mcp'
+import { Team } from './index'
+import { Teams } from './registry'
+
+// A team server that will not take a lesson that looks like a key, and answers as told otherwise.
+let server: Server
+let url = ''
+let status = 200
+const SAID = 'this looks like a key or a password; take it out and save again'
+let taken: string[] = []
+
+beforeAll(async () => {
+  server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      const reply = (code: number, data: unknown) => (res.writeHead(code, { 'content-type': 'application/json' }), res.end(JSON.stringify(data)))
+      const u = new URL(req.url ?? '/', 'http://x')
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined
+      if (u.pathname === '/v1/whoami') return reply(200, { ok: true, role: 'member', name: 'Dana', team: 'Acme', review: true })
+      if (u.pathname === '/v1/repos') return reply(200, { rules: [] })
+      if (req.method === 'POST' && (u.pathname === '/v1/learnings' || u.pathname === '/v1/decisions')) {
+        if (status !== 200) return reply(status, { error: 'not now' })
+        if (/sk-secret/.test(body.text)) return reply(400, { error: SAID })
+        taken.push(body.text)
+        return reply(200, { ok: true })
+      }
+      reply(200, [])
+    })
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+})
+afterAll(() => new Promise<void>((r) => server.close(() => r())))
+beforeEach(() => {
+  status = 200
+  taken = []
+})
+
+const REPO = 'github.com/acme/app'
+const member = () => {
+  const home = mkdtempSync(join(tmpdir(), 'adk-refused-'))
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url, token: 't' }))
+  return new Team(home)
+}
+const input = (text: string) => ({ repo: REPO, text, session: 's', agent: 'claude' as const })
+const entry = (text: string) => ({ id: crypto.randomUUID(), repo: REPO, kind: 'decision' as const, subject: 's', text, actor: 'dana', by: 'person' as const, at: new Date().toISOString() })
+
+describe('a lesson the team will never take', () => {
+  it('is not queued when a person saves it: they get the server’s words', async () => {
+    const t = member()
+    await expect(t.addLearning(input('key sk-secret'))).rejects.toThrow(SAID)
+    expect(t.status()).toMatchObject({ ok: true, pending: 0 })
+  })
+
+  it('is not queued when an agent suggests it, and the agent is told', async () => {
+    const t = member()
+    await expect(t.suggestLesson(input('key sk-secret'))).rejects.toThrow(SAID)
+    const answer = await handle(t, { session: 's', repo: REPO, agent: 'claude' } as never, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_lesson', arguments: { text: 'key sk-secret' } } })
+    expect(JSON.stringify(answer)).toContain(SAID)
+    expect(t.status().pending).toBe(0)
+  })
+
+  it.each([401, 403, 404, 429, 500])('but a %i answer still queues it', async (code) => {
+    const t = member()
+    status = code
+    await t.addLearning(input('fine'))
+    expect(t.status().pending).toBe(1)
+  })
+
+  it('leaves the queue once refused there, and the person is told which and why', async () => {
+    const t = member()
+    status = 500
+    await t.addLearning(input('key sk-secret'))
+    await t.addLearning(input('a good one'))
+    await t.record(entry('decided sk-secret'))
+    status = 200
+    // Nobody to tell (the hooks' process): nothing is dropped.
+    expect(await t.flush()).toBe(2)
+    const told: string[][] = []
+    t.onRefused = (...about) => told.push(about)
+    expect(await t.flush()).toBe(0)
+    expect(told.map(([what, text, why]) => [what, text, why.includes(SAID)])).toEqual([
+      ['lesson', 'key sk-secret', true],
+      ['history entry', 'decided sk-secret', true]
+    ])
+    expect(taken).toEqual(['a good one'])
+    // A history entry refused at once is told too, and not queued.
+    await t.record(entry('again sk-secret'))
+    expect(told).toHaveLength(3)
+    expect(t.status()).toMatchObject({ ok: true, pending: 0 })
+  })
+
+  it('does not stop the rest of an imported backup, and is counted', async () => {
+    const t = member()
+    const file = join(mkdtempSync(join(tmpdir(), 'adk-refused-file-')), 'b.md')
+    const lessons = ['one', 'key sk-secret', 'two'].map((text) => ({ ...input(text), id: crypto.randomUUID(), author: 'dana', createdAt: new Date().toISOString() }))
+    writeFileSync(file, writeBackup({ exportedAt: new Date().toISOString(), teams: [{ id: 'a', name: 'Acme', lessons }] } as never))
+    const teams = { has: () => true, get: () => t } as unknown as Teams
+    expect(await apply(teams, file, { a: 'x' }, {})).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1 })
+    expect(taken).toEqual(['one', 'two'])
+  })
+
+  it('does not stop the other notes a knowledge vault sends', async () => {
+    const t = member()
+    const told: string[] = []
+    t.onRefused = (_what, text) => told.push(text)
+    const shared: string[] = []
+    const note = (id: string, body: string) => ({ id, project: REPO, title: id, body, agent: '', team: '' })
+    const m = Object.create(SessionManager.prototype) as any
+    Object.assign(m, {
+      knowledge: { pendingShares: () => [note('bad', 'sk-secret'), note('good', 'fine')], pendingLessons: () => [], markShared: (id: string) => shared.push(id) },
+      sessions: [{ repoKey: REPO, repo: '/nowhere', teamId: 'x' }],
+      teams: { get: () => Object.assign(t, { id: 'x' }) },
+      refreshLearnings: vi.fn(async () => '')
+    })
+    await m.shareKnowledge()
+    expect(shared).toEqual(['bad', 'good'])
+    expect(told).toEqual(['bad\nsk-secret'])
+    expect(taken).toEqual(['good\nfine'])
+  })
+
+  it('is told about for every team, ones joined later too', async () => {
+    const teams = new Teams(mkdtempSync(join(tmpdir(), 'adk-refused-teams-')))
+    const told: string[] = []
+    teams.tellRefused((team, _what, text) => told.push(`${team.name}: ${text}`))
+    const added = await teams.add({ backend: 'selfhosted', user: 'dana', url, token: 't', team: 'Acme' })
+    added.onRefused!('lesson', 'x', 'why')
+    teams.get('personal').onRefused!('lesson', 'y', 'why')
+    expect(told).toEqual(['Acme: x', 'Personal: y'])
+  })
+
+  it('keeps each refused text in its own notice', () => {
+    const inbox = new Inbox(join(mkdtempSync(join(tmpdir(), 'adk-refused-inbox-')), 'n.json'))
+    inbox.add(refusedNote('Acme', 'lesson', 'first', 'why'))
+    inbox.add(refusedNote('Acme', 'lesson', 'second', 'why'))
+    expect(inbox.list().map((n) => n.text)).toEqual(['second', 'first'])
+  })
+
+  it('tells a schema that is only out of date from a refusal', () => {
+    const answered = (status: number, message: string) => Object.assign(new Error(message), { status })
+    for (const code of [400, 413, 422]) expect(refusedForGood(answered(code, 'no'))).toBe(true)
+    expect(refusedForGood(answered(400, 'x answered 400: {"code":"PGRST204"}'))).toBe(false)
+    expect(refusedForGood(answered(400, 'x answered 400: invalid agent'))).toBe(false)
+    expect(refusedForGood(new Error('Cannot reach x'))).toBe(false)
+  })
+})

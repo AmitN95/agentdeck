@@ -2,6 +2,7 @@ import { useDialog } from './dialog'
 import { useState } from 'react'
 import { Icon } from './Icon'
 import { backdrop } from './backdrop'
+import { cleanError } from './errors'
 import type { Session } from '../../shared/types'
 
 /** Save learning: one note for every future session on this repository (Electron has no window.prompt). */
@@ -16,7 +17,7 @@ export function LearningDialog({ session, onClose }: { session: Session; onClose
       .addLearning(session.id, text.trim())
       .then(onClose)
       .catch((e: Error) => {
-        setError(e.message)
+        setError(cleanError(e))
         setBusy(false)
       })
   }

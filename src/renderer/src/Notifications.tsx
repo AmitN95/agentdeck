@@ -64,6 +64,8 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
   const label = unread ? `Notifications, ${unread} new` : 'Notifications'
   const act = (n: Notice) => {
     void window.api.noticeRead(n.id)
+    // A refused lesson has nowhere to go to: the button copies it, to change and save again.
+    if (n.text) return void window.api.copy(n.text)
     setOpen(false)
     onOpen(n)
   }
@@ -91,8 +93,9 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
                     <div>
                       <strong>{n.title}</strong>
                       <span className="muted small">{n.body} · {ago(n.at)}</span>
+                      {n.text && <span className="bell-text">{n.text}</span>}
                     </div>
-                    <button type="button" onClick={() => act(n)}>{LOOK[n.kind][1]}</button>
+                    <button type="button" onClick={() => act(n)}>{n.text ? 'Copy' : LOOK[n.kind][1]}</button>
                     <button type="button" className="ghost" aria-label={`Dismiss ${n.title}`} onClick={() => void window.api.noticeDismiss(n.id)}>×</button>
                   </li>
                 ))}

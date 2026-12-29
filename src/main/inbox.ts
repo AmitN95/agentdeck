@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import type { AppCommand, Notice, NoticeKind } from '../shared/types'
@@ -30,11 +31,12 @@ export class Inbox {
     return this.items
   }
 
-  add(note: { kind: NoticeKind; title: string; body: string; command: AppCommand }): void {
-    const id = about(note.kind, note.command)
+  add(note: { kind: NoticeKind; title: string; body: string; text?: string; command: AppCommand }): void {
+    // A notice that carries a text never replaces one with another text: each is the only copy.
+    const id = about(note.kind, note.command) + (note.text ? `:${createHash('sha256').update(note.text).digest('hex')}` : '')
     // Tools and updates have no id of their own: the newest one says it all.
-    const { kind, title, body, command } = note
-    this.save([{ id, kind, title, body, command, at: Date.now(), read: false }, ...this.items.filter((n) => n.id !== id)])
+    const { kind, title, body, text, command } = note
+    this.save([{ id, kind, title, body, ...(text ? { text } : {}), command, at: Date.now(), read: false }, ...this.items.filter((n) => n.id !== id)])
   }
 
   /** Marks one, or all, as seen. */

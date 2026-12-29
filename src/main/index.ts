@@ -49,7 +49,7 @@ import { installMenu } from './menu'
 import { BackupScheduler, readBackupFile, setAgentSource, setProfileSource, setSkillSource, setToolSource, apply as applyImport, collect, count, incomplete, preview, review, snapshot, stamp, writePrivate } from './backup'
 import { writeBackup, type BackupSkill } from '../shared/lessons'
 import { pingText, sendPing } from './ping'
-import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note } from './notify'
+import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note, refusedNote } from './notify'
 import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
 import { saversView, setTeamSaver, syncTeamSavers } from './savers/teams'
@@ -463,6 +463,12 @@ const send = (channel: string, ...args: unknown[]) => {
   if (channel === 'sessions' || channel === 'settings') overviewWin?.webContents.send(channel, ...args)
 }
 const inbox = new Inbox(join(HOME, 'notices.json'), (items) => send('notices', items))
+// A lesson a team will never take leaves its queue: the bell keeps it, even while the app is quitting.
+teams.tellRefused((team, what, text, why) => {
+  const note = refusedNote(team.name, what, text, why)
+  if (quitting) inbox.add(note)
+  else notify(note)
+})
 ipcMain.handle('notices:list', () => inbox.list())
 ipcMain.handle('notices:read', (_e, id?: unknown) => inbox.read(typeof id === 'string' ? id : undefined))
 ipcMain.handle('notices:dismiss', (_e, id?: unknown) => inbox.dismiss(typeof id === 'string' ? id : undefined))

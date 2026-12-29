@@ -7,7 +7,7 @@ import { atomicPresence } from '../atomic'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
-import { PRESENCE_TTL_MS, type TeamBackend } from './backend'
+import { PRESENCE_TTL_MS, refusedForGood, type TeamBackend } from './backend'
 import { CloudBackend } from './cloud'
 import { LocalBackend } from './local'
 import { SelfHostedBackend } from './selfhosted'
@@ -43,7 +43,15 @@ const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 /** A team server's answer when somebody has added lessons faster than it takes them. */
 const PACED = /lessons (in a minute|a day)/
 
+/** Something a team will never take: what it was, its text, and the server's reason. */
+export type Refused = (what: 'lesson' | 'history entry', text: string, why: string) => void
+
 export class Team {
+  /**
+   * Tells the person about a queued lesson or history entry the team refused for good, which then stops waiting. Set by
+   * the app; without it (the MCP server, the hooks) nothing is dropped.
+   */
+  onRefused?: Refused
   config: TeamConfig
   backend: TeamBackend
   readonly machine = process.env.AGENTDECK_MACHINE || hostname()
@@ -355,8 +363,9 @@ export class Team {
     const learning = this.newLearning(input)
     try {
       await this.attempt(() => this.backend.addLearning(learning))
-    } catch {
-      this.queue(learning, this.lastError ?? '')
+    } catch (e) {
+      this.throwRefused(e)
+      this.queue(learning, (e as Error).message)
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('saved', learning, { actor: learning.author, by: 'person' }))
     return learning
@@ -386,10 +395,29 @@ export class Team {
       if (done?.skipped === 'limit') this.queue(learning, OLD_LIMIT)
       else if (done?.skipped) return { skipped: done.skipped }
     } catch (e) {
+      this.throwRefused(e)
       this.queue(learning, (e as Error).message)
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('suggested', learning, { actor: learning.author, by: 'agent' }))
     return { learning }
+  }
+
+  /**
+   * Content refused for good is not queued: whoever is saving it gets the server's words and can change it. The team
+   * itself answered, so it is not shown as unreachable.
+   */
+  private throwRefused(e: unknown): void {
+    if (!refusedForGood(e)) return
+    this.lastError = undefined
+    throw e
+  }
+
+  /** Whether this refusal is for good and the person was told, so the entry can stop waiting. */
+  private told(e: unknown, what: Parameters<Refused>[0], text: string): boolean {
+    if (!this.onRefused || !refusedForGood(e)) return false
+    this.lastError = undefined
+    this.onRefused(what, text, (e as Error).message)
+    return true
   }
 
   private queue(learning: Learning, why: string): void {
@@ -401,7 +429,9 @@ export class Team {
   async record(d: Decision): Promise<void> {
     try {
       await this.attempt(() => this.backend.addDecision(d))
-    } catch {
+    } catch (e) {
+      // Without somebody to tell, it waits: the app's next upload says why it was refused.
+      if (this.told(e, 'history entry', d.text)) return
       this.setDecisionOutbox([...this.decisionOutbox(), d])
     }
   }
@@ -477,7 +507,7 @@ export class Team {
         else done.add(l.id)
       } catch (e) {
         // Refused for good (the team does not accept that repository): retrying would never succeed.
-        if (/accepts only the repositories/.test((e as Error).message)) done.add(l.id)
+        if (/accepts only the repositories/.test((e as Error).message) || this.told(e, 'lesson', l.text)) done.add(l.id)
         else why = (e as Error).message
         // The server is pacing us: the rest would be refused too, so they go on a later pass.
         if (PACED.test((e as Error).message)) break
@@ -494,7 +524,7 @@ export class Team {
         await this.attempt(() => this.backend.addDecision(d))
         sent.add(d.id)
       } catch (e) {
-        if (/accepts only the repositories/.test((e as Error).message)) sent.add(d.id)
+        if (/accepts only the repositories/.test((e as Error).message) || this.told(e, 'history entry', d.text)) sent.add(d.id)
       }
     }
     const queued = this.decisionOutbox()
@@ -573,20 +603,28 @@ export class Team {
     return (await this.info().catch(() => null))?.role === 'admin'
   }
 
-  /** Writes restored lessons as they are (ids, authors and dates kept). */
-  async restore(lessons: Learning[], replace: boolean): Promise<void> {
+  /** Writes restored lessons as they are (ids, authors and dates kept). Returns how many the team refused for good. */
+  async restore(lessons: Learning[], replace: boolean): Promise<number> {
+    let refused = 0
     // A team server holds an admin's restore to no limits when it is told that this is one.
     const restored = this.server() && !replace ? lessons.map((l) => ({ ...l, restore: true })) : lessons
     for (const [i, l] of restored.entries()) {
       try {
         await this.attempt(() => this.backend.addLearning(l, replace))
       } catch (e) {
+        // One lesson the team will never take does not stop the others: the backup still has it.
+        if (refusedForGood(e)) {
+          this.lastError = undefined
+          refused++
+          continue
+        }
         // Anyone else is paced like any other save: the lesson waits here and is sent later, and the restore goes on.
         // The same for suggestions once too many are waiting: they go when some have been reviewed.
         if (!PACED.test((e as Error).message) && !/suggested lessons waiting/.test((e as Error).message)) throw e
         this.queue(lessons[i], (e as Error).message)
       }
     }
+    return refused
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */
