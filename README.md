@@ -5,7 +5,8 @@
 <p align="center">
   <b>Run all your coding agents in one window. Bring your team to the same table.</b><br>
   Claude Code, Codex, Gemini CLI and Atomic Chat and local Ollama models, each on its own git branch.<br>
-  A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.
+  A free desktop app for macOS, Windows and Linux. No account, no telemetry, MIT licensed.<br>
+  <b>You don't have to install it:</b> <a href="#use-it-without-installing-anything">put the team server online and keep working in your own agent</a>.
 </p>
 
 <p align="center">
@@ -58,6 +59,22 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 [All releases and checksums](https://github.com/AmitNakash95/agentdeck/releases). Later versions install from the app: **Settings → Updates → Update and restart**. To check what you downloaded: [verifying a download](docs/RELEASING.md#verifying-a-download).
 
 > **Status: 0.17.2, an early release.** Expect rough edges, and please [open an issue](https://github.com/AmitNakash95/agentdeck/issues). Each release lists SHA-256 checksums and a build provenance attestation.
+
+## Use it without installing anything
+
+The desktop app is optional. Put a team server online once and work in Claude where you already do: in the browser, the
+desktop or phone app, or Claude Code.
+
+| With only a server | Also needs the desktop app |
+|---|---|
+| Read the team's approved lessons and suggest new ones | Run agents side by side, each on its own branch |
+| See who is working on what, and list your own work | The task queue, swarms and work plans |
+| Approve lessons, see the board and invite people, in the web console | Review changes and open pull requests |
+
+1. **Someone puts the server online**, on a public HTTPS address, with one [deploy script](#start-a-team-about-two-minutes). It takes a terminal, or Claude Code to run it for you.
+2. **Each person connects** at `https://your-server/connect`: add the address to Claude and paste an invite code.
+
+[Full guide](docs/connect.md). Other agents that speak MCP can point at `https://your-server/mcp` too; they have not been tried with the browser sign-in, and ChatGPT is not supported yet.
 
 ## What you can do
 
