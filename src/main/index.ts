@@ -1004,6 +1004,7 @@ ipcMain.handle('knowledge:dir', async () => {
 })
 ipcMain.handle('knowledge:sync', async () => {
   await sessions.refreshAllLearnings()
+  await sessions.backfillVault()
   await knowledge.sync()
   await referenceNotes()
   await sessions.refreshDigests()
@@ -1060,7 +1061,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
   if (prev.atomicShare !== next.atomicShare) void shareChats().catch(() => undefined)
-  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
+  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.backfillVault()).then(() => sessions.refreshDigests()), 0)
   if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
   if (prev.autoUpdate !== next.autoUpdate) void updates?.setAuto(next.autoUpdate)

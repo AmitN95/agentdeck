@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The knowledge vault is built from your whole history:** choosing a folder, or **Sync now**, writes every approved
+  lesson and recorded decision of your teams, not only those of repositories with a session open.
+- **Fix:** choosing a different vault folder left out what the previous one had been given.
+- The README, docs and site say up front that the app is optional: a team server alone works from Claude.
+
 ## 0.17.2
 
 - **Fixed, where a service decides which repositories each person sees:** somebody who no longer sees a repository can no longer read or change a work plan they made on it. Lessons given there are not given to them again, nor marked by them. A lesson for several projects names only the ones the reader sees. [docs/hosting.md](docs/hosting.md#who-sees-what)

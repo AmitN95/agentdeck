@@ -262,6 +262,23 @@ export class SessionManager extends EventEmitter {
     await Promise.all([...pairs].map((p) => this.refreshLearnings(...(p.split('\n') as [string, string])).catch(() => '')))
   }
 
+  /**
+   * Everything each team already knows into the vault: every approved lesson and written decision, of every
+   * repository, whether or not a session is open on it. Once each, so running it again adds only what is new.
+   */
+  async backfillVault(): Promise<void> {
+    const k = this.knowledge
+    if (!k?.enabled) return
+    for (const team of this.teams.all()) {
+      try {
+        await k.importLessons(team.name, approvedOnly(await team.learnings('all')))
+        await k.importDecisions(team.name, await team.decisions('all'))
+      } catch {
+        /* this team again at the next sync */
+      }
+    }
+  }
+
   list(): Session[] {
     return this.sessions
   }
