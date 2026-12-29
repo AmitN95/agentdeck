@@ -7,6 +7,7 @@ import { teamsServer } from '../../../server/teams.mjs'
 import { d1 } from '../../../server/d1.mjs'
 // @ts-expect-error: the in-memory D1 the team tests use
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
+import { authenticator, SITE } from './test/authenticator'
 import { join } from './test/join'
 
 const OWNER = 'owner-token-0123456789'
@@ -69,6 +70,35 @@ describe('several teams on one server', () => {
     expect(added.body.teams).toEqual([{ slug: 'platform', name: 'Platform', closed: false, path: 't/platform' }])
     expect((await s.call('/v1/whoami')).body.team).toBe('First')
     expect((await s.call('/t/platform/v1/whoami')).body.team).toBe('Platform')
+  })
+
+  it('leaves the holder of a removed owner passkey no way into any team', async () => {
+    const s = server({ publicUrl: SITE })
+    await s.add('platform')
+    await s.add('mobile')
+    const web = async () => (await s.call('/v1/web/session', '', { code: OWNER })).body.token as string
+    const enter = async (slug: string, from: string) => (await s.call('/v1/server/teams/enter', from, { slug })).body as { token: string; refreshToken: string }
+    const key = authenticator()
+    const owner = await web()
+    const { challenge } = (await s.call('/v1/web/passkeys/options', owner, {})).body
+    expect((await s.call('/v1/web/passkeys', owner, key.create(challenge))).status).toBe(200)
+
+    const inside = await enter('platform', await web())
+    const refused = await s.call('/t/platform/v1/web/passkeys/options', inside.token, {})
+    expect(refused.status).toBe(409)
+    expect(refused.body.error).toContain('first team')
+    await s.call('/v1/server/teams/close', OWNER, { slug: 'mobile', closed: false })
+    const closed = await enter('mobile', await web())
+    await s.call('/v1/server/teams/close', OWNER, { slug: 'mobile', closed: true })
+
+    const id = (await s.call('/v1/web/passkeys', owner)).body[0].id
+    expect((await s.call('/v1/web/passkeys/remove', owner, { id })).status).toBe(200)
+    await s.call('/v1/server/teams/close', OWNER, { slug: 'mobile', closed: false })
+    expect((await s.call('/t/platform/v1/whoami', inside.token)).status).toBe(401)
+    expect((await s.call('/t/platform/v1/session/refresh', '', { refreshToken: inside.refreshToken })).status).toBe(401)
+    expect((await s.call('/t/mobile/v1/whoami', closed.token)).status).toBe(401)
+    // The server's own token still works everywhere.
+    expect((await s.call('/t/platform/v1/whoami')).status).toBe(200)
   })
 
   it('lets only the owner manage teams, and only from the first team', async () => {

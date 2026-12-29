@@ -345,6 +345,8 @@ export function teamServer({
   lessonMaximums: maximumsGiven,
   serverSettings,
   serverAdmin,
+  furtherTeam = false,
+  ownerRemoved,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -527,7 +529,7 @@ export function teamServer({
   }
 
   // Where the host decides who is in the team, it signs its own browsers in.
-  const keys = passkeys({ pool, HttpError, adminHashes })
+  const keys = passkeys({ pool, HttpError, adminHashes, elsewhere: furtherTeam, ownerRemoved })
   const passkeysHere = !hostMembers && Object.hasOwn(pages, '/passkey.js')
   const assistants = (!hostMembers || browserUser) && oauth({ keys: passkeysHere ? keys : null, pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
@@ -1525,6 +1527,9 @@ export function teamServer({
 
     /** This team's board as its owner sees it, for the view over every team (teams.mjs). */
     board: () => routes['GET /v1/board']({ headers: {} }, new URL('http://server/v1/board'), { id: null, role: 'admin', owner: true, name: `${teamName} admin` }),
+
+    /** The server's owner removed a passkey on the first team: what they hold here ends (teams.mjs). */
+    endOwner: () => keys.endOwner(),
 
     /** A web page sign-in for the holder of a server token, on a server that holds several teams (teams.mjs). */
     openWeb: async (adminHash) => ({ ...(await signIns.open({ adminHash, scope: 'web', maxMs: 12 * 3_600_000 })), team: teamName, kind }),

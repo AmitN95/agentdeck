@@ -78,7 +78,8 @@ Sign in to the team's web page with Touch ID, a phone or a security key instead 
 Passkeys need HTTPS or `localhost` (not an IP address such as `127.0.0.1`); a plain-HTTP server on a local network keeps using codes. A passkey belongs to the
 server's address, so add it again if the address changes. Removing one, in the same place, also ends your other browser
 and assistant sign-ins. Removing a member, or using a new code for them, deletes theirs. Teams that sign in with single
-sign-on do not use them.
+sign-on do not use them. On a server with several teams, its owner adds passkeys on the first team's page only and switches
+teams from there; removing one also ends their sign-ins in every team.
 
 ## Ask the team for help
 

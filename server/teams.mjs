@@ -123,7 +123,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
   function instance(slug, name, fresh = false) {
     let made = teams.get(slug)
     if (!made) {
-      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, ...hooks(slug, storage), pool: storage, teamName: name }))
+      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, ...hooks(slug, storage), pool: storage, teamName: name, furtherTeam: true }))
       made.catch(() => teams.delete(slug))
       teams.set(slug, made)
     }
@@ -169,7 +169,12 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
     }
   }
 
-  const first = teamServer({ ...shared, pool, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, serverAdmin })
+  /** Closed teams too: a sign-in there would work again once the team is opened. */
+  async function ownerRemoved() {
+    for (const t of await rows()) await (await instance(t.slug, t.name)).endOwner()
+  }
+
+  const first = teamServer({ ...shared, pool, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, serverAdmin, ownerRemoved })
 
   const noTeam = { status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify({ error: 'no such team' }) }
 

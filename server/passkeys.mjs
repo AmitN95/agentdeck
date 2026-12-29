@@ -16,7 +16,11 @@ const AT = 0x40
 const sha256 = (s) => createHash('sha256').update(s).digest()
 const hex = (s) => sha256(s).toString('hex')
 
-export function passkeys({ pool, HttpError, adminHashes }) {
+/**
+ * elsewhere: a further team of a server with several (teams.mjs). The server's owner keeps their passkeys on the first
+ * team only, so removing one there leaves no other way in behind. ownerRemoved: ends what the owner holds in the others.
+ */
+export function passkeys({ pool, HttpError, adminHashes, elsewhere = false, ownerRemoved }) {
   const refuse = (status, message) => {
     throw new HttpError(status, message)
   }
@@ -58,10 +62,12 @@ export function passkeys({ pool, HttpError, adminHashes }) {
 
   /** Who may have one: not someone whose way in is a sign-on that can be taken from them elsewhere. */
   async function allowed(member) {
-    return member === 'admin' || !(await pool.query('select 1 as x from sso_members where member_id = $1', [member])).rows.length
+    if (member === 'admin') return !elsewhere
+    return !(await pool.query('select 1 as x from sso_members where member_id = $1', [member])).rows.length
   }
 
   async function options(who, base) {
+    if (elsewhere && !who.id) refuse(409, 'the server’s owner adds passkeys on the first team’s page, and switches teams from there')
     if (!(await allowed(me(who)))) refuse(409, 'you sign in with single sign-on, which takes the place of passkeys')
     const { rows } = await pool.query('select id from passkeys where member = $1', [me(who)])
     if (rows.length >= PASSKEYS_PER_PERSON) refuse(429, `you have ${PASSKEYS_PER_PERSON} passkeys: remove one first`)
@@ -110,7 +116,7 @@ export function passkeys({ pool, HttpError, adminHashes }) {
     const before = Number(k.sign_count)
     if ((count || before) && count <= before) no()
     await pool.query('update passkeys set sign_count = $2 where id = $1', [id, count])
-    if (k.member === 'admin') return adminHashes().includes(k.admin_hash) ? { adminHash: k.admin_hash } : no()
+    if (k.member === 'admin') return !elsewhere && adminHashes().includes(k.admin_hash) ? { adminHash: k.admin_hash } : no()
     const found = await pool.query('select name, role from members where id = $1 and revoked_at is null', [k.member])
     if (!found.rows.length || !(await allowed(k.member))) no()
     return { memberId: k.member, ...found.rows[0] }
@@ -135,10 +141,19 @@ export function passkeys({ pool, HttpError, adminHashes }) {
         `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id = $1' : 'admin_hash is not null and $1 is not null'} and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
         [who.id ?? who.adminHash, new Date().toISOString(), who.session]
       )
+    if (rowCount && !who.id) await ownerRemoved?.()
     return { ok: true }
   }
 
-  return { challenge, options, add, use, list, remove }
+  /** Everything the server's owner holds in this team that a passkey could have led to. */
+  async function endOwner() {
+    await pool.query(`delete from passkeys where member = 'admin'`)
+    await pool.query(`delete from help_notify where member = 'admin'`)
+    await pool.query(`delete from help_approvers where member = 'admin'`)
+    await pool.query(`update sessions set ends_at = $1, expires_at = $1, access_expires_at = $1 where admin_hash is not null and id in (select session_id from session_scopes where session_id is not null)`, [new Date().toISOString()])
+  }
+
+  return { challenge, options, add, use, list, remove, endOwner }
 }
 
 /** The signed-in routes: only the web page's own sign-in, so nothing with a token on disk can add itself a way in. */
