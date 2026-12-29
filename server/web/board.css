@@ -274,3 +274,4 @@ pre.exact { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.
 .team-tile { cursor: pointer; text-align: start; }
 .skill { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
 .skill .row { flex: none; }
+#all-columns .card-head strong { overflow-wrap: normal; white-space: nowrap; }

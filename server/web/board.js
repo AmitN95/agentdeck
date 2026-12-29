@@ -294,7 +294,7 @@ function drawList(list) {
   const head = el('tr', '', ...['Ticket', 'Status', 'Who', 'Repository', 'Updated'].map((t) => el('th', '', t)))
   const rows = list.map((t) => {
     const column = COLUMNS.find((c) => c.id === t.column)
-    const row = el('tr', '', el('td', '', el('strong', '', t.ticket)), el('td', '', chip(column.tone, column.icon, column.name)), el('td', '', peopleOn(t).join(', ')), el('td', 'muted', repoName(t.repo)), el('td', 'muted', when(t.lastAt)))
+    const row = el('tr', '', el('td', '', el('strong', '', t.ticket)), el('td', '', chip(column.tone, column.icon, column.name)), el('td', '', peopleOn(t).join(', ')), el('td', 'muted', repoName(t.repo)), el('td', 'muted', ago(t.lastAt)))
     row.tabIndex = 0
     row.addEventListener('click', () => openSheet(t))
     row.addEventListener('keydown', (e) => e.key === 'Enter' && openSheet(t))
@@ -326,7 +326,7 @@ function drawOverview() {
         t.tickets
           .filter((x) => x.column === c.id)
           .map((x) => {
-            const b = el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), el('time', '', when(x.lastAt))), el('span', 'card-repo', `${t.name} · ${repoName(x.repo)}`), el('span', 'card-repo', peopleOn(x).join(', ')))
+            const b = el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), el('time', '', ago(x.lastAt))), el('span', 'card-repo', `${t.name} · ${repoName(x.repo)}`), el('span', 'card-repo', peopleOn(x).join(', ')))
             b.type = 'button'
             b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
             return b
@@ -822,9 +822,10 @@ function addCapability() {
 
 function helpStatus() {
   const s = help.settings
-  if (!s.capabilities.length) return 'You are not offering help to teammates.'
+  const offered = [...new Set([...s.capabilities, ...(help.reported ?? []).filter((r) => r.state === 'offered').map((r) => r.tag)])]
+  if (!offered.length) return 'You are not offering help to teammates.'
   const who = s.askers ? `${s.askers.length} ${s.askers.length === 1 ? 'person' : 'people'} you chose` : 'everyone in this team'
-  return `You help with ${s.capabilities.join(', ')}. ${who[0].toUpperCase()}${who.slice(1)} can ask.`
+  return `You help with ${offered.join(', ')}. ${who[0].toUpperCase()}${who.slice(1)} can ask.`
 }
 
 function fillHelpSettings() {
@@ -865,7 +866,7 @@ async function saveHelpSettings() {
 }
 
 function helpCard(title, r, ...body) {
-  const head = el('div', 'card-head', el('strong', '', title), el('time', 'muted', `until ${when(r.expiresAt)}`))
+  const head = el('div', 'card-head', el('strong', '', title), el('time', 'muted', `until ${new Date(r.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`))
   return el('article', 'panel help', head, el('p', 'muted', `${r.repo} · ${r.tags.join(', ')}`), ...body.filter(Boolean))
 }
 const exact = (text) => el('pre', 'exact', text)
