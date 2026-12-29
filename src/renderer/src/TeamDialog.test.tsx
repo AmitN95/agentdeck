@@ -326,6 +326,8 @@ describe('team screen: a removed member’s data', () => {
     const eraseMember = vi.fn(() => Promise.resolve())
     open({ info: { ...info('admin'), features: ['erase'] }, members: [member('Dana', 'member', true)], api: { eraseMember } })
     await userEvent.click(await screen.findByRole('button', { name: 'Erase data…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase data…' }))
     const dialog = screen.getByRole('alertdialog', { name: 'Erase Dana’s data?' })
     expect(within(dialog).getByText(/Their name stays on lessons/)).toBeTruthy()
     expect(eraseMember).not.toHaveBeenCalled()

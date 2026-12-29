@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Decision, Learning } from '../../shared/types'
 import type { AddResult, TeamBackend } from './backend'
 import { LocalBackend } from './local'
@@ -37,6 +37,38 @@ const flaky = (team: Team) => {
   team.backend = b
   return state
 }
+
+describe('Team: erasing', () => {
+  it('on this computer, takes the text out of the last copy kept too', async () => {
+    const { team } = fresh()
+    const l = await team.addLearning(input('the password is hunter2'))
+    await team.learnings(repo) // keeps a copy
+    expect(await team.canErase()).toBe(true)
+    await team.erase(l.id)
+    flaky(team).down = true
+    expect(JSON.stringify([await team.learnings(repo), team.queuedIds().size])).not.toContain('hunter2')
+  })
+
+  it('on a team server, asks the server, and only an admin of one that can is offered it', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adk-rv-'))
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url: 'https://team.test', token: 't' }))
+    const info = { role: 'admin', features: ['erase'] }
+    const seen: string[] = []
+    vi.stubGlobal('fetch', async (url: string | URL, init: RequestInit = {}) => {
+      const path = new URL(String(url)).pathname
+      if (path.endsWith('/erase')) seen.push(`${path} ${String(init.body)}`)
+      return Response.json(path === '/v1/whoami' ? { ok: true, ...info } : { ok: true })
+    })
+    const team = new Team(home)
+    expect(await team.canErase()).toBe(true)
+    await team.erase('a')
+    await team.eraseMember('b')
+    expect(seen).toEqual(['/v1/learnings/erase {"id":"a"}', '/v1/members/erase {"id":"b"}'])
+    info.features = []
+    expect(await new Team(home).canErase()).toBe(false)
+    vi.unstubAllGlobals()
+  })
+})
 
 describe('Team: suggested lessons', () => {
   it('saves a lesson a person writes as approved, and records it', async () => {

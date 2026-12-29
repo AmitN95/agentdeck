@@ -333,4 +333,16 @@ describe('erasing a lesson’s text', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Erase text' }))
     expect(reviewErase).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c')
   })
+
+  it('keeps the text on Keep, and shows why it could not be erased', async () => {
+    const reviewErase = vi.fn(() => Promise.reject(new Error('the team server is offline')))
+    open(view({ suggested: [], approved: [item('c', { canErase: true })] }), { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: /Saved|Approved/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(reviewErase).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text' }))
+    expect(await screen.findByText('the team server is offline')).toBeTruthy()
+  })
 })
