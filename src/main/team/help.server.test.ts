@@ -426,6 +426,19 @@ describe('what the reviews found', () => {
   })
 })
 
+describe('a skill you listed yourself', () => {
+  it('is not asked about again when your agent reports it', async () => {
+    const s = await scene()
+    await s.omer.post('settings', { capabilities: ['code-review'] })
+    const started = await s.omer.tool('start_session', { repo: REPO, title: 'x', can_help: ['code-review', 'playwright'] })
+    expect(started.text).toContain('playwright can be offered')
+    expect(started.text).not.toContain('code-review')
+    expect((await s.omer.page()).reported).toEqual([{ tag: 'playwright', state: 'new', live: true }])
+    const found = (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers
+    expect(found.find((h: { name: string }) => h.name === 'Omer')).toMatchObject({ capabilities: ['code-review'], online: true })
+  })
+})
+
 describe('the app', () => {
   it('opens Help only on a server that has it', async () => {
     const { SelfHostedBackend } = await import('./selfhosted')

@@ -681,6 +681,20 @@ describe('the Settings tab', () => {
     expect(posted()).toHaveLength(before)
   })
 
+  it('stops offering another helper once a request is answered', async () => {
+    const asked = (first: string) => [{ id: '1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), offers: [{ member_id: 'a', name: 'Noa', state: first }, { member_id: 'b', name: 'Omer', state: 'offered' }] }]
+    const HELP = { asked: asked('offered'), toHelp: [], reported: [], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    const asks = () => all('#help-mine button').filter((b) => b.textContent?.startsWith('Ask '))
+    expect(asks()).toHaveLength(2)
+    server.more['v1/help'] = { ...HELP, asked: asked('sent') }
+    press('[data-view="help"]')
+    for (let i = 0; i < 3; i++) await settle()
+    expect(asks()).toHaveLength(0)
+  })
+
   it('asks everyone in the team unless you choose people, and takes capabilities one at a time', async () => {
     const HELP = { asked: [], toHelp: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }] }
     await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })

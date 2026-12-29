@@ -122,11 +122,12 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const all = new Set(settings.capabilities)
     let online = false
     for (const r of rows) {
-      if (r.state !== 'offered') continue
+      if (r.state !== 'offered' && !settings.capabilities.includes(r.tag)) continue
       all.add(r.tag)
       online ||= !!r.live
     }
-    return { all: [...all], online, reported: rows.map((r) => ({ tag: r.tag, state: r.state, live: !!r.live })) }
+    // What the person listed themselves is already offered: there is nothing to decide about it.
+    return { all: [...all], online, reported: rows.filter((r) => !settings.capabilities.includes(r.tag)).map((r) => ({ tag: r.tag, state: r.state, live: !!r.live })) }
   }
 
   /**
@@ -414,7 +415,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     }
     // What the person has not decided on yet, for the agent to mention.
     const { rows } = await pool.query("select tag from help_reported where member = $1 and state = 'new' order by tag", [id])
-    return rows.map((r) => r.tag).filter((t) => tags.includes(t))
+    const listed = (await settingsOf(id)).capabilities
+    return rows.map((r) => r.tag).filter((t) => tags.includes(t) && !listed.includes(t))
   }
 
   async function decideSkill(who, tag, state) {

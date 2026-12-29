@@ -947,12 +947,13 @@ function toHelpCard(r) {
 const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'], unavailable: ['gray', 'no longer available'] }
 
 function askedCard(r) {
+  const answered = r.offers.some((o) => o.state === 'sent')
   const offers = r.offers.map((o) =>
     el('div', 'offer',
       el('div', 'offer-head', el('span', avatarClass(o.name), initials(o.name)), el('strong', '', o.name), chip(OFFER[o.state][0], '', OFFER[o.state][1]), o.confidence && el('small', 'muted', `${o.confidence} confidence`)),
-      r.state === 'open' && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
+      // Once answered, the page stops suggesting another helper.
+      r.state === 'open' && !answered && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
       o.report && words(o.report, false, r.id)))
-  const answered = r.offers.some((o) => o.state === 'sent')
   // Once answered there is still something to cancel while another chosen helper has not reported.
   const cancel = r.state !== 'closed' && (!answered || r.offers.some((o) => o.state === 'chosen' || o.state === 'approved')) && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
   const card = (says, status, full, ...body) => helpCard({ who: me?.name ?? 'You', name: 'You', says, status, r, text: r.need, full }, ...body)
