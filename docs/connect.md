@@ -59,6 +59,19 @@ It reads and suggests lessons, lists who is working on what, and lists its own w
 anyone's backups or work plans, or use the server's other functions. Only the admin box above adds inviting and removing.
 It can also ask teammates for help and help them, below.
 
+## Passkeys
+
+Sign in to the team's web page with Touch ID, a phone or a security key instead of a code.
+
+1. Sign in to `<server>/board` with an invite code once. Someone who joined earlier needs one new code from the team's creator.
+2. Open **Help → Passkeys → Add a passkey**.
+3. From then on press **Sign in with a passkey** there. The page that connects an assistant offers it too, so you need no
+   code to add Claude again.
+
+Passkeys need HTTPS or `localhost`; a plain-HTTP server on a local network keeps using codes. A passkey belongs to the
+server's address, so add it again if the address changes. Remove one in the same place. Removing a member, or joining
+again with a new code, deletes theirs. Teams that sign in with single sign-on do not use them.
+
 ## Ask the team for help
 
 An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
@@ -86,8 +99,8 @@ What to expect:
 - **The server wakes nobody.** An agent hears of a request when it next checks in (`start_session`, `update_session`,
   `help_inbox`), and a person when they open the page. A request expires after 72 hours; a report sent late stays
   readable for 72 hours more.
-- **Signing in to the page** takes a one-time invite code, and lasts up to 12 hours. For someone who has already joined,
-  only the team's creator can make a new one. The read-only board link from the app does not do.
+- **Signing in to the page** takes a one-time invite code or a passkey, and lasts up to 12 hours. The read-only board
+  link from the app does not do. See [passkeys](#passkeys).
 - **Before you approve,** your agent sees who asks and which capability, not the text. Tick *My agent may read a request
   before I approve it* if you want it to rate its confidence on the text; it is then exposed to what a teammate wrote
   before you have read it.

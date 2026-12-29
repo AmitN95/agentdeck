@@ -136,6 +136,8 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     await pool.query('update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where member_id = $1', [found.member_id, at(now())])
     await pool.query('delete from agent_tokens where member_id = $1', [found.member_id])
     await pool.query('delete from board_keys where member_id = $1', [found.member_id])
+    // A new code is how somebody who lost a device starts again, so what the device held goes too.
+    await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
     await retire(found.member_id)
     return { ...(await open({ memberId: found.member_id })), name: member.rows[0].name }
   }

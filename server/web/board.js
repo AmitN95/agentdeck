@@ -156,7 +156,7 @@ function showSignIn(message) {
   me = lessons = members = settings = help = null
   helpDrawn = ''
   view = 'board'
-  for (const id of ['help-mine', 'help-askers']) $(id).replaceChildren()
+  for (const id of ['help-mine', 'help-askers', 'passkeys']) $(id).replaceChildren()
   edits.clear()
   sessionStorage.removeItem('board')
   sessionStorage.removeItem('refresh')
@@ -747,6 +747,41 @@ function drawHelp() {
   $('help-mine').replaceChildren(...(cards.length ? cards.map((c) => c[1]) : [el('p', 'muted', 'No requests right now.')]))
 }
 
+// Passkeys: only where the server has its own members, and the browser can.
+const passkeysHere = () => !!window.passkeys?.here() && !document.body.hasAttribute('data-browser-signin') && !me?.hostMembers
+
+async function loadPasskeys() {
+  $('passkeys-panel').hidden = !passkeysHere()
+  if (!passkeysHere()) return
+  const mine = await api('v1/web/passkeys')
+  $('passkeys').replaceChildren(
+    ...mine.map((k) =>
+      el('div', 'row passkey', el('span', '', `${k.name} · ${k.site} · added ${when(k.createdAt)}`), confirmed('Remove', async () => {
+        await api('v1/web/passkeys/remove', 'POST', { id: k.id })
+        await loadPasskeys()
+      }))
+    )
+  )
+}
+
+async function addPasskey() {
+  $('passkey-added').textContent = ''
+  const options = await api('v1/web/passkeys/options', 'POST', {})
+  const made = await window.passkeys.create(options, `${me.name} · ${me.team}`)
+  await api('v1/web/passkeys', 'POST', { ...made, name: navigator.platform || 'Passkey' })
+  $('passkey-added').textContent = 'Added'
+  await loadPasskeys()
+}
+
+async function signInWithPasskey() {
+  const { challenge, rpId } = await send('v1/web/passkeys/challenge', 'POST', null, {})
+  const pair = await send('v1/web/passkeys/signin', 'POST', null, await window.passkeys.get(challenge, rpId))
+  kind = pair.kind
+  sessionStorage.setItem('kind', kind)
+  keep(pair)
+  await start()
+}
+
 async function show(next) {
   view = next
   repo = ''
@@ -755,6 +790,7 @@ async function show(next) {
   else if (next === 'people') await loadMembers()
   else if (next === 'help') {
     helpDrawn = ''
+    await loadPasskeys()
     return loadHelp(true)
   }
   else if (next === 'settings') {
@@ -886,6 +922,9 @@ function refresh() {
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
 for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+$('passkey-signin').hidden = !passkeysHere()
+$('passkey-signin').addEventListener('click', () => void signInWithPasskey().catch((e) => showSignIn(e.name === 'NotAllowedError' ? '' : e.message)))
+$('add-passkey').addEventListener('click', () => void addPasskey().catch((e) => e.name !== 'NotAllowedError' && fail(e.message)))
 $('help-settings').addEventListener('submit', (e) => {
   e.preventDefault()
   fail()

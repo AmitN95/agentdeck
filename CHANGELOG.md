@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Passkeys for the team's web page:** sign in, and connect an assistant, with Touch ID, a phone or a security key.
+  Add one after signing in with a code once. Needs HTTPS or `localhost`. D1 hosts also apply
+  `server/migrations/d1/0009_passkeys.sql`.
 - **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
   that part and reports back, and a person approves every text and every piece of work, in a prompt inside Claude Code or claude.ai or on the team's
   web page. The server now also speaks MCP 2026-07-28. New MCP

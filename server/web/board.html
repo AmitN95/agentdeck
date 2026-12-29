@@ -16,6 +16,7 @@
     <label for="code" class="sr">Invite code or token</label>
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
+    <button type="button" id="passkey-signin" hidden>Sign in with a passkey</button>
     <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
 
@@ -73,6 +74,12 @@
       <section id="view-help" class="stack" hidden>
         <p class="note">An agent can ask the team for help. Nothing is shared and no work starts until a person approves it here.</p>
         <div id="help-mine" class="stack"></div>
+        <section id="passkeys-panel" class="panel" hidden>
+          <h2>Passkeys</h2>
+          <p class="muted">Sign in to this page with Touch ID, your phone or a security key, with no invite code.</p>
+          <div id="passkeys"></div>
+          <div class="save"><button type="button" id="add-passkey">Add a passkey</button><span id="passkey-added" class="muted" role="status"></span></div>
+        </section>
         <form id="help-settings" class="panel">
           <h2>Help I offer</h2>
           <label for="help-capabilities" class="muted">What your agent can do, separated by commas. Leave empty to switch helping off.</label>
@@ -197,6 +204,7 @@
     <ol id="events" class="timeline"></ol>
   </dialog>
 
+  <script src="passkey.js"></script>
   <script src="board.js"></script>
   <script src="connect.js"></script>
 </body>

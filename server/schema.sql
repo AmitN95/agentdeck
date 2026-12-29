@@ -419,3 +419,22 @@ create table if not exists help_log (
   actor      text not null,
   action     text not null
 );
+
+-- Passkeys for the web page (passkeys.mjs): public keys only, and the challenges waiting to be signed (hashed, used once).
+create table if not exists passkeys (
+  id         text primary key,
+  member     text not null,
+  admin_hash text,
+  name       text not null,
+  public_key text not null,
+  rp_id      text not null,
+  origin     text not null,
+  sign_count bigint not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists passkeys_member on passkeys (member);
+create table if not exists passkey_challenges (
+  hash       text primary key,
+  member     text,
+  expires_at timestamptz not null
+);

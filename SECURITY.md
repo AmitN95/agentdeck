@@ -44,6 +44,11 @@ Security fixes go into the latest release on `main`.
 
 ## Things to know
 
+- **Passkeys** (team server): the server keeps only public keys and checks the site, a challenge it made that is used
+  once, that the person was verified, the signature and the counter. Only a browser signed in to the web page can add or
+  remove one; agent, app and assistant sign-ins cannot. A passkey opens the web page and the assistant connect page,
+  nothing else. Whoever holds an unused invite code can sign in as that person and add one, so send codes privately, and
+  check **Passkeys** for keys you do not know.
 - **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
   the work and a report: in a browser signed in to the team's web page, or in a prompt their assistant's app shows them
   (MCP elicitation, browser sign-ins only, once per question). No tool call approves by itself, and agent tokens and the

@@ -15,6 +15,7 @@ import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdic
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { helpDesk, helpRoutes } from './help.mjs'
+import { passkeys, passkeyRoutes } from './passkeys.mjs'
 import { sso } from './sso.mjs'
 import { oauth, sameOrigin } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
@@ -219,6 +220,7 @@ const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // Asking the team for help: these refuse every other sign-in.
   'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel',
+  'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
   'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
@@ -489,7 +491,10 @@ export function teamServer({
     return rows[0] ?? null
   }
 
-  const assistants = (!hostMembers || browserUser) && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
+  // Where the host decides who is in the team, it signs its own browsers in.
+  const keys = passkeys({ pool, HttpError, adminHashes })
+  const passkeysHere = !hostMembers && Object.hasOwn(pages, '/passkey.js')
+  const assistants = (!hostMembers || browserUser) && oauth({ keys: passkeysHere ? keys : null, pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
@@ -634,6 +639,7 @@ export function teamServer({
     ...teamBoard.routes,
     ...lessons.routes,
     ...helpRoutes({ desk, body, HttpError }),
+    ...passkeyRoutes({ keys, body, HttpError, hostMembers }),
     ...askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: adminTokens.length > 0 }),
     // A token to give a remote agent, instead of your own.
     'POST /v1/agent-token': async (req, _url, who) => ({ token: await mint(req, who, AGENT_PREFIX, 'agent') }),
@@ -1284,6 +1290,22 @@ export function teamServer({
           throw e
         }
       }
+      // Signing in with a passkey: a challenge, then the browser's signature of it, for the same half day a code gives.
+      if (url.pathname === '/v1/web/passkeys/challenge' && req.method === 'POST' && !hostMembers) {
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        return send(200, { challenge: await keys.challenge(null), rpId: new URL(base).hostname })
+      }
+      if (url.pathname === '/v1/web/passkeys/signin' && req.method === 'POST' && !hostMembers) {
+        if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        try {
+          const who = await keys.use(await body(req))
+          const pair = await signIns.open({ memberId: who.memberId, adminHash: who.adminHash, scope: 'web', maxMs: 12 * 3_600_000 })
+          return send(200, { ...pair, team: teamName, kind })
+        } catch (e) {
+          if (e.status === 401) await attempts.failed(address)
+          throw e
+        }
+      }
       if (url.pathname === '/v1/invites/redeem' || url.pathname === '/v1/session/refresh') {
         if (req.method !== 'POST') return { status: 405, headers: { allow: 'POST' } }
         // A refresh is only held back once it is wrong (see oauth.mjs); guessing at invite codes is held back up front.
@@ -1342,6 +1364,7 @@ export function teamServer({
       if (who.feed && !FEED_ROUTES.has(asked)) return send(403, { error: 'a feed token only reads claims and events' })
       // A board sign-in reads the board, and a link code does nothing but become one.
       if ((who.board && !BOARD_ROUTES.has(asked)) || (who.link && asked !== 'POST /v1/board/session')) return send(403, { error: 'this sign-in only reads the board' })
+      req.base = base
       return send(200, await route(req, url, who))
     } catch (e) {
       if (e instanceof HttpError) return send(e.status, { error: e.message })
