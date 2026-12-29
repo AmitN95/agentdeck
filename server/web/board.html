@@ -27,6 +27,7 @@
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
+        <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
       </nav>
       <div class="search">
@@ -102,6 +103,38 @@
         <div class="copy"><code id="cli"></code><button type="button" data-copy="cli">Copy</button></div>
         <p class="muted">Then type <code>/mcp</code> in Claude Code and choose <b>Authenticate</b>.</p>
       </section>
+      </section>
+
+      <section id="view-settings" class="stack" hidden>
+        <section class="panel">
+          <h2>Repositories</h2>
+          <p id="repo-note" class="muted"></p>
+          <div id="repo-rules"></div>
+          <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/name or github.com/owner/*"><button type="submit">Accept</button></form>
+        </section>
+        <section class="panel">
+          <h2>Approving lessons</h2>
+          <p id="review-note" class="muted"></p>
+          <label class="setting"><span>Who approves suggested lessons</span>
+            <select id="review-by"><option value="admin">Only admins and the creator</option><option value="members">Every member</option></select></label>
+          <label class="setting check"><input id="second-person" type="checkbox"><span>A lesson a person saves also waits, and somebody else approves it</span></label>
+        </section>
+        <form id="limits" class="panel">
+          <h2>Limits</h2>
+          <p class="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
+          <label class="setting"><span>Lessons a person can add a minute</span><input name="lessonsPerMinute" type="number" min="1"></label>
+          <label class="setting"><span>Lessons a person can add a day</span><input name="lessonsPerDay" type="number" min="1"></label>
+          <label class="setting"><span>Suggestions a person can have waiting for review</span><input name="suggestionsWaiting" type="number" min="1"></label>
+          <label class="setting"><span>Days of activity history to keep</span><input name="historyDays" type="number" placeholder="All"></label>
+          <p id="history-note" class="muted"></p>
+          <p id="history-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-limits">Save limits</button><span id="limits-saved" class="muted" role="status"></span></div>
+        </form>
+        <section class="panel">
+          <h2>Token savers</h2>
+          <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions.</p>
+          <div id="savers"></div>
+        </section>
       </section>
 
       <section id="view-tokens" hidden>

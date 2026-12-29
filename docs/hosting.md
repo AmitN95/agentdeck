@@ -164,7 +164,8 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 
 ## Limits
 
-Admins change these in the desktop app, under the team's **Sharing rules**. An empty box is the standard value.
+Admins change these in the web console (`<server>/board`, **Settings**) or in the desktop app (**Sharing rules**). An
+empty box is the standard value.
 
 | Limit, per person | Standard | Most | Variable for a lower maximum (Docker) |
 | --- | --- | --- | --- |

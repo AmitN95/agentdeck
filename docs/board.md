@@ -4,7 +4,7 @@ A self-hosted team server (Docker, Google Cloud, AWS, Railway) serves a board in
 update the server, then choose **Team → Open team board** in AgentDeck. Anyone with a member token or invite code can also
 open `<server>/board` and paste it. Supabase teams don't have the board.
 
-The same page is the team's console, with **Lessons**, **People**, **Tokens** and **Connect** beside the board: see
+The same page is the team's console, with **Lessons**, **People**, **Tokens**, **Settings** (admins only) and **Connect** beside the board: see
 [Run a team this way](connect.md#run-a-team-this-way-admin).
 
 ## What it shows

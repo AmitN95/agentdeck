@@ -18,6 +18,7 @@ const ICONS = {
   popout: 'M14 4h6v6 M20 4l-8 8 M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   leave: 'M9.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3.5 M15 16.5l4.5-4.5L15 7.5 M19.5 12H9.5',
   appearance: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Z',
+  settings: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z M10.3 3.6a1.75 1.75 0 0 1 3.4 0l.2.8a1.75 1.75 0 0 0 2.6 1.1l.7-.45a1.75 1.75 0 0 1 2.4 2.4l-.45.7a1.75 1.75 0 0 0 1.1 2.6l.8.2a1.75 1.75 0 0 1 0 3.4l-.8.2a1.75 1.75 0 0 0-1.1 2.6l.45.7a1.75 1.75 0 0 1-2.4 2.4l-.7-.45a1.75 1.75 0 0 0-2.6 1.1l-.2.8a1.75 1.75 0 0 1-3.4 0l-.2-.8a1.75 1.75 0 0 0-2.6-1.1l-.7.45a1.75 1.75 0 0 1-2.4-2.4l.45-.7a1.75 1.75 0 0 0-1.1-2.6l-.8-.2a1.75 1.75 0 0 1 0-3.4l.8-.2a1.75 1.75 0 0 0 1.1-2.6l-.45-.7a1.75 1.75 0 0 1 2.4-2.4l.7.45a1.75 1.75 0 0 0 2.6-1.1Z',
   lesson: 'M12 3.5a6 6 0 0 1 3.5 10.9c-.6.45-1 1.1-1 1.85v.25h-5v-.25c0-.75-.4-1.4-1-1.85A6 6 0 0 1 12 3.5Z M10 19.5h4',
   people: 'M9 5a3.25 3.25 0 1 1 0 6.5A3.25 3.25 0 0 1 9 5Z M2.75 19c0-3.2 2.7-5.25 6.25-5.25s6.25 2.05 6.25 5.25 M16 5.25a3.25 3.25 0 0 1 0 6 M17.5 14c2.3.5 3.75 2.3 3.75 5',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'
@@ -145,7 +146,7 @@ function showSignIn(message) {
   data = null
   drawn = ''
   refreshToken = null
-  me = lessons = members = null
+  me = lessons = members = settings = null
   edits.clear()
   view = 'board'
   sessionStorage.removeItem('board')
@@ -316,7 +317,7 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
-const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', connect: 'Connect' }
+const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', settings: 'Settings', connect: 'Connect' }
 const admin = () => me?.role === 'admin'
 const reviews = () => admin() || me?.reviewBy === 'members'
 
@@ -434,7 +435,108 @@ function drawPeople() {
   $('members').replaceChildren(...(members?.length ? members.map(memberRow) : [el('p', 'note', members ? 'Nobody has been invited yet.' : 'Loading…')]))
 }
 
+// The token savers are built into the app; the server keeps only their ids.
+const SAVER_TITLES = { github: 'GitHub pull requests', files: 'Files and context', linear: 'Linear issues' }
+const LIMIT_NAMES = ['lessonsPerMinute', 'lessonsPerDay', 'suggestionsWaiting']
+let settings
+
+/** A refusal is written at the top of the page, which may be scrolled out of sight. */
+function refused(message) {
+  fail(message)
+  $('error').scrollIntoView?.({ block: 'nearest' })
+}
+
+async function loadSettings() {
+  me = await api('v1/whoami')
+  const [repos, savers, limits] = await Promise.all([api('v1/repos'), api('v1/savers'), api('v1/settings/limits')])
+  settings = { rules: repos.rules, savers: savers.savers, limits }
+}
+
+/** Sends one change, shows what the server answered, and on a refusal puts the page back to what is in force. */
+async function set(path, body) {
+  fail()
+  try {
+    await api(path, 'POST', body)
+  } catch (e) {
+    await loadSettings()
+    drawSettings()
+    return refused(e.message)
+  }
+  await loadSettings()
+  drawSettings()
+  return true
+}
+
+function drawSettings() {
+  if (!settings) return
+  const { rules, savers, limits } = settings
+  $('repo-note').textContent = rules.length
+    ? 'The team accepts only these repositories: sessions, lessons and tickets on any other stay off the server.'
+    : 'The team accepts any repository. List the ones it may hold to keep the rest off the server.'
+  $('repo-rules').replaceChildren(
+    ...rules.map((r) => {
+      const remove = () => set('v1/repos/remove', { pattern: r })
+      // Removing the last one opens the team to every repository, so it asks first.
+      const button = rules.length === 1 ? confirmed('Remove', remove) : action('Remove', '', remove)
+      return el('div', 'member', el('span', 'who', el('span', '', r), el('small', 'muted', r.endsWith('/*') ? 'every repository of this owner' : '')), button)
+    })
+  )
+
+  $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change who approves lessons.'
+  $('review-by').value = me.reviewBy
+  $('second-person').checked = !!me.secondPerson
+  $('review-by').disabled = $('second-person').disabled = !me.owner
+
+  const form = $('limits').elements
+  for (const name of LIMIT_NAMES) {
+    form[name].value = limits.limits[name]
+    form[name].max = limits.maximums[name]
+  }
+  form.historyDays.value = limits.historyDays ?? ''
+  form.historyDays.min = limits.minHistoryDays
+  form.historyDays.max = limits.hostHistoryDays ?? 36_500
+  form.historyDays.placeholder = String(limits.hostHistoryDays ?? 'All')
+  form.historyDays.disabled = !me.owner
+  $('history-note').textContent = `${limits.hostHistoryDays ? `This server keeps at most ${limits.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.${me.owner ? '' : ' Only the team’s creator can change the days.'}`
+
+  $('savers').replaceChildren(
+    ...Object.keys({ ...SAVER_TITLES, ...Object.fromEntries(savers.map((id) => [id, id])) }).map((id) => {
+      const box = el('input')
+      box.type = 'checkbox'
+      box.checked = savers.includes(id)
+      box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }))
+      return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
+    })
+  )
+  limitsChanged()
+}
+
+/** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
+function limitsChange() {
+  const { limits, historyDays } = settings.limits
+  const form = $('limits').elements
+  const change = {}
+  for (const name of LIMIT_NAMES) if (form[name].value !== String(limits[name])) change[name] = form[name].value === '' ? null : Number(form[name].value)
+  const days = form.historyDays.value === '' ? null : Number(form.historyDays.value)
+  if (days !== historyDays) change.historyDays = days
+  return change
+}
+
+function limitsChanged() {
+  const change = limitsChange()
+  const { historyDays, hostHistoryDays, minHistoryDays } = settings.limits
+  const days = change.historyDays
+  const kept = [historyDays, hostHistoryDays].filter(Boolean)
+  // No warning for a number that cannot be saved.
+  const deletes = !!days && Number.isInteger(days) && days >= minHistoryDays && days <= (hostHistoryDays ?? 36_500) && (!kept.length || days < Math.min(...kept))
+  $('history-warning').textContent = deletes ? `Activity older than ${days} days will be deleted within an hour. This cannot be undone.` : ''
+  $('history-warning').hidden = !deletes
+  $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save limits'
+  $('save-limits').disabled = !Object.keys(change).length
+}
+
 function subtitle() {
+  if (view === 'settings') return 'For the whole team. The server checks who may change each one.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
@@ -449,7 +551,12 @@ async function show(next) {
   draw()
   if (next === 'lessons') await loadLessons()
   else if (next === 'people') await loadMembers()
-  else return
+  else if (next === 'settings') {
+    await loadSettings()
+    // Filled here and after a save, not on each refresh, so a number being typed stays.
+    drawSettings()
+    return
+  } else return
   draw()
 }
 
@@ -500,6 +607,7 @@ async function load() {
   if (refreshToken && !me) {
     me = await api('v1/whoami')
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
+    document.querySelector('[data-view="settings"]').hidden = !admin()
     if (location.pathname.endsWith('/review')) view = 'lessons'
     await loadLessons()
     drawn = ''
@@ -562,7 +670,27 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+$('add-repo').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() })) $('repo-pattern').value = ''
+})
+$('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }))
+$('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }))
+$('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
+$('limits').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  fail()
+  // A refusal leaves what was typed in the boxes, to correct.
+  try {
+    await api('v1/settings/limits', 'POST', limitsChange())
+    await loadSettings()
+    drawSettings()
+    $('limits-saved').textContent = 'Saved.'
+  } catch (error) {
+    refused(error.message)
+  }
+})
 $('invite').addEventListener('submit', async (e) => {
   e.preventDefault()
   const name = $('invitee').value.trim()

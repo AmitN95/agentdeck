@@ -425,3 +425,140 @@ describe('the Connect tab', () => {
     expect(await served(true)).toContain('Paste your invite code')
   })
 })
+
+describe('the Settings tab', () => {
+  const LIMITS = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
+  const tab = () => document.querySelector<HTMLButtonElement>('[data-view="settings"]')!
+  const field = (name: string) => document.querySelector<HTMLInputElement>(`#limits [name="${name}"]`)!
+  const enter = (name: string, value: string): void => {
+    field(name).value = value
+    field(name).dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const fire = async (id: string, event = 'change'): Promise<void> => {
+    $(id).dispatchEvent(new Event(event, { cancelable: true }))
+    await settle()
+    await settle()
+  }
+  const posted = () => sent.filter((c) => c.method === 'POST' && !c.path.includes('session')).map((c) => [c.path, c.body])
+  const signIn = async (who: Record<string, unknown>, more: Record<string, unknown> = {}): Promise<void> => {
+    server.more = {
+      'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' },
+      'v1/whoami': who,
+      'v1/learnings': [],
+      'v1/repos': { rules: ['github.com/acme/app', 'github.com/acme/*'] },
+      'v1/repos/remove': { rules: [] },
+      'v1/savers': { savers: ['github', 'later'] },
+      'v1/settings/limits': LIMITS,
+      'v1/settings/review': { ok: true },
+      ...more
+    }
+    await open('')
+    type('code', 'inv_abc')
+    await fire('signin', 'submit')
+  }
+  const show = async (): Promise<void> => {
+    tab().click()
+    await settle()
+    await settle()
+  }
+  const creator = { role: 'admin', owner: true, reviewBy: 'admin', secondPerson: false }
+
+  it('is not there for a member', async () => {
+    await signIn({ role: 'member', reviewBy: 'members' })
+    expect(tab().hidden).toBe(true)
+  })
+
+  it('shows what is in force, with All for history that is never deleted', async () => {
+    await signIn(creator)
+    expect(tab().hidden).toBe(false)
+    await show()
+    expect(all('#repo-rules .member').map((r) => r.textContent)).toEqual(['github.com/acme/appRemove', 'github.com/acme/*every repository of this ownerRemove'])
+    expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+    expect(field('lessonsPerDay').value).toBe('1000')
+    expect(field('historyDays').placeholder).toBe('All')
+    expect($<HTMLButtonElement>('save-limits').disabled).toBe(true)
+    expect(all('#savers label').map((l) => [l.textContent, l.querySelector('input')!.checked])).toEqual([
+      ['GitHub pull requests', true],
+      ['Files and context', false],
+      ['Linear issues', false],
+      ['later', true]
+    ])
+  })
+
+  it('sends each change to the server', async () => {
+    await signIn(creator)
+    await show()
+    $<HTMLInputElement>('repo-pattern').value = ' gitlab.com/acme/* '
+    await fire('add-repo', 'submit')
+    expect($<HTMLInputElement>('repo-pattern').value).toBe('')
+    all('#repo-rules button')[0].click()
+    await settle()
+    $<HTMLSelectElement>('review-by').value = 'members'
+    await fire('review-by')
+    $<HTMLInputElement>('second-person').checked = true
+    await fire('second-person')
+    all('#savers input')[1].click()
+    await settle()
+    expect(posted()).toEqual([
+      ['v1/repos', { pattern: 'gitlab.com/acme/*' }],
+      ['v1/repos/remove', { pattern: 'github.com/acme/app' }],
+      ['v1/settings/review', { reviewBy: 'members' }],
+      ['v1/settings/review', { secondPerson: true }],
+      ['v1/savers', { id: 'files', on: true }]
+    ])
+  })
+
+  it('asks before the last repository rule goes', async () => {
+    await signIn(creator, { 'v1/repos': { rules: ['github.com/acme/app'] } })
+    await show()
+    const remove = all('#repo-rules button')[0]
+    remove.click()
+    await settle()
+    expect(remove.textContent).toBe('Remove: sure?')
+    expect(posted()).toEqual([])
+  })
+
+  it('saves only what changed, and warns only before a number of days that can be saved', async () => {
+    await signIn(creator)
+    await show()
+    enter('historyDays', '5')
+    expect($('history-warning').hidden).toBe(true)
+    enter('historyDays', '90')
+    enter('lessonsPerMinute', '')
+    expect($('history-warning').textContent).toContain('older than 90 days will be deleted')
+    expect($('save-limits').textContent).toBe('Save and delete older activity')
+    await fire('limits', 'submit')
+    expect(posted()).toEqual([['v1/settings/limits', { lessonsPerMinute: null, historyDays: 90 }]])
+    expect($('limits-saved').textContent).toBe('Saved.')
+  })
+
+  it('does not warn past what the host keeps, and leaves the days to the creator', async () => {
+    await signIn({ role: 'admin', owner: false, reviewBy: 'members' }, { 'v1/settings/limits': { ...LIMITS, historyDays: 60, hostHistoryDays: 90 } })
+    await show()
+    expect(field('historyDays').disabled).toBe(true)
+    expect($<HTMLSelectElement>('review-by').disabled).toBe(true)
+    expect($<HTMLInputElement>('second-person').disabled).toBe(true)
+    expect($('history-note').textContent).toContain('at most 90 days')
+    expect($('history-note').textContent).toContain('Only the team’s creator')
+  })
+
+  it('says why a change was refused, and keeps what was typed', async () => {
+    await signIn(creator)
+    await show()
+    server.fail['v1/settings/limits'] = 400
+    enter('lessonsPerDay', '7')
+    await fire('limits', 'submit')
+    expect($('error').textContent).toBe('no')
+    expect(field('lessonsPerDay').value).toBe('7')
+    server.fail = { 'v1/settings/review': 403 }
+    $<HTMLSelectElement>('review-by').value = 'members'
+    await fire('review-by')
+    expect($('error').textContent).toBe('no')
+    expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+  })
+
+  it('names the token savers the app has', async () => {
+    const { SAVERS } = await import('../savers')
+    for (const saver of SAVERS) expect(web('board.js')).toContain(`${saver.id}: '${saver.title}'`)
+  })
+})

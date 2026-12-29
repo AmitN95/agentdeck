@@ -1002,7 +1002,7 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
         <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
       </label>
       <p className="muted">
-        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'All means nothing is deleted.'} Lessons and the decision history are always kept.
+        {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.
         {owner ? '' : ' Only the team’s creator can change the days.'}
       </p>
       {deletes && <p className="error">Activity older than {change.historyDays} days will be deleted within an hour. This cannot be undone.</p>}

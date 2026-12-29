@@ -97,7 +97,7 @@ Shared plans need a team server: see [Start a team](#start-a-team-about-two-minu
 
 A team server also serves a board at `<server>/board`: who is on which ticket, where its pull request stands, and each
 ticket's history. Open it from **Team → Open team board**. It shows no titles, branch names, prompts or code. The same
-page is the team's console: review suggested lessons, invite and remove people, and see how to connect.
+page is the team's console: review suggested lessons, invite and remove people, change the team's settings, and see how to connect.
 [Details](docs/board.md)
 
 ### Hear about it in Slack

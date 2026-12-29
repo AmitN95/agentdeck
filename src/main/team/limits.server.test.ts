@@ -346,3 +346,40 @@ describe('who a session’s work belongs to', () => {
     expect((await hosted.pool.query('select member from session_work', [])).rows).toEqual([{ member: who.id }])
   })
 })
+
+describe('team settings from the web console', () => {
+  const ROUTES: [string, string, object?][] = [
+    ['POST', '/v1/repos', { pattern: 'github.com/acme/*' }],
+    ['POST', '/v1/repos/remove', { pattern: 'github.com/acme/*' }],
+    ['POST', '/v1/savers', { id: 'github', on: true }],
+    ['POST', '/v1/settings/review', { reviewBy: 'members' }],
+    ['POST', '/v1/settings/limits', { lessonsPerDay: 9 }],
+    ['GET', '/v1/settings/limits'],
+    ['GET', '/v1/repos'],
+    ['GET', '/v1/savers']
+  ]
+
+  it('are refused to a member, and held to the same rules for an admin', async () => {
+    const t = team()
+    const dana = await t.member('Dana')
+    const lee = await t.member('Lee')
+    await t.call('POST', '/v1/members/role', { id: lee.id, role: 'admin' })
+    const web = async (code: string) => {
+      const token = (await t.call('POST', '/v1/web/session', { code })).body.token as string
+      expect(token).toBeTruthy()
+      return token
+    }
+    const invited = async (id: string) => web((await t.call('POST', '/v1/members/invite', { id })).body.token as string)
+    const statuses = async (token: string) => {
+      const out: number[] = []
+      for (const [method, path, body] of ROUTES) out.push((await t.call(method, path, body, token)).status)
+      return out
+    }
+    expect(await statuses(await invited(dana.id))).toEqual([403, 403, 403, 403, 403, 403, 200, 200])
+    // An admin who did not create the team: not who approves lessons, nor the days of history.
+    const admin = await invited(lee.id)
+    expect(await statuses(admin)).toEqual([200, 200, 200, 403, 200, 200, 200, 200])
+    expect((await t.call('POST', '/v1/settings/limits', { historyDays: 90 }, admin)).status).toBe(403)
+    expect(await statuses(await web(OWNER))).toEqual([200, 200, 200, 200, 200, 200, 200, 200])
+  })
+})
