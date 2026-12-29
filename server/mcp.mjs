@@ -10,11 +10,20 @@ import { MAX_LISTED, TICKET, REASONS, listedAs, modelOf, reasonOf } from './work
 import { oneLine, noSlash } from './input.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { record, verdict } from './review.mjs'
+import { inRules } from './repos.mjs'
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 /** The app lists a session while its updated_at is within this window (src/main/team/backend.ts). */
 const LIVE_MS = 60_000
 const AGENT_IDS = new Set(['claude', 'codex', 'gemini', 'shell'])
+// What is read about several repositories at once, each a fixed text: see `inRules`.
+const PROJECTS = `select repo, sum(live)::int as live, sum(lessons)::int as lessons, max(last) as last from (
+   select repo, 1 as live, 0 as lessons, updated_at as last from presence where updated_at >= now() - interval '60 seconds' and ${inRules(1)}
+   union all
+   select repo, 0, 1, created_at from learnings where status is null and ${inRules(1)}
+ ) x group by repo order by max(last) desc limit 200`
+const SESSIONS = `select * from presence where updated_at >= $1 and ${inRules(2)} order by repo, updated_at desc limit 500`
+const SESSIONS_ON = `select * from presence where updated_at >= $1 and repo = $5 and ${inRules(2)} order by updated_at desc limit 200`
 
 /** Same repo keys as the app: host/owner/name, lowercase, from any git remote URL. */
 export function normalizeRepo(input) {
@@ -223,16 +232,7 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
     },
 
     async list_projects(_a, who) {
-      const params = []
-      const mine = await within(who, params)
-      const { rows } = await pool.query(
-        `select repo, sum(live)::int as live, sum(lessons)::int as lessons, max(last) as last from (
-           select repo, 1 as live, 0 as lessons, updated_at as last from presence where updated_at >= now() - interval '60 seconds' ${mine}
-           union all
-           select repo, 0, 1, created_at from learnings where status is null ${mine}
-         ) x group by repo order by max(last) desc limit 200`,
-        params
-      )
+      const { rows } = await pool.query(PROJECTS, await within(who))
       const kept = await acceptedOnly(rows, (r) => r.repo, who)
       if (!kept.length) return ok('No projects yet: register a session with start_session or save a lesson.', { projects: [] })
       const projects = kept.map((r) => ({ repo: r.repo, live_sessions: r.live, lessons: r.lessons }))
@@ -240,9 +240,8 @@ export function mcp({ pool, log, lessons, signIns, teamName, version, kind = 'se
     },
 
     async list_sessions({ repo: r }, who) {
-      const params = [new Date(Date.now() - LIVE_MS), ...(r ? [normalizeRepo(need(r, 'repo'))] : [])]
-      const mine = await within(who, params)
-      const { rows } = await pool.query(`select * from presence where updated_at >= $1 ${r ? 'and repo = $2' : ''} ${mine} order by ${r ? '' : 'repo, '}updated_at desc limit ${r ? 200 : 500}`, params)
+      const on = r ? [normalizeRepo(need(r, 'repo'))] : []
+      const { rows } = await pool.query(r ? SESSIONS_ON : SESSIONS, [new Date(Date.now() - LIVE_MS), ...(await within(who)), ...on])
       const sessions = (await acceptedOnly(rows, (x) => x.repo, who)).map(listed)
       if (!sessions.length) return ok(`No live sessions${r ? ` on ${normalizeRepo(r)}` : ''} in ${teamName}.`, { sessions })
       return ok(
