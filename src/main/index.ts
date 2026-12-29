@@ -38,7 +38,7 @@ import { ProfileHub, profileSkill } from './profiles'
 import { profileCommands } from '../shared/profiles'
 import type { ProfilesView } from '../shared/types'
 import { cleanSkill, linkSkills, localSkills, readSkillDir, skillsIndex, writeTeamSkills } from './skills'
-import { existsSync, readdirSync, readFileSync, statSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { damaged, writeOwnFile } from './safe-write'
 import { devEnv } from './dev-env'
 import { LinearClient, LinearKeys, status as linearStatus, ticketsPrompt } from './linear'
@@ -1298,7 +1298,7 @@ try {
 async function tellAboutHelp(): Promise<void> {
   // A helping session that was deleted leaves its token file behind.
   const dir = join(HOME, 'help-sessions')
-  if (existsSync(dir)) for (const f of readdirSync(dir)) if (!sessions.list().some((s) => `${s.id}.json` === f && !s.resolved)) rmSync(join(dir, f), { force: true })
+  if (existsSync(dir)) for (const f of readdirSync(dir)) if (!sessions.list().some((s) => f.startsWith(`${s.id}.`) && !s.resolved)) rmSync(join(dir, f), { force: true })
   const notes = helpNotes(await helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals), helpSeen)
   if (!notes.length) return
   for (const note of notes) notify(note)
@@ -1311,9 +1311,15 @@ sessions.helpMcpFile = async (s) => {
   const team = teams.get(s.teamId)
   const dir = join(HOME, 'help-sessions')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const file = join(dir, `${s.id}.json`)
-  // Kept for a week: the server holds only a person's newest tokens, and a new one at every restart would push out others.
-  if (existsSync(file) && Date.now() - statSync(file).mtimeMs < 7 * 86_400_000) return file
+  // Named by the week and reused within it: the server holds only a person's newest tokens, and a new one at every
+  // restart would push out others.
+  const file = join(dir, `${s.id}.${Math.floor(Date.now() / (7 * 86_400_000))}.json`)
+  try {
+    readFileSync(file)
+    return file
+  } catch {
+    /* none yet */
+  }
   const token = await team.agentToken()
   if (!token) return null
   writeFileSync(file, helpMcp((await team.helpUrl()).replace(/\/board(#.*)?$/, ''), token), { mode: 0o600 })
