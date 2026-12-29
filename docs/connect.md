@@ -78,8 +78,8 @@ sign-on do not use them.
 ## Ask the team for help
 
 An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
-and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person, who answers in
-their assistant's app or on the team's web page:
+and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person, who answers on
+the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in their assistant's app:
 
 1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
    what it can do from the tools it has (`figma`, `aws`), and each one stays hidden until the person presses **Offer**;
@@ -93,7 +93,20 @@ their assistant's app or on the team's web page:
 5. The helper's agent gets the work with `help_task`, apart from whatever else it is doing, and drafts `submit_report`.
 6. The helper reads the report and sends it. The asking agent reads it in `help_inbox` and carries on.
 
-**Prompts in the app** are off until you tick *Also ask me to approve inside my assistant's app* on that page. Claude
+### Help in the AgentDeck app
+
+**Help** in the sidebar shows the same requests, offers, skills, settings and notification token as the web page, for
+each team whose server has help. To approve from it, press **Allow approvals** once on each computer: the web page opens
+and shows a code, and you allow it only if it is the code the app shows. Without that, the app only reads, and shows no
+more than your agent sees.
+
+The app keeps the key apart from its sign-in, which agents on your computer can read, and sends it only to the server
+it was made for. On macOS it is saved encrypted by your keychain. On Windows and Linux other programs of yours could
+read it there, so it is not saved and you allow it again after a restart. Something that can control your screen or read
+the app's memory could still use it, and the app turns approvals off when started with remote debugging. Remove a computer under **Apps that can approve**; a new invite code or
+removing a passkey removes them all.
+
+**Prompts in your assistant's app** are off until you tick *Also ask me to approve inside my assistant's app* on that page. Claude
 Code and claude.ai can then show the question themselves, with the exact text. That needs a
 sign-in through the browser (not an agent token), an app that supports MCP 2026-07-28 prompts (not `claude -p`, scheduled
 runs or Cowork) and a text of up to 3,500 characters; otherwise the agent gives the web page's address. The person has

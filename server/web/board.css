@@ -312,3 +312,5 @@ button.primary:hover { background: #0058b0; }
   .nav .group-title { display: none; }
   #help-mine .column { border: 0; background: none; padding: 0; }
 }
+
+.pair-code { overflow-wrap: anywhere; font: 700 20px ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: 0.12em; }

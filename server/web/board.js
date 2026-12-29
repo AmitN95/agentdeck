@@ -157,7 +157,10 @@ async function signIn(given) {
 function showSignIn(message) {
   clearInterval(timer)
   badge(0)
-  if (location.hash && !location.hash.startsWith('#code=')) history.replaceState(null, '', location.pathname)
+  // An app asking to approve keeps its place: sign in first, then answer it.
+  const forApp = location.hash.startsWith('#approve=')
+  $('signin-app').hidden = !forApp
+  if (location.hash && !forApp && !location.hash.startsWith('#code=')) history.replaceState(null, '', location.pathname)
   token = null
   data = null
   drawn = ''
@@ -999,6 +1002,8 @@ function drawHelp() {
     }))
   )
   $('help-status').textContent = helpStatus()
+  $('apps-panel').hidden = !help.apps?.length
+  $('apps').replaceChildren(...(help.apps ?? []).map((a) => el('div', 'row passkey', el('span', '', `${a.name} · allowed ${when(a.createdAt)}`), confirmed('Remove', () => helpDo('app/remove', { id: a.id })))))
   // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
   if (!changed) return
   const buttons = [...$('help-mine').querySelectorAll('button.primary')]
@@ -1236,11 +1241,30 @@ let asked = location.hash.startsWith('#code=') ? '' : location.hash.slice(1)
 async function goWhereAsked() {
   const at = asked
   asked = ''
-  if (at.startsWith('ticket=')) {
+  if (at.startsWith('approve=')) await askAboutApp(new URLSearchParams(at))
+  else if (at.startsWith('ticket=')) {
     // The address is anyone's to write: compared encoded, so a broken one simply matches nothing.
     const t = data.tickets.find((x) => encodeURIComponent(x.ticket) === at.slice(7))
     if (t) await openSheet(t)
   } else if (at && at !== 'board' && document.querySelector(`[data-view="${CSS.escape(at)}"]:not([hidden])`)) await show(at)
+}
+
+/** The app asks to approve. The code is the start of what it sent, to compare with what the app itself shows. */
+let appAsking
+async function askAboutApp(at) {
+  const hash = at.get('approve')
+  if (!/^[0-9a-f]{64}$/.test(hash)) return
+  await show('account')
+  appAsking = { hash, name: (at.get('name') || 'this computer').slice(0, 60) }
+  $('app-code').textContent = hash.slice(0, 16).toUpperCase().replace(/(.{4})(?!$)/g, '$1-')
+  $('app-name').textContent = appAsking.name
+  $('app-ask').hidden = false
+}
+function answerApp(allow) {
+  const asking = appAsking
+  appAsking = undefined
+  $('app-ask').hidden = true
+  if (allow && asking) void helpDo('app', asking).catch((e) => fail(e.message))
 }
 
 const THEMES = ['system', 'dark', 'light']
@@ -1308,6 +1332,8 @@ twice('notify-off', 'Notifications stop: sure?', async () => {
   drawReported()
 })
 $('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => fail(e.message)))
+$('app-yes').addEventListener('click', () => answerApp(true))
+$('app-no').addEventListener('click', () => answerApp(false))
 $('help-change').addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
 $('help-add-button').addEventListener('click', () => (addCapability(), autosave()))
 for (const id of ['help-everyone', 'help-some', 'help-askers', 'help-reads', 'help-prompts']) $(id).addEventListener('change', autosave)

@@ -681,6 +681,25 @@ describe('the Settings tab', () => {
     expect(posted()).toHaveLength(before)
   })
 
+  it('lets the app approve only when you allow the code it shows', async () => {
+    const hash = 'ab12cd34'.repeat(8)
+    const HELP = { asked: [], toHelp: [], reported: [], apps: [{ id: 'x', name: 'Laptop', createdAt: new Date().toISOString() }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
+    server.more = { 'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' }, 'v1/whoami': { ...creator, features: ['help'] }, 'v1/help': HELP, 'v1/learnings': [], 'v1/repos': { rules: [] }, 'v1/savers': { savers: [] }, 'v1/settings/limits': LIMITS }
+    await open(`#approve=${hash}&name=Laptop`)
+    expect(document.getElementById('signin-app')!.hidden).toBe(false)
+    expect(location.hash).toContain('approve=')
+    type('code', 'inv_x')
+    $('signin').dispatchEvent(new Event('submit', { cancelable: true }))
+    for (let i = 0; i < 3; i++) await settle()
+    expect(document.getElementById('app-ask')!.hidden).toBe(false)
+    expect(document.getElementById('app-code')!.textContent).toBe('AB12-CD34-AB12-CD34')
+    expect(document.getElementById('apps')!.textContent).toContain('Laptop')
+    expect(sent.some((c) => c.path === 'v1/help/app')).toBe(false)
+    press('#app-yes')
+    await settle()
+    expect(sent.find((c) => c.path === 'v1/help/app')?.body).toEqual({ hash, name: 'Laptop' })
+  })
+
   it('stops offering another helper once a request is answered', async () => {
     const asked = (first: string) => [{ id: '1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), offers: [{ member_id: 'a', name: 'Noa', state: first }, { member_id: 'b', name: 'Omer', state: 'offered' }] }]
     const HELP = { asked: asked('offered'), toHelp: [], reported: [], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }

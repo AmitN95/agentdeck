@@ -454,3 +454,12 @@ create table if not exists help_notify (
   hash       text not null unique,
   expires_at timestamptz not null
 );
+
+-- Computers whose AgentDeck app may approve help for a member: the hash of a secret the person switched on from the web
+-- page (help.mjs).
+create table if not exists help_approvers (
+  hash       text primary key,
+  member     text not null,
+  name       text not null,
+  created_at timestamptz not null default now()
+);

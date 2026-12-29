@@ -735,6 +735,22 @@ export class Team {
     return this.backend.helpLink()
   }
 
+  /** Where the approval key may go: the server's address, or the SSH tunnel's far end. */
+  helpServer(): string {
+    const { ssh, url } = this.config
+    return ssh ? `ssh ${ssh.host} ${ssh.port ?? ''} ${ssh.remotePort ?? ''}` : String(url ?? '')
+  }
+
+  async helpInApp(): Promise<boolean> {
+    return !!(await this.info())?.features?.includes('help-app')
+  }
+
+  helpCall<T>(path: string, approval: string | undefined, body?: unknown): Promise<T> {
+    const server = this.server()
+    if (!server) throw new Error('This team has no team server.')
+    return server.help<T>(path, approval, body)
+  }
+
   async boardUrl(): Promise<string> {
     if (!this.backend.boardLink || !(await this.info())?.features?.includes('board')) throw new Error('The team board needs a team server that is up to date: re-run its setup or deploy script.')
     return this.backend.boardLink(this.config.user)

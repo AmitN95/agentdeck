@@ -219,7 +219,7 @@ const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
 const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
   // Asking the team for help: these refuse every other sign-in.
-  'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel', 'POST /v1/help/skill', 'POST /v1/help/choose', 'POST /v1/help/offer', 'POST /v1/help/notify', 'POST /v1/help/notify/off',
+  'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel', 'POST /v1/help/skill', 'POST /v1/help/choose', 'POST /v1/help/offer', 'POST /v1/help/app', 'POST /v1/help/app/remove', 'POST /v1/help/notify', 'POST /v1/help/notify/off',
   'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
   'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/teams/enter', 'GET /v1/server/overview', 'POST /v1/server/settings'])
@@ -821,7 +821,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {

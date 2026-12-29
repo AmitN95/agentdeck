@@ -56,9 +56,14 @@ Security fixes go into the latest release on `main`.
   nothing the server sends is quoted to your agent. A skill your agent reports is shown to nobody until you offer it. The
   server's owner can enter every team's console from their own web sign-in, and signing out ends all of them.
 - **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
-  the work and a report: in a browser signed in to the team's web page, or in a prompt their assistant's app shows them
-  (MCP elicitation, browser sign-ins only, once per question). No tool call approves by itself, and agent tokens and the
-  app's sign-in cannot approve. The server cannot tell an app's prompt from any other program answering it: something that reads the assistant's stored sign-in,
+  the work and a report: in a browser signed in to the team's web page, in AgentDeck on a computer they allowed, or in a
+  prompt their assistant's app shows them (MCP elicitation, browser sign-ins only, once per question). No tool call
+  approves by itself, and agent tokens cannot approve. The app's sign-in is a file agents on that computer can read, so
+  it cannot approve alone: the app also sends a key kept encrypted by the system keychain, which the person allows on the
+  web page by comparing a code, and which the server stores only as a hash. The app sends it only to the server it was
+  made for, saves it only on macOS (elsewhere it lasts until the app closes) and turns approvals off when started with
+  remote debugging. It does not stop a program that can drive the screen or read the app's memory, or one that replaces
+  the app. The server cannot tell an app's prompt from any other program answering it: something that reads the assistant's stored sign-in,
   or a Claude Code `Elicitation` hook (check project hooks before trusting a repository), can answer it. Prompts are off until a person turns
   them on, on the web page. Switching helping on happens only on the page. An approval covers the text that was shown, and a changed report needs
   it again. Agents get others' text inside a quote marked with a random word and labelled as information; hidden and

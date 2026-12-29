@@ -1163,6 +1163,11 @@ export interface Api {
   openBoard(teamId: string): Promise<void>
   /** The team's Help page in the browser. */
   openHelp(teamId: string): Promise<void>
+  /** Help in every team that can show it in the app. */
+  helpTeams(): Promise<import('./help').HelpTeam[]>
+  helpDo(teamId: string, action: import('./help').HelpAction, body?: unknown): Promise<unknown>
+  /** Opens the web page that lets this computer approve, and returns the code to compare. */
+  helpAllow(teamId: string): Promise<string>
   teamPresence(): Promise<Presence[]>
   /** Your Atomic Chat conversations of the last week, read from this computer. */
   atomicChats(): Promise<AtomicChat[]>

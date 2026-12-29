@@ -135,4 +135,22 @@ describe('what the app tells the board', () => {
     await expect(team.boardUrl()).rejects.toThrow('up to date')
     features = ['board']
   })
+
+  it('shows help in the app only where the server can, and sends the approval key with each call', async () => {
+    features = ['help', 'help-app']
+    const { team } = await join_()
+    expect(await team.helpInApp()).toBe(true)
+    expect(await team.helpUrl()).toBe(`${url}/board#help`)
+    calls.length = 0
+    await team.helpCall('', undefined)
+    await team.helpCall('/approve', 'made-up-key', { id: '1' })
+    expect(calls).toEqual(['GET /v1/help', 'POST /v1/help/approve'])
+    features = []
+    expect(await team.helpInApp()).toBe(false)
+    await expect(team.helpUrl()).rejects.toThrow('up to date')
+    const local = new Team(mkdtempSync(join(tmpdir(), 'ad-board-')))
+    expect(await local.helpInApp()).toBe(false)
+    expect(() => local.helpCall('', undefined)).toThrow('no team server')
+    features = ['board']
+  })
 })

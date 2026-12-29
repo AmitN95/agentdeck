@@ -13,11 +13,12 @@
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
     <p class="muted">Paste your invite code (admins: the admin code).<br><span data-invites>No code yet? <a href="connect">How to connect</a>.</span></p>
+    <p id="signin-app" role="status" hidden><strong>The AgentDeck app asks to approve for you.</strong> Sign in to see its code.</p>
     <label for="code" class="sr">Invite code or token</label>
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
     <button type="button" id="passkey-signin" hidden>Sign in with a passkey</button>
-    <p id="signin-error" class="error" role="alert" hidden></p>
+        <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
 
   <div id="app" class="app" hidden>
@@ -97,6 +98,13 @@
       </section>
 
       <section id="view-account" class="stack" hidden>
+        <section id="app-ask" class="panel" hidden>
+          <h2>Let the AgentDeck app approve for you?</h2>
+          <p>Allow only if you just pressed “Allow approvals” in AgentDeck and it shows this code:</p>
+          <p class="pair-code" id="app-code"></p>
+          <p class="muted">The app on <strong id="app-name"></strong> will be able to approve, offer and change your help settings as you.</p>
+          <div class="save"><button type="button" class="primary" id="app-yes">Allow</button><button type="button" id="app-no">Not me</button></div>
+        </section>
         <form id="help-settings" class="panel">
           <h2>Helping teammates</h2>
           <label for="help-add" class="muted">What your agent can help with</label>
@@ -124,6 +132,10 @@
             <div class="copy"><code id="notify-token"></code><button type="button" data-copy="notify-token">Copy</button></div>
           </div>
           <div class="save"><button type="button" id="notify-on">Get a token</button><button type="button" id="notify-off" hidden>Turn off</button></div>
+        </section>
+        <section id="apps-panel" class="panel" hidden>
+          <h2>Apps that can approve</h2>
+          <div id="apps"></div>
         </section>
         <section id="passkeys-panel" class="panel" hidden>
           <h2>Passkeys</h2>

@@ -461,6 +461,33 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return rows[0] ? { until: rows[0].expires_at.toISOString() } : null
   }
 
+  // A computer whose AgentDeck app may approve. The app's sign-in is a file an agent could read, so approving from the
+  // app takes a second secret that the person switched on from a browser. Only its hash is kept.
+  const KEYS = 10
+  async function addApprover(who, hash, name) {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) refuse(400, 'this link is not complete: start again in the app')
+    const id = me(who)
+    const { rows } = await pool.query('select hash from help_approvers where member = $1 and hash <> $2 order by created_at desc', [id, hash])
+    for (const old of rows.slice(KEYS - 1)) await pool.query('delete from help_approvers where hash = $1', [old.hash])
+    await pool.query('delete from help_approvers where hash = $1', [hash])
+    await pool.query('insert into help_approvers (hash, member, name) values ($1, $2, $3)', [hash, id, oneLine(String(name ?? '')).slice(0, 60) || 'A computer'])
+    return { ok: true }
+  }
+  async function approves(who, secret) {
+    if (typeof secret !== 'string' || !secret || secret.length > 100) return false
+    const { rows } = await pool.query('select 1 from help_approvers where hash = $1 and member = $2', [textHash(secret), me(who)])
+    return !!rows.length
+  }
+  async function approvers(who) {
+    const { rows } = await pool.query('select hash, name, created_at from help_approvers where member = $1 order by created_at', [me(who)])
+    return rows.map((r) => ({ id: r.hash.slice(0, 16), name: r.name, createdAt: r.created_at.toISOString() }))
+  }
+  async function removeApprover(who, id) {
+    const { rows } = await pool.query('select hash from help_approvers where member = $1', [me(who)])
+    for (const r of rows.filter((r) => r.hash.slice(0, 16) === id)) await pool.query('delete from help_approvers where hash = $1', [r.hash])
+    return { ok: true }
+  }
+
   /** Who a notifier's token belongs to, while they are still in the team; null otherwise. */
   async function notifier(token, adminHashes) {
     if (typeof token !== 'string' || !token.startsWith(NOTIFY_PREFIX) || token.length > 100) return null
@@ -545,27 +572,38 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     await pool.query(`delete from help_log where at < now() - interval '30 days'`)
   }
 
-  return { reportSkills, decideSkill, skills, notices, notifyToken, notifyOff, notifying, notifier, ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
+  return { addApprover, approves, approvers, removeApprover, reportSkills, decideSkill, skills, notices, notifyToken, notifyOff, notifying, notifier, ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
 }
 
-/** The web page's routes. Every one of them is refused to anything but a browser signed in to that page. */
+/**
+ * The routes a person uses: the web page, and the app on a computer that person let approve (the header carries its
+ * secret). An agent's token and an assistant's sign-in are refused. The app without the secret only reads, and sees no
+ * more than the person's agent would.
+ */
 export function helpRoutes({ desk, body, HttpError }) {
-  const person = (fn) => async (req, url, who) => {
-    // An app's sign-in and an agent's token are on disk, where an agent can read them; approving stays in the browser.
-    if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+  const person = (fn, { reads = false } = {}) => async (req, url, who) => {
+    const app = !who.only && !who.agent && !who.feed && !who.board && !who.link
+    const full = who.only === 'web' || (app && (await desk.approves(who, req.headers['x-agentdeck-approval'])))
+    if (!full && !(app && reads)) throw new HttpError(403, app ? 'allow approvals from this computer first' : 'do this on the team’s web page')
     try {
-      return await fn(who, req.method === 'POST' ? await body(req) : undefined)
+      return await fn(who, req.method === 'POST' ? await body(req) : undefined, full)
     } catch (e) {
       if (e instanceof HelpError) throw new HttpError(e.status, e.message)
       throw e
     }
   }
   return {
-    'GET /v1/help': person(async (who) => {
-      const [inbox, settings, team] = await Promise.all([desk.inbox(who), desk.settingsOf(who.id ?? 'admin'), desk.people()])
+    'GET /v1/help': person(async (who, _, full) => {
+      const [inbox, settings, team] = await Promise.all([desk.inbox(who, { forAgent: !full }), desk.settingsOf(who.id ?? 'admin'), desk.people()])
       const { reported } = await desk.skills(who.id ?? 'admin', settings)
-      return { ...inbox, settings, reported, notify: await desk.notifying(who), teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
-    }),
+      return { ...inbox, settings, reported, canApprove: full, apps: await desk.approvers(who), notify: await desk.notifying(who), teammates: [...team.values()].filter((p) => String(p.id) !== (who.id ?? 'admin')).map((p) => ({ id: String(p.id), name: p.name })) }
+    }, { reads: true }),
+    // Switched on from the web page only: the app cannot let itself in.
+    'POST /v1/help/app': async (req, url, who) => {
+      if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+      return person((who, b) => desk.addApprover(who, b.hash, b.name))(req, url, who)
+    },
+    'POST /v1/help/app/remove': person((who, b) => desk.removeApprover(who, b.id)),
     'POST /v1/help/settings': person((who, b) => desk.saveSettings(who, b)),
     // A person offers for themselves, as their agent can.
     'POST /v1/help/offer': person((who, b) => desk.offer(who, b.id, b.confidence)),

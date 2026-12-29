@@ -131,7 +131,10 @@ describe('asking the team for help', () => {
       expect((await s.dana.post('open', { id, hash }, token)).status).toBe(403)
       expect((await s.noa.post('settings', { capabilities: ['aws'] }, token)).status).toBe(403)
       expect((await s.noa.post('approve', { id, what: 'task', hash }, token)).status).toBe(403)
-      expect((await s.send('GET', '/v1/help', undefined, token)).status).toBe(403)
+      // The app's sign-in may read, with no more than its agent sees; everything else is refused.
+      const read = await s.send('GET', '/v1/help', undefined, token)
+      if (token !== s.dana.agent) expect(read.body.canApprove).toBe(false)
+      else expect(read.status).toBe(403)
     }
     // Nobody approves for another person, the team's creator included.
     expect((await s.noa.post('open', { id, hash })).status).toBe(404)
@@ -423,6 +426,34 @@ describe('what the reviews found', () => {
     let last = 200
     for (let i = 0; i < 301; i++) last = (await s.send('POST', '/v1/web/passkeys/challenge', {}, '')).status
     expect(last).toBe(429)
+  })
+})
+
+describe('approving from the app', () => {
+  it('takes a secret that was switched on from the web page', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    const secret = 'made-up-approval-secret-for-this-test'
+    const hash = createHash('sha256').update(secret).digest('hex')
+    const app = async (path: string, body?: unknown, key?: string, token = s.dana.app) => {
+      const r = await s.server.fetch(new Request(`https://team.test/v1/help${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, ...(key ? { 'x-agentdeck-approval': key } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), { address: '192.0.2.1' })
+      return { status: r.status, data: await r.json() }
+    }
+    const before = (await app('')).data
+    expect(before).toMatchObject({ canApprove: false, apps: [] })
+    expect((await app('/open', { id, hash: before.asked[0].hash }, secret)).status).toBe(403)
+    // The app cannot switch itself on.
+    expect((await app('/app', { hash, name: 'Laptop' })).status).toBe(403)
+    expect((await s.dana.post('app', { hash: 'short' })).status).toBe(400)
+    expect((await s.dana.post('app', { hash, name: 'Laptop' })).status).toBe(200)
+    const after = (await app('', undefined, secret)).data
+    expect(after).toMatchObject({ canApprove: true, apps: [{ id: hash.slice(0, 16), name: 'Laptop' }] })
+    // Somebody else's sign-in cannot use it.
+    const other = await app('/cancel', { id }, secret, s.noa.app)
+    expect(other.status).toBe(403)
+    expect((await app('/open', { id, hash: after.asked[0].hash }, secret)).status).toBe(200)
+    expect((await app('/app/remove', { id: hash.slice(0, 16) }, secret)).status).toBe(200)
+    expect((await app('/cancel', { id }, secret)).status).toBe(403)
   })
 })
 

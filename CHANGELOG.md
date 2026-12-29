@@ -19,8 +19,10 @@
   approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
   you. The team page gets a list layout, a per-person filter, help in columns and an **All teams** view for the
   server's owner.
+- **Help in the app:** a **Help** screen does what the web page's does. Approving from it needs a key you switch on once
+  from the web page, kept in your system keychain. D1 hosts also apply `server/migrations/d1/0011_help_approvers.sql`.
 - **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
-  that part and reports back, and a person approves every text and every piece of work, on the team's web page or, for those who turn it on there,
+  that part and reports back, and a person approves every text and every piece of work, on the team's web page, in the app or, for those who turn it on,
   in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP
   tools `help_review`, `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`,
   `list_helpers`. Update the server by re-running its setup or deploy script; D1 hosts also apply

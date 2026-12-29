@@ -29,6 +29,7 @@ import type { ProfileView } from '../../shared/profiles'
 import { ProfilePicker } from './Profiles'
 import { RivalModelTip } from './RivalModelTip'
 import { TeamDialog } from './TeamDialog'
+import { HelpView, useHelp } from './Help'
 import { ContextNote } from './InitialContext'
 import { SettingsDialog } from './SettingsDialog'
 import { LearningDialog } from './LearningDialog'
@@ -64,7 +65,7 @@ interface TeamGroup {
 }
 
 /** Team › project › sessions, with teammates' live sessions under the project they are working on. */
-type View = 'sessions' | 'overview' | 'tools'
+type View = 'sessions' | 'overview' | 'tools' | 'help'
 
 function buildTree(view: TeamsView | null, sessions: Session[], teammates: Presence[]): TeamGroup[] {
   const teams = view?.teams ?? [{ id: 'personal', name: 'Personal', ok: true }]
@@ -92,6 +93,7 @@ export function App() {
   const [newTeam, setNewTeam] = useState<string | undefined>()
   const [teams, setTeams] = useState<TeamsView | null>(null)
   const suggested = useReviewCount()
+  const help = useHelp()
   const [teammates, setTeammates] = useState<Presence[]>([])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -156,7 +158,7 @@ export function App() {
   )
   const [view, setViewState] = useState<View>(() => {
     const v = localStorage.getItem('agentdeck.view')
-    return v === 'overview' || v === 'tools' ? v : 'sessions'
+    return v === 'overview' || v === 'tools' || v === 'help' ? v : 'sessions'
   })
   const setView = (v: View) => {
     localStorage.setItem('agentdeck.view', v)
@@ -328,6 +330,13 @@ export function App() {
             <Icon name="tools" size={14} />
             Tools
           </button>
+          {help.teams.length > 0 && (
+            <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
+              <Icon name="users" size={14} />
+              Help
+              {help.count > 0 && <span className="tab-badge">{help.count}</span>}
+            </button>
+          )}
         </div>
         <SearchBox query={query} onQuery={setQuery} />
         {query.trim() ? (
@@ -490,6 +499,8 @@ export function App() {
       <main className="main">
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
+        ) : view === 'help' ? (
+          <HelpView teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
