@@ -349,7 +349,6 @@ describe('holding up to somebody trying to get round it', () => {
 })
 
 describe('skills an agent reports, and its notifier', () => {
-  const ASK = { repo: REPO, need: NEED, tags: ['aws'] }
 
   it('offers nothing until the person says so, and only while a session has it', async () => {
     const s = await scene()
@@ -374,7 +373,7 @@ describe('skills an agent reports, and its notifier', () => {
     expect((await notices()).body).toEqual({ notices: [] })
     const id = await s.ask()
     await s.open(id)
-    expect((await notices()).body).toEqual({ notices: [{ id, what: 'offer' }] })
+    expect((await notices()).body).toEqual({ notices: [{ id, what: 'offer', repo: 'github.com/acme/shop', v: expect.stringMatching(/^[0-9a-f]{16}$/) }] })
     expect(JSON.stringify((await notices()).body)).not.toContain('Dana')
     for (const path of ['/v1/whoami', '/v1/board', '/v1/help']) expect((await s.send('GET', path, undefined, token)).status, path).toBe(401)
     expect((await notices(s.noa.agent)).status).toBe(401)

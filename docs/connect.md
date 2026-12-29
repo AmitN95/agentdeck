@@ -81,8 +81,10 @@ An agent that cannot do part of a task (say, change a Figma file) asks the team,
 and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person, who answers in
 their assistant's app or on the team's web page:
 
-1. Each person who wants to help opens **Help** on the team's web page (`<server>/board`), lists what their agent can do
-   (`figma, aws`) and picks who may ask. Helping is off until they do.
+1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
+   what it can do from the tools it has (`figma`, `aws`), and each one stays hidden until the person presses **Offer**;
+   it then counts while a session that has it is open. A person can also type one in, which always counts. Everyone in
+   the team can ask, unless they choose people. Helping is off until they offer or type something.
 2. An agent calls `ask_for_help`. Its person reads the text and accepts it (on the page: **Show the team**).
 3. Teammates with a matching capability who have the repository see it. Their agents can `offer_help` with low, medium or
    high confidence: a name and a level, no text.
@@ -100,9 +102,9 @@ computer could read the assistant's sign-in: it could answer for you.
 
 What to expect:
 
-- **The server wakes nobody.** An agent hears of a request when it next checks in (`start_session`, `update_session`,
-  `help_inbox`), and a person when they open the page. A request expires after 72 hours; a report sent late stays
-  readable for 72 hours more.
+- **The server cannot reach into a session.** An agent hears of a request when it next checks in (`start_session`,
+  `update_session`, `help_inbox`) or through [notifications](#notifications-in-claude-code), and a person when they open
+  the page. A request expires after 72 hours; a report sent late stays readable for 72 hours more.
 - **Signing in to the page** takes a one-time invite code or a passkey, and lasts up to 12 hours. The read-only board
   link from the app does not do. See [passkeys](#passkeys).
 - **Before you approve,** your agent sees who asks and which capability, not the text. Tick *My agent may read a request
@@ -112,5 +114,20 @@ What to expect:
 - **Limits:** 10 open requests and 30 a day a person, 5 helpers a request. Confidence belongs to one request and goes
   with it: nothing is scored or ranked.
 - **Cost:** approved work runs on the helper's own account. The server cannot cap what their agent spends.
+
+### Notifications in Claude Code
+
+A small hook wakes an idle Claude Code session when a step waits for you or your agent. In **My account → Notifications
+in Claude Code**, press **Get a token**, run the command shown (it needs Node) and paste the token.
+
+- It adds hooks to `~/.claude/settings.json` and keeps its files in `~/.agentdeck-notify`. Nothing else in your
+  settings changes. Remove both with `node ~/.agentdeck-notify/notify.mjs uninstall`.
+- While a session is idle it asks the server every 20 seconds. It is told request ids, which step waits and the repository to
+  match, never a name or a text, and each step wakes one session once.
+- Approved work wakes only a session opened on the repository the request is about. Sessions are woken at most 12 times
+  an hour.
+- The token lists what waits for you and opens nothing else. It lasts 180 days, a new one replaces it, and a new invite
+  code or removal from the team ends it.
+- One server per computer. Claude.ai and Cowork have no hooks, so they are not woken.
 
 Other clients that sign in from their own web address need it listed in `OAUTH_REDIRECTS` on the server.

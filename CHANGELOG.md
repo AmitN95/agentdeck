@@ -12,6 +12,10 @@
   menu without typing the code again. Server-wide settings moved to **Teams & server**. **Help** lists requests by what
   needs you; what you help with and your passkeys are under **My account**, where everyone in the team can ask you
   unless you choose people.
+- **Help notifications and reported skills:** your agent reports what it can help with from its connected tools, and you
+  approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
+  you. The team page gets a list layout, a per-person filter, help in columns and an **All teams** view for the
+  server's owner.
 - **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
   that part and reports back, and a person approves every text and every piece of work, on the team's web page or, for those who turn it on there,
   in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP

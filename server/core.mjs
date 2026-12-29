@@ -1265,7 +1265,8 @@ export function teamServer({
       if (url.pathname === '/v1/help/notices' && req.method === 'GET') {
         const given = String(req.headers.authorization ?? '').replace(/^Bearer /, '')
         const person = await desk.notifier(given, adminHashes())
-        if (person) return send(200, { notices: await desk.notices(person) })
+        // Single sign-on that has lapsed stops this too.
+        if (person && !(person.id && (await signOnLapsed(person.id)))) return send(200, { notices: await desk.notices(person) })
         if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
         await attempts.failed(address)
         return send(401, { error: 'this notification token no longer works: make a new one on the team’s web page' })

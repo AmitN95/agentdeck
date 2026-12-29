@@ -51,6 +51,10 @@ Security fixes go into the latest release on `main`.
   Removing a passkey or using a new code ends the other browser sign-ins it could have opened. A passkey opens the web page and the assistant connect page,
   nothing else. Whoever holds an unused invite code can sign in as that person and add one, so send codes privately, and
   check **Passkeys** for keys you do not know.
+- **Help notifications** (optional) run a script from your own team server as Claude Code hooks on your computer: read
+  it before you install it, as you would any hook. Its token only lists request ids, steps and repository names, and
+  nothing the server sends is quoted to your agent. A skill your agent reports is shown to nobody until you offer it. The
+  server's owner can enter every team's console from their own web sign-in, and signing out ends all of them.
 - **Asking for help** (team server) passes one person's text to another's agent. A person approves a request,
   the work and a report: in a browser signed in to the team's web page, or in a prompt their assistant's app shows them
   (MCP elicitation, browser sign-ins only, once per question). No tool call approves by itself, and agent tokens and the

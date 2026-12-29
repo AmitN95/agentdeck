@@ -377,9 +377,11 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const id = me(who)
     const until = `now() + interval '${Math.min(Math.max(Math.trunc(minutes) || 1, 1), 1440)} minutes'`
     for (const tag of tags) {
-      const { rows } = await pool.query('select count(*)::int as n from help_reported where member = $1 and tag <> $2', [id, tag])
+      // What was never decided and no session has makes room; a shorter session does not cut a longer one short.
+      await pool.query("delete from help_reported where member = $1 and state = 'new' and live_until < now()", [id])
+      const { rows } = await pool.query("select count(*)::int as n from help_reported where member = $1 and tag <> $2 and state <> 'never'", [id, tag])
       if (rows[0].n >= MAX_REPORTED) continue
-      await pool.query(`insert into help_reported (member, tag, live_until) values ($1, $2, ${until}) on conflict (member, tag) do update set live_until = ${until}`, [id, tag])
+      await pool.query(`insert into help_reported (member, tag, live_until) values ($1, $2, ${until}) on conflict (member, tag) do update set live_until = case when help_reported.live_until > ${until} then help_reported.live_until else ${until} end`, [id, tag])
     }
   }
 
@@ -390,16 +392,18 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return { ok: true }
   }
 
-  /** What waits, for a notifier: ids and what kind of step, never a name or a text. */
+  /** What waits, for a notifier: ids, the kind of step, a version and the repository to match. No name and no text. */
   async function notices(who) {
-    const { asked, toHelp } = await inbox(who, { forAgent: true })
+    const { asked, toHelp } = await inbox(who)
     const steps = { open: 'offer', chosen: 'approve-work', approved: 'do', drafted: 'approve-report' }
     const mine = (r) => {
       if (r.state === 'waiting') return 'approve-request'
       if (r.offers.some((o) => o.state === 'sent')) return 'report'
       return r.state === 'open' && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined') ? 'choose' : null
     }
-    return [...toHelp.filter((r) => steps[r.state]).map((r) => ({ id: r.id, what: steps[r.state] })), ...asked.filter(mine).map((r) => ({ id: r.id, what: mine(r) }))]
+    // A second offer or report, or a redrafted one, is news again.
+    const notice = (r, what) => ({ id: r.id, what, repo: r.repo, v: textHash(JSON.stringify([r.state, r.offers?.map((o) => [o.member_id, o.state]), r.reportHash])).slice(0, 16) })
+    return [...toHelp.filter((r) => steps[r.state]).map((r) => notice(r, steps[r.state])), ...asked.filter(mine).map((r) => notice(r, mine(r)))]
   }
 
   /** A new notifier token for this person, shown once; the one before stops working. */

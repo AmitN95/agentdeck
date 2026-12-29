@@ -953,9 +953,37 @@ async function signInWithPasskey() {
 // Several teams on one server. The server's owner moves between their consoles without typing the admin code again.
 const ownerToken = () => sessionStorage.getItem('board')
 
+/** The owner's token, renewed if its hour ran out while they were on another team's page. */
+async function asOwner(path, body) {
+  try {
+    return await send(path, 'POST', ownerToken(), body)
+  } catch (e) {
+    const refreshToken = sessionStorage.getItem('refresh')
+    if (e.status !== 401 || !refreshToken) throw e
+    const pair = await send(`${ROOT}v1/session/refresh`, 'POST', null, { refreshToken })
+    sessionStorage.setItem('board', pair.token)
+    if (pair.refreshToken) sessionStorage.setItem('refresh', pair.refreshToken)
+    return send(path, 'POST', pair.token, body)
+  }
+}
+
+function endOtherTeams() {
+  const slugs = ['', ...JSON.parse(sessionStorage.getItem('teams') || '[]').map((t) => t.slug).filter(Boolean)]
+  for (const k of Object.keys(sessionStorage)) if (k.endsWith(':board')) slugs.push(k.slice(0, -':board'.length))
+  for (const slug of new Set(slugs)) {
+    if (slug === SLUG) continue
+    const at = slug ? `${slug}:` : ''
+    const held = sessionStorage.getItem(`${at}board`)
+    if (held) void send(`${ROOT}${slug ? `t/${slug}/` : ''}v1/session`, 'DELETE', held).catch(() => {})
+    for (const name of ['board', 'refresh', 'kind']) sessionStorage.removeItem(at + name)
+    sessionStorage.setItem(`${at}signed-out`, '1')
+  }
+  sessionStorage.removeItem('teams')
+}
+
 async function enterTeam(slug) {
   if (slug) {
-    const pair = await send(`${ROOT}v1/server/teams/enter`, 'POST', ownerToken(), { slug })
+    const pair = await asOwner(`${ROOT}v1/server/teams/enter`, { slug })
     sessionStorage.setItem(`${slug}:board`, pair.token)
     sessionStorage.setItem(`${slug}:refresh`, pair.refreshToken)
     sessionStorage.setItem(`${slug}:kind`, pair.kind)
@@ -1242,6 +1270,7 @@ $('signin').addEventListener('submit', async (e) => {
 })
 $('out').addEventListener('click', () => {
   if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
+  endOtherTeams()
   // Otherwise a browser the host knows would sign straight back in.
   sessionStorage.setItem(key('signed-out'), '1')
   showSignIn()
