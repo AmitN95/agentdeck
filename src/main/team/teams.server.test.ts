@@ -236,6 +236,26 @@ describe('several teams on one server', () => {
     expect((await set({ maximums: { lessonsPerDay: 99 } })).status).toBe(400)
   })
 
+  it('does not answer at a new address before its storage has been checked', async () => {
+    let ready = (): void => undefined
+    const made = new Promise<void>((done) => (ready = done))
+    let opening = (): void => undefined
+    const started = new Promise<void>((done) => (opening = done))
+    const s = server({
+      open: async () => {
+        opening()
+        await made
+        return d1(openD1())
+      }
+    })
+    const adding = s.add('platform')
+    await started
+    expect((await s.call('/t/platform/v1/whoami')).status).toBe(404)
+    ready()
+    expect((await adding).body.teams[0].closed).toBe(false)
+    expect((await s.call('/t/platform/v1/whoami')).status).toBe(200)
+  })
+
   it('does not keep a team whose storage could not be made', async () => {
     let fail = true
     const s = server({ open: async () => (fail ? Promise.reject(new Error('no room')) : d1(openD1())), onError: () => {} })

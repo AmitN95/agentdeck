@@ -25,6 +25,8 @@ Changes to the team server. Update it by re-running its setup or deploy script; 
 - **The knowledge vault is built from your whole history:** choosing a folder, or **Sync now**, writes every approved
   lesson and recorded decision of your teams, not only those of repositories with a session open.
 - **Fix:** choosing a different vault folder left out what the previous one had been given.
+- **Fixed:** the web console keeps a separate sign-in for each team on one server, and a new team's address answers only
+  once its storage has been checked.
 - The README, docs and site say up front that the app is optional: a team server alone works from Claude.
 
 ## 0.17.2

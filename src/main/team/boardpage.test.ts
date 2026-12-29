@@ -96,6 +96,21 @@ afterEach(() => {
 })
 
 describe('signing in', () => {
+  it('keeps a sign-in of its own for each team on the same host', async () => {
+    sessionStorage.setItem('board', 'adb_first')
+    history.replaceState(null, '', '/t/mobile/board')
+    new Function(web('board.js'))()
+    await settle()
+    // Nothing of the first team's is sent to this one, or lost.
+    expect(asked.join(' ')).not.toContain('adb_first')
+    expect(sessionStorage.getItem('board')).toBe('adb_first')
+    history.replaceState(null, '', '/t/mobile/board#code=adl_once')
+    new Function(web('board.js'))()
+    await settle()
+    expect(sessionStorage.getItem('/t/mobile/board')).toBe('adb_session')
+    expect(sessionStorage.getItem('board')).toBe('adb_first')
+  })
+
   it('uses the one-time code from the app and removes it from the address', async () => {
     await open()
     expect(asked).toEqual(['v1/board/session Bearer adl_once', 'v1/board Bearer adb_session'])

@@ -67,12 +67,15 @@ const shortId = (t) => (t.ticket.startsWith(`${repoName(t.repo)}#`) ? t.ticket.s
 const avatarClass = (name) => `avatar c${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 6}`
 const initials = (name) => name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase()
 
-let token = sessionStorage.getItem('board')
+// Several teams can share one host, at /t/<name>/: each keeps its own sign-in.
+const team = new URL('.', location.href).pathname
+const slot = (name) => (team === '/' ? name : `${team}${name}`)
+let token = sessionStorage.getItem(slot('board'))
 // Held by a sign-in with a code: it may review lessons and manage people, and renews itself. A link from the app only reads.
-let refreshToken = sessionStorage.getItem('refresh')
+let refreshToken = sessionStorage.getItem(slot('refresh'))
 let renewing
 let me = null
-let kind = sessionStorage.getItem('kind') || 'selfhosted'
+let kind = sessionStorage.getItem(slot('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
 const edits = new Map()
@@ -98,9 +101,9 @@ async function send(path, method, bearer, body) {
 function keep(pair) {
   token = pair.token
   refreshToken = pair.refreshToken ?? null
-  sessionStorage.setItem('board', token)
-  if (refreshToken) sessionStorage.setItem('refresh', refreshToken)
-  else sessionStorage.removeItem('refresh')
+  sessionStorage.setItem(slot('board'), token)
+  if (refreshToken) sessionStorage.setItem(slot('refresh'), refreshToken)
+  else sessionStorage.removeItem(slot('refresh'))
 }
 
 async function api(path, method = 'GET', body) {
@@ -139,7 +142,7 @@ async function signIn(given) {
   try {
     const pair = await send('v1/web/session', 'POST', null, { code: given })
     kind = pair.kind
-    sessionStorage.setItem('kind', kind)
+    sessionStorage.setItem(slot('kind'), kind)
     keep(pair)
   } catch (e) {
     if (e.status !== 401 || given.startsWith('inv_')) throw e
@@ -156,8 +159,8 @@ function showSignIn(message) {
   me = lessons = members = settings = null
   edits.clear()
   view = 'board'
-  sessionStorage.removeItem('board')
-  sessionStorage.removeItem('refresh')
+  sessionStorage.removeItem(slot('board'))
+  sessionStorage.removeItem(slot('refresh'))
   $('code-box').replaceChildren()
   $('code-box').hidden = true
   if ($('sheet').open) $('sheet').close()
@@ -852,7 +855,7 @@ $('close').append(icon('close', 16))
 $('signin').addEventListener('submit', async (e) => {
   e.preventDefault()
   if (document.body.dataset.browserSignin !== undefined) {
-    sessionStorage.removeItem('signed-out')
+    sessionStorage.removeItem(slot('signed-out'))
     await signInFromHost()
     if (token) await start()
     else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
@@ -869,7 +872,7 @@ $('signin').addEventListener('submit', async (e) => {
 $('out').addEventListener('click', () => {
   if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
   // Otherwise a browser the host knows would sign straight back in.
-  sessionStorage.setItem('signed-out', '1')
+  sessionStorage.setItem(slot('signed-out'), '1')
   showSignIn()
 })
 $('theme').addEventListener('click', () => {
@@ -891,7 +894,7 @@ document.addEventListener('keydown', (e) => {
 })
 /** The host knows this server's browser users, and this tab has not been signed out. */
 function hostSignsIn() {
-  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem('signed-out')
+  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem(slot('signed-out'))
 }
 
 /** Where the host signs browsers in itself, ask it; if it does not know this one, the sign-in form stays. */
@@ -900,7 +903,7 @@ async function signInFromHost() {
   try {
     const pair = await send('v1/web/session', 'POST')
     kind = pair.kind
-    sessionStorage.setItem('kind', kind)
+    sessionStorage.setItem(slot('kind'), kind)
     keep(pair)
   } catch {
     // Not signed in there.

@@ -119,10 +119,12 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
       return { teams: (await rows()).map((t) => ({ slug: t.slug, name: t.name, closed: !!t.closed, path: `t/${t.slug}` })), ...(await settings()), most: MOST }
     },
     async create(slug, name) {
-      const added = await pool.query('insert into server_teams (slug, name) values ($1, $2) on conflict (slug) do nothing', [slug, name])
+      // Closed until its storage is checked: a request arriving meanwhile must not open it without that check.
+      const added = await pool.query('insert into server_teams (slug, name, closed) values ($1, $2, true) on conflict (slug) do nothing', [slug, name])
       if (!added.rowCount) return false
       try {
         await instance(slug, name, true)
+        await pool.query('update server_teams set closed = false where slug = $1', [slug])
       } catch (e) {
         await pool.query('delete from server_teams where slug = $1', [slug])
         // Postgres: the schema is there without the team, say after restoring an older backup.
