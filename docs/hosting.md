@@ -235,7 +235,7 @@ An invite carries the team's address, so the desktop app, agents and the web con
 **Who does what.**
 
 - The **server owner** (the holder of `TEAM_TOKEN`) creates and closes teams, and sets the server-wide standard values
-  and maximums. In the web console of the first team: **Settings → Teams on this server**. The owner can sign in to
+  and maximums. In the web console of the first team: **Teams & server**. The owner can sign in to
   every team's console with the same code, and invites each team's first admin there.
 - Each **team's admins** set their own limits, within the server's maximums. A limit they leave empty follows the
   server's standard value.

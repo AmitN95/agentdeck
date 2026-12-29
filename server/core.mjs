@@ -222,7 +222,7 @@ const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events',
   'GET /v1/help', 'POST /v1/help/settings', 'POST /v1/help/open', 'POST /v1/help/approve', 'POST /v1/help/cancel',
   'GET /v1/web/passkeys', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove',
   // The team's settings. Each route checks itself who may: an admin, or the team's creator.
-  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/settings'])
+  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/teams/enter', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -1392,6 +1392,9 @@ export function teamServer({
 
   return {
     handle,
+
+    /** A web page sign-in for the holder of a server token, on a server that holds several teams (teams.mjs). */
+    openWeb: async (adminHash) => ({ ...(await signIns.open({ adminHash, scope: 'web', maxMs: 12 * 3_600_000 })), team: teamName, kind }),
 
     /** The same for a web standard Request, where `prefix` is the path this server is under. Answers a Response. */
     async fetch(request, { prefix: under = '', address } = {}) {

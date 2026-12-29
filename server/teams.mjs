@@ -28,6 +28,15 @@ export const serverRoutes = (server, body, HttpError) => {
       if (!(await server.create(slug, name.trim()))) throw new HttpError(409, 'that address is taken, or the database still holds data for it')
       return server.describe()
     },
+    // The owner's web page moving to another team's console: a sign-in there, for the server token it already holds.
+    'POST /v1/server/teams/enter': async (req, _url, who) => {
+      ownerOnly(who)
+      if (who.only !== 'web') throw new HttpError(403, 'do this on the team’s web page')
+      const { slug } = await body(req)
+      const pair = await server.enter(String(slug), who.adminHash)
+      if (!pair) throw new HttpError(404, 'no such team')
+      return pair
+    },
     'POST /v1/server/teams/close': async (req, _url, who) => {
       ownerOnly(who)
       const { slug, closed } = await body(req)
@@ -130,6 +139,10 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
         throw e
       }
       return true
+    },
+    async enter(slug, adminHash) {
+      const team = NAME.test(slug) ? await row(slug) : null
+      return team && !team.closed ? (await instance(slug, team.name)).openWeb(adminHash) : null
     },
     async close(slug, closed) {
       return !!(await pool.query('update server_teams set closed = $2 where slug = $1', [slug, closed])).rowCount

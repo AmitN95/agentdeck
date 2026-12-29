@@ -67,12 +67,16 @@ const shortId = (t) => (t.ticket.startsWith(`${repoName(t.repo)}#`) ? t.ticket.s
 const avatarClass = (name) => `avatar c${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 6}`
 const initials = (name) => name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase()
 
-let token = sessionStorage.getItem('board')
+// Every team's console is on the same origin, so what is kept is kept under the team's own path.
+const ROOT = location.pathname.replace(/(t\/[^/]+\/)?(board|review)$/, '')
+const SLUG = /\/t\/([^/]+)\/(board|review)$/.exec(location.pathname)?.[1] ?? ''
+const key = (name) => (SLUG ? `${SLUG}:${name}` : name)
+let token = sessionStorage.getItem(key('board'))
 // Held by a sign-in with a code: it may review lessons and manage people, and renews itself. A link from the app only reads.
-let refreshToken = sessionStorage.getItem('refresh')
+let refreshToken = sessionStorage.getItem(key('refresh'))
 let renewing
 let me = null
-let kind = sessionStorage.getItem('kind') || 'selfhosted'
+let kind = sessionStorage.getItem(key('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
 const edits = new Map()
@@ -98,9 +102,9 @@ async function send(path, method, bearer, body) {
 function keep(pair) {
   token = pair.token
   refreshToken = pair.refreshToken ?? null
-  sessionStorage.setItem('board', token)
-  if (refreshToken) sessionStorage.setItem('refresh', refreshToken)
-  else sessionStorage.removeItem('refresh')
+  sessionStorage.setItem(key('board'), token)
+  if (refreshToken) sessionStorage.setItem(key('refresh'), refreshToken)
+  else sessionStorage.removeItem(key('refresh'))
 }
 
 async function api(path, method = 'GET', body) {
@@ -139,7 +143,7 @@ async function signIn(given) {
   try {
     const pair = await send('v1/web/session', 'POST', null, { code: given })
     kind = pair.kind
-    sessionStorage.setItem('kind', kind)
+    sessionStorage.setItem(key('kind'), kind)
     keep(pair)
   } catch (e) {
     if (e.status !== 401 || given.startsWith('inv_')) throw e
@@ -158,8 +162,8 @@ function showSignIn(message) {
   view = 'board'
   for (const id of ['help-mine', 'help-askers', 'passkeys']) $(id).replaceChildren()
   edits.clear()
-  sessionStorage.removeItem('board')
-  sessionStorage.removeItem('refresh')
+  sessionStorage.removeItem(key('board'))
+  sessionStorage.removeItem(key('refresh'))
   $('code-box').replaceChildren()
   $('code-box').hidden = true
   if ($('sheet').open) $('sheet').close()
@@ -326,7 +330,7 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
-const TITLES = { board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Settings', connect: 'Connect' }
+const TITLES = { board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Team settings', connect: 'Connect', account: 'My account', server: 'Teams & server' }
 const admin = () => me?.role === 'admin'
 const reviews = () => admin() || me?.reviewBy === 'members'
 
@@ -451,9 +455,10 @@ let settings
 
 /** Its own line, which the board's refresh leaves alone; it stays until the next change. */
 function refused(message = '') {
-  $('settings-error').textContent = message
-  $('settings-error').hidden = !message
-  if (message) $('settings-error').scrollIntoView?.({ block: 'nearest' })
+  const line = $(view === 'server' ? 'server-error' : 'settings-error')
+  line.textContent = message
+  line.hidden = !message
+  if (message) line.scrollIntoView?.({ block: 'nearest' })
 }
 
 async function loadSettings() {
@@ -569,11 +574,12 @@ function drawServer(keepTyped) {
   $('teams').replaceChildren(
     ...server.teams.map((t) => {
       const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed })
-      // A new tab with its own sign-in: this one stays as it is.
-      const open = el('a', '', t.path)
+      const open = el('a', '', 'Manage')
       open.href = `${t.path}/board`
-      open.target = '_blank'
-      open.rel = 'noreferrer'
+      open.addEventListener('click', (e) => {
+        e.preventDefault()
+        void enterTeam(t.slug).catch((err) => refused(err.message))
+      })
       return el('div', 'member', el('span', 'who', el('span', '', t.name), t.closed ? el('small', 'muted', 'closed, its data is kept') : open), t.closed ? action('Reopen', '', close) : confirmed('Close', close, 'Stop this team: sure?'))
     })
   )
@@ -651,7 +657,9 @@ function limitsChanged() {
 }
 
 function subtitle() {
-  if (view === 'settings') return settings?.server?.teams ? 'Changes apply to this team, unless they say every team.' : 'Changes apply to the whole team.'
+  if (view === 'settings') return `Only for ${data.team}.`
+  if (view === 'server') return 'What applies to the whole server.'
+  if (view === 'account') return 'Yours in this team.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'help') return 'What your agent asked for, and what teammates ask of you.'
@@ -681,29 +689,65 @@ async function helpDo(path, body) {
   }
 }
 
+let capabilities = []
+
+function drawChips() {
+  $('help-chips').replaceChildren(
+    ...capabilities.map((name) => {
+      const chip = el('button', 'pick on', `${name} ×`)
+      chip.type = 'button'
+      chip.setAttribute('aria-label', `Remove ${name}`)
+      chip.addEventListener('click', () => {
+        capabilities = capabilities.filter((c) => c !== name)
+        drawChips()
+      })
+      return chip
+    })
+  )
+}
+
+function addCapability() {
+  for (const name of $('help-add').value.split(',').map((c) => c.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean)) if (!capabilities.includes(name)) capabilities.push(name)
+  $('help-add').value = ''
+  drawChips()
+}
+
+function helpStatus() {
+  const s = help.settings
+  if (!s.capabilities.length) return 'You are not offering help to teammates.'
+  const who = s.askers ? `${s.askers.length} ${s.askers.length === 1 ? 'person' : 'people'} you chose` : 'everyone in this team'
+  return `You help with ${s.capabilities.join(', ')}. ${who[0].toUpperCase()}${who.slice(1)} can ask.`
+}
+
 function fillHelpSettings() {
   const s = help.settings
-  $('help-capabilities').value = s.capabilities.join(', ')
+  capabilities = [...s.capabilities]
+  drawChips()
+  $('help-add').value = ''
   $('help-reads').checked = s.reads
   $('help-prompts').checked = s.prompts
-  const boxes = help.teammates.map((p) => {
-    const box = el('input')
-    box.type = 'checkbox'
-    box.value = p.id
-    box.checked = !s.askers || s.askers.includes(p.id)
-    return el('label', 'setting check', box, el('span', '', p.name))
-  })
-  $('help-askers').replaceChildren(el('legend', 'muted', 'Who may ask me'), ...boxes)
+  $('help-some').checked = !!s.askers
+  $('help-everyone').checked = !s.askers
+  $('help-askers').hidden = !s.askers
+  $('help-askers').replaceChildren(
+    ...help.teammates.map((p) => {
+      const box = el('input')
+      box.type = 'checkbox'
+      box.value = p.id
+      box.checked = !!s.askers?.includes(p.id)
+      return el('label', 'pick', box, el('span', '', p.name))
+    })
+  )
 }
 
 async function saveHelpSettings() {
-  const boxes = [...$('help-askers').querySelectorAll('input')]
-  const ticked = boxes.filter((b) => b.checked).map((b) => b.value)
+  // Something typed and not yet added counts.
+  addCapability()
   $('help-saved').textContent = ''
   await helpDo('settings', {
-    capabilities: $('help-capabilities').value.split(',').map((c) => c.trim()).filter(Boolean),
-    // Everybody ticked also means people who join later.
-    askers: ticked.length === boxes.length ? null : ticked,
+    capabilities,
+    // Everyone also means people who join later.
+    askers: $('help-some').checked ? [...$('help-askers').querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value) : null,
     reads: $('help-reads').checked,
     prompts: $('help-prompts').checked
   })
@@ -744,8 +788,15 @@ function drawHelp() {
   helpDrawn = JSON.stringify(help)
   // What waits for you comes first.
   const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted'
-  const cards = [...help.asked.map((r) => [waits(r), askedCard(r)]), ...help.toHelp.map((r) => [waits(r), toHelpCard(r)])].sort((a, b) => b[0] - a[0])
-  $('help-mine').replaceChildren(...(cards.length ? cards.map((c) => c[1]) : [el('p', 'muted', 'No requests right now.')]))
+  const done = (r) => r.state === 'closed' || r.state === 'sent' || r.offers?.some((o) => o.state === 'sent')
+  const group = (r) => (waits(r) ? 'Needs you' : done(r) ? 'Done' : 'In progress')
+  const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
+  const groups = ['Needs you', 'In progress', 'Done'].flatMap((name) => {
+    const these = cards.filter((c) => c[0] === name).map((c) => c[1])
+    return these.length ? [el('p', 'group-title', name), ...these] : []
+  })
+  $('help-mine').replaceChildren(...(groups.length ? groups : [el('p', 'muted', 'No requests right now. Your agent asks by itself when it needs something you or it cannot do.')]))
+  $('help-status').textContent = helpStatus()
   // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
   if (!changed) return
   const buttons = [...$('help-mine').querySelectorAll('button.primary')]
@@ -783,9 +834,45 @@ async function signInWithPasskey() {
   const { challenge, rpId } = await send('v1/web/passkeys/challenge', 'POST', null, {})
   const pair = await send('v1/web/passkeys/signin', 'POST', null, await window.passkeys.get(challenge, rpId))
   kind = pair.kind
-  sessionStorage.setItem('kind', kind)
+  sessionStorage.setItem(key('kind'), kind)
   keep(pair)
   await start()
+}
+
+// Several teams on one server. The server's owner moves between their consoles without typing the admin code again.
+const ownerToken = () => sessionStorage.getItem('board')
+
+async function enterTeam(slug) {
+  if (slug) {
+    const pair = await send(`${ROOT}v1/server/teams/enter`, 'POST', ownerToken(), { slug })
+    sessionStorage.setItem(`${slug}:board`, pair.token)
+    sessionStorage.setItem(`${slug}:refresh`, pair.refreshToken)
+    sessionStorage.setItem(`${slug}:kind`, pair.kind)
+  }
+  location.assign(`${ROOT}${slug ? `t/${slug}/` : ''}board`)
+}
+
+/** The team menu, and the server's own page: only for its owner, on a server that holds several teams. */
+async function loadTeams() {
+  let list = null
+  if (!SLUG && me.owner) {
+    const server = await api('v1/server').catch(() => null)
+    if (server?.teams) {
+      list = [{ slug: '', name: me.team ?? 'First team' }, ...server.teams.filter((t) => !t.closed).map((t) => ({ slug: t.slug, name: t.name }))]
+      // Names only, so a further team's console can offer the same menu.
+      sessionStorage.setItem('teams', JSON.stringify(list))
+    }
+  } else if (SLUG && me.owner) list = JSON.parse(sessionStorage.getItem('teams') || 'null')
+  document.querySelector('[data-view="server"]').hidden = $('server-title').hidden = SLUG !== '' || !list
+  $('team-switch').hidden = !list || list.length < 2
+  $('team-switch').replaceChildren(
+    ...(list ?? []).map((t) => {
+      const option = el('option', '', t.name)
+      option.value = t.slug
+      option.selected = t.slug === SLUG
+      return option
+    })
+  )
 }
 
 async function show(next) {
@@ -796,10 +883,14 @@ async function show(next) {
   else if (next === 'people') await loadMembers()
   else if (next === 'help') {
     helpDrawn = ''
-    await loadPasskeys()
     return loadHelp(true)
+  } else if (next === 'account') {
+    $('help-settings').hidden = !me.features?.includes('help')
+    $('help-saved').textContent = ''
+    await loadPasskeys()
+    if (me.features?.includes('help')) await loadHelp(true)
   }
-  else if (next === 'settings') {
+  else if (next === 'settings' || next === 'server') {
     refused()
     drawSettings()
     try {
@@ -864,6 +955,8 @@ async function load() {
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
     document.querySelector('[data-view="settings"]').hidden = !admin()
     document.querySelector('[data-view="help"]').hidden = !me.features?.includes('help')
+    document.querySelector('[data-view="account"]').hidden = !me.features?.includes('help')
+    await loadTeams()
     if (location.pathname.endsWith('/review')) view = 'lessons'
     await loadLessons()
     drawn = ''
@@ -927,10 +1020,19 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'people'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
 $('passkey-signin').hidden = !passkeysHere()
 $('passkey-signin').addEventListener('click', () => void signInWithPasskey().catch((e) => showSignIn(e.name === 'NotAllowedError' ? '' : e.message)))
 $('add-passkey').addEventListener('click', () => void addPasskey().catch((e) => e.name !== 'NotAllowedError' && fail(e.message)))
+$('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => fail(e.message)))
+$('help-change').addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
+$('help-add-button').addEventListener('click', addCapability)
+$('help-add').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return
+  e.preventDefault()
+  addCapability()
+})
+for (const id of ['help-everyone', 'help-some']) $(id).addEventListener('change', () => ($('help-askers').hidden = !$('help-some').checked))
 $('help-settings').addEventListener('submit', (e) => {
   e.preventDefault()
   fail()
@@ -997,7 +1099,7 @@ $('close').append(icon('close', 16))
 $('signin').addEventListener('submit', async (e) => {
   e.preventDefault()
   if (document.body.dataset.browserSignin !== undefined) {
-    sessionStorage.removeItem('signed-out')
+    sessionStorage.removeItem(key('signed-out'))
     await signInFromHost()
     if (token) await start()
     else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
@@ -1014,7 +1116,7 @@ $('signin').addEventListener('submit', async (e) => {
 $('out').addEventListener('click', () => {
   if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
   // Otherwise a browser the host knows would sign straight back in.
-  sessionStorage.setItem('signed-out', '1')
+  sessionStorage.setItem(key('signed-out'), '1')
   showSignIn()
 })
 $('theme').addEventListener('click', () => {
@@ -1036,7 +1138,7 @@ document.addEventListener('keydown', (e) => {
 })
 /** The host knows this server's browser users, and this tab has not been signed out. */
 function hostSignsIn() {
-  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem('signed-out')
+  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem(key('signed-out'))
 }
 
 /** Where the host signs browsers in itself, ask it; if it does not know this one, the sign-in form stays. */
@@ -1045,7 +1147,7 @@ async function signInFromHost() {
   try {
     const pair = await send('v1/web/session', 'POST')
     kind = pair.kind
-    sessionStorage.setItem('kind', kind)
+    sessionStorage.setItem(key('kind'), kind)
     keep(pair)
   } catch {
     // Not signed in there.

@@ -669,6 +669,29 @@ describe('the Settings tab', () => {
     ])
   })
 
+  it('asks everyone in the team unless you choose people, and takes capabilities one at a time', async () => {
+    const HELP = { asked: [], toHelp: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }] }
+    await signIn(creator, { 'v1/help': HELP, 'v1/whoami': { ...creator, features: ['help'] } })
+    press('[data-view="help"]')
+    await settle()
+    expect($('help-status').textContent).toBe('You help with figma. Everyone in this team can ask.')
+    press('#help-change')
+    for (let i = 0; i < 4; i++) await settle()
+    expect($('view-account').hidden).toBe(false)
+    expect($('help-askers').hidden).toBe(true)
+    $<HTMLInputElement>('help-add').value = 'AWS, Product Spec'
+    press('#help-add-button')
+    press('#help-chips button')
+    await fire('help-settings', 'submit')
+    expect(posted().at(-1)).toEqual(['v1/help/settings', { capabilities: ['aws', 'product-spec'], askers: null, reads: false, prompts: false }])
+    $<HTMLInputElement>('help-some').checked = true
+    $('help-some').dispatchEvent(new Event('change'))
+    expect($('help-askers').hidden).toBe(false)
+    all('#help-askers input')[1].click()
+    await fire('help-settings', 'submit')
+    expect(posted().at(-1)![1]).toMatchObject({ askers: ['b'] })
+  })
+
   it('does not show a change made offline as saved', async () => {
     await signIn(creator)
     await show()

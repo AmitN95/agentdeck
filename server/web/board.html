@@ -23,6 +23,7 @@
   <div id="app" class="app" hidden>
     <aside class="sidebar glass">
       <div class="brand"><img src="mark.svg" alt="" width="44" height="44"><span><strong>AgentDeck</strong><small id="team"></small></span></div>
+      <select id="team-switch" class="team-switch" aria-label="Team" hidden></select>
       <nav class="nav" aria-label="View">
         <button type="button" class="repo" data-view="board" aria-pressed="true"></button>
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
@@ -31,6 +32,9 @@
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
         <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="account" aria-pressed="false" hidden></button>
+        <p class="group-title" id="server-title" hidden>All teams</p>
+        <button type="button" class="repo" data-view="server" aria-pressed="false" hidden></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>
@@ -72,22 +76,56 @@
       </section>
 
       <section id="view-help" class="stack" hidden>
-        <p class="note">An agent can ask the team for help. Nothing is shared and no work starts until a person approves it here.</p>
+        <div class="panel help-bar"><span id="help-status"></span><button type="button" id="help-change">Change</button></div>
         <div id="help-mine" class="stack"></div>
+      </section>
+
+      <section id="view-account" class="stack" hidden>
+        <form id="help-settings" class="panel">
+          <h2>Helping teammates</h2>
+          <label for="help-add" class="muted">What your agent can help with</label>
+          <div id="help-chips" class="chips"></div>
+          <div class="row"><input id="help-add" autocomplete="off" maxlength="40" placeholder="Type one, e.g. figma, and press Enter"><button type="button" id="help-add-button">Add</button></div>
+          <p class="muted">With none listed, nobody can ask you.</p>
+          <fieldset class="choice"><legend class="muted">Who can ask you</legend>
+            <label><input type="radio" name="help-who" id="help-everyone" value="everyone" checked><span>Everyone in this team</span></label>
+            <label><input type="radio" name="help-who" id="help-some" value="some"><span>Only people I choose</span></label>
+          </fieldset>
+          <fieldset id="help-askers" class="chips" aria-label="People who can ask you" hidden></fieldset>
+          <label class="setting check"><input id="help-reads" type="checkbox"><span>Let my agent read a request before I approve it<small class="muted">So it can say how confident it is.</small></span></label>
+          <label class="setting check"><input id="help-prompts" type="checkbox"><span>Ask me to approve inside my assistant’s app<small class="muted">Anything that can read that app’s sign-in could answer for me.</small></span></label>
+          <div class="save"><button type="submit" class="primary">Save</button><span id="help-saved" class="muted" role="status"></span></div>
+        </form>
         <section id="passkeys-panel" class="panel" hidden>
           <h2>Passkeys</h2>
           <p class="muted">Sign in to this page with Touch ID, your phone or a security key, with no invite code.</p>
           <div id="passkeys"></div>
           <div class="save"><button type="button" id="add-passkey">Add a passkey</button><span id="passkey-added" class="muted" role="status"></span></div>
         </section>
-        <form id="help-settings" class="panel">
-          <h2>Help I offer</h2>
-          <label for="help-capabilities" class="muted">What your agent can do, separated by commas. Leave empty to switch helping off.</label>
-          <input id="help-capabilities" autocomplete="off" maxlength="800" placeholder="figma, aws">
-          <label class="setting check"><input id="help-reads" type="checkbox"><span>My agent may read a request before I approve it, to say how confident it is</span></label>
-          <label class="setting check"><input id="help-prompts" type="checkbox"><span>Also ask me to approve inside my assistant’s app. Anything that can read that app’s sign-in could answer for me</span></label>
-          <fieldset id="help-askers" class="askers"></fieldset>
-          <div class="save"><button type="submit">Save</button><span id="help-saved" class="muted" role="status"></span></div>
+      </section>
+
+      <section id="view-server" class="stack" hidden>
+        <p id="server-error" class="error" role="alert" hidden></p>
+        <section id="teams-panel" class="panel" hidden>
+          <h2>Teams on this server</h2>
+          <p class="muted">Each team has its own people, lessons, board and settings. Open one to manage it, or choose it at the top of the sidebar.</p>
+          <div id="teams"></div>
+          <form id="add-team" class="row">
+            <label for="team-name" class="sr">Team name</label><input id="team-name" autocomplete="off" maxlength="200" required placeholder="Team name">
+            <label for="team-slug" class="sr">Address</label><input id="team-slug" autocomplete="off" maxlength="31" required pattern="[a-z][a-z0-9\-]{1,30}" title="2 to 31 lower case letters, digits and dashes, starting with a letter" placeholder="address, e.g. platform">
+            <button type="submit">Add team</button>
+          </form>
+        </section>
+        <form id="server-settings" class="panel" hidden>
+          <h2>For every team</h2>
+          <p class="muted">A team’s admins can change their own limits, up to the maximum. Where they have not, the standard value applies. Empty a box for the built-in one.</p>
+          <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
+          <div class="setting pair"><span>Lessons a person can add a minute</span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
+          <div class="setting pair"><span>Lessons a person can add a day</span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
+          <div class="setting pair"><span>Suggestions waiting for review</span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
+          <div class="setting pair"><span>Days of activity history</span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
+          <p id="server-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-server">Save for every team</button><span id="server-saved" class="muted" role="status"></span></div>
         </form>
       </section>
 
@@ -154,27 +192,6 @@
           <p id="history-note" class="muted"></p>
           <p id="history-warning" class="error" role="alert" hidden></p>
           <div class="save"><button type="submit" id="save-limits">Save limits</button><span id="limits-saved" class="muted" role="status"></span></div>
-        </form>
-        <section id="teams-panel" class="panel" hidden>
-          <h2>Teams on this server</h2>
-          <p class="muted">Each team has its own people, lessons, board and settings. Sign in to a team’s console with your admin code to invite its first admin.</p>
-          <div id="teams"></div>
-          <form id="add-team" class="row">
-            <label for="team-name" class="sr">Team name</label><input id="team-name" autocomplete="off" maxlength="200" required placeholder="Team name">
-            <label for="team-slug" class="sr">Address</label><input id="team-slug" autocomplete="off" maxlength="31" required pattern="[a-z][a-z0-9\-]{1,30}" title="2 to 31 lower case letters, digits and dashes, starting with a letter" placeholder="address, e.g. platform">
-            <button type="submit">Add team</button>
-          </form>
-        </section>
-        <form id="server-settings" class="panel" hidden>
-          <h2>For every team</h2>
-          <p class="muted">A team’s admins can change their own limits, up to the maximum. Where they have not, the standard value applies. Empty a box for the built-in one.</p>
-          <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
-          <div class="setting pair"><span>Lessons a person can add a minute</span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
-          <div class="setting pair"><span>Lessons a person can add a day</span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
-          <div class="setting pair"><span>Suggestions waiting for review</span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
-          <div class="setting pair"><span>Days of activity history</span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
-          <p id="server-warning" class="error" role="alert" hidden></p>
-          <div class="save"><button type="submit" id="save-server">Save for every team</button><span id="server-saved" class="muted" role="status"></span></div>
         </form>
         <section class="panel">
           <h2>Token savers</h2>

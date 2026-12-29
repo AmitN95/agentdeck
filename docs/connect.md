@@ -66,7 +66,7 @@ It can also ask teammates for help and help them, below.
 Sign in to the team's web page with Touch ID, a phone or a security key instead of a code.
 
 1. Sign in to `<server>/board` with an invite code once. Someone who joined earlier needs one new code from the team's creator.
-2. Open **Help → Passkeys → Add a passkey**.
+2. Open **My account → Add a passkey**.
 3. From then on press **Sign in with a passkey** there. The page that connects an assistant offers it too, so you need no
    code to add Claude again.
 
