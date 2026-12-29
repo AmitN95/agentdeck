@@ -36,11 +36,18 @@ export const stored = (doc) =>
   })
 
 /**
- * The same deny list the tool drafts use: no fetch-and-run, no piping downloads into a shell. Read pipe by pipe, so the
- * time it takes grows with the text's length, not its square.
+ * A shell, or `source`, handed what curl or wget fetched (process substitution, `-c "$(…)"`, a here-string). Every
+ * repeated part begins with a character the part before it cannot take, so the time grows with the text's length.
+ */
+const RUNS_FETCHED = /(?:(?:^|[\s;&|(`/])(?:ba|z|da|k)?sh(?:[ \t]+-[\w=-]*)*|(?:^|[;&|({`])[ \t]*(?:source|\.))[ \t]+(?:(?:<[ \t]*)?<\(|(?:<<<[ \t]*)?["']?\$\()[ \t]*(?:sudo[ \t]+)?(?:curl|wget)\b/m
+
+/**
+ * The plain ways to download code and run it: a download piped into a shell, or handed to one. A help for whoever
+ * approves a command, not a guarantee: a script can do the same in ways no list names. Read pipe by pipe, so the time it
+ * takes grows with the text's length, not its square.
  */
 export function downloadsAndRuns(content) {
-  if (/\beval\s+"?\$\((curl|wget)/.test(content)) return true
+  if (/\beval\s+"?\$\((curl|wget)/.test(content) || RUNS_FETCHED.test(content)) return true
   const parts = content.split('|')
   const intoShell = /^\s*(sudo\s+)?(ba|z)?sh\b/
   const lastLine = (part) => part.slice(part.lastIndexOf('\n') + 1)

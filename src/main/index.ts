@@ -1,6 +1,6 @@
 import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
-import type { ReviewAsk } from '../shared/asks'
+import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
@@ -9,7 +9,7 @@ import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, shell, nativeTheme, screen } from 'electron'
-import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
+import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
 import { atomicDown } from './atomic'
@@ -1115,6 +1115,8 @@ ipcMain.handle('sessions:insights', () => sessions.insights())
 ipcMain.handle('review:count', () => sessions.reviewCount())
 ipcMain.handle('review:by', (_e, id: string, who: 'admin' | 'members') => teams.get(id).setReviewBy(who === 'members' ? 'members' : 'admin'))
 ipcMain.handle('review:second', (_e, id: string, on: boolean) => teams.get(id).setSecondPerson(on === true))
+ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
+ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
 ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details))
 ipcMain.handle('tools:list', () => finder.view())
@@ -1197,8 +1199,10 @@ async function reviewServer(sessionId: string) {
 ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
 ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
   const { s, server } = await reviewServer(id)
-  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
-  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+  // The repository the pull request is in: from a fork, that is not the one the session's folder was cloned from.
+  const repo = pullRequestRepo(s.pr)
+  if (!s.pr || !repo || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo, pr: s.pr, title: sharedTitle(s) })
 })
 ipcMain.handle('asks:list', () => reviewAsks())
 ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))

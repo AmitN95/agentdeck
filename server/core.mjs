@@ -7,14 +7,15 @@ import { mcp } from './mcp.mjs'
 import { NOTHING, accepts, both, covers, inRules, normalizeRule, notYours, refusal, RepoRules } from './repos.mjs'
 import { queueRoutes } from './queues.mjs'
 import { agentRoutes, profileRoutes } from './agents.mjs'
-import { MAX_LISTED, TICKET, listedAs, modelOf, reasonOf, work } from './work.mjs'
+import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, listedAs, modelOf, reasonOf, ticketRepos, work } from './work.mjs'
+import { serverRoutes } from './teams.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, verdict } from './review.mjs'
+import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { sso } from './sso.mjs'
-import { oauth } from './oauth.mjs'
+import { oauth, sameOrigin } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
 import { badValue, downloadsAndRuns, oneLine, noSlash, pathsClash, requestUrl, stored } from './input.mjs'
 
@@ -214,7 +215,9 @@ const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
 const AGENT_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
-const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session'])
+const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events', 'GET /v1/learnings', 'POST /v1/learnings/decide', 'GET /v1/members', 'POST /v1/members', 'POST /v1/members/invite', 'POST /v1/members/revoke', 'POST /v1/members/role', 'DELETE /v1/session',
+  // The team's settings. Each route checks itself who may: an admin, or the team's creator.
+  'GET /v1/repos', 'POST /v1/repos', 'POST /v1/repos/remove', 'POST /v1/settings/review', 'GET /v1/settings/limits', 'POST /v1/settings/limits', 'GET /v1/savers', 'POST /v1/savers', 'GET /v1/server', 'POST /v1/server/teams', 'POST /v1/server/teams/close', 'POST /v1/server/settings'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -246,6 +249,12 @@ export function failedSignIns(max = 30) {
   }
 }
 
+/** Context sets, skills and tools in one page. Each can be large. */
+const PAGE = 50
+const PAGE_CURSOR = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const MOST_HISTORY_DAYS = 36_500
+
 /**
  * A team server for a host to run. Only `pool` is required.
  *
@@ -259,11 +268,21 @@ export function failedSignIns(max = 30) {
  * hostMembers: the host decides who is in the team, so inviting, removing and promoting are refused here, and everyone's sessions
  *   are listed under the name the host gives them.
  * ticketsOnly: only sessions on a ticket are listed, under the ticket instead of their title and branch.
+ * browserUser({ headers }): for a host with hostMembers that signs browsers in itself: who the request is from, as signIn
+ *   answers it ({ id, name, role } of someone in the members table), or null. With it the web console and an assistant's
+ *   connect page work without invite codes. reposOf still applies.
+ * browserDays: how long such a sign-in of an assistant lasts before the browser is asked again, 1 (the default) to 30.
+ *   Revoking the member ends it at once.
  * reposOf(who): the repositories one person sees, asked about everybody who is not an admin. Answers null for every one, or a list of
  *   host/owner/name and host/owner/*, where an empty list is none. What is about another repository is then left out for them, and
  *   refused from them. `who.id` is the person, also for their agent, feed and board, which are members even when an admin made them;
  *   it is missing for the creator's own and for a route the host runs itself. Without this, everybody in the team sees everything.
  * pages: the board's page, { '/board': { type, text } }.
+ * historyDays: delete activity history (see forgetOlder in work.mjs) older than this, 30 or more, when cleanUp runs. Without
+ *   it everything is kept.
+ * serverSettings(): for a server with several teams (teams.mjs), { defaults, maximums } it sets for all of them.
+ * serverAdmin: the same server's teams and settings, for the creator to manage. Only the first team is given it.
+ * lessonMaximums: the most an admin can set the lesson limits to ({ lessonsPerMinute, lessonsPerDay, suggestionsWaiting }).
  * attempts: counts wrong tokens (failedSignIns by default, in memory).
  * background(promise): work that outlives its request (the webhook), for a host that stops once it has answered.
  * onAnswer({ who, address, method, path, tools, status }): told about each answered request, for a host's own audit log. `tools` is what an
@@ -281,6 +300,12 @@ export function teamServer({
   life: lifeSettings,
   ticketsOnly = false,
   reposOf,
+  browserUser,
+  browserDays = 1,
+  historyDays,
+  lessonMaximums: maximumsGiven,
+  serverSettings,
+  serverAdmin,
   teamName = 'AgentDeck team',
   publicUrl,
   kind = 'selfhosted',
@@ -298,6 +323,16 @@ export function teamServer({
   const tokens = adminTokens.map((t) => Buffer.from(t))
   if (tokens.some((t) => t.length < 16)) throw new Error('an admin token must be at least 16 characters')
   const repoRules = new RepoRules(pool)
+  const keepDays = historyDaysOf(historyDays)
+  const ownMaximums = lessonMaximums(maximumsGiven)
+
+  /** The maximums and standard values in force: the host's, lowered by what a server with several teams sets for all. */
+  async function inForce() {
+    const set = (await serverSettings?.()) ?? { defaults: {}, maximums: {} }
+    const maximums = Object.fromEntries(Object.entries(ownMaximums).map(([name, most]) => [name, Math.min(most, set.maximums[name] ?? most)]))
+    const days = [keepDays, set.maximums.historyDays].filter(Boolean)
+    return { maximums, standards: set.defaults, mostDays: days.length ? Math.min(...days) : null, standardDays: set.defaults.historyDays ?? null }
+  }
 
   /** What the host answered about one person, checked: a wrong answer is an error, never "every repository". */
   const ownRules = (given) => {
@@ -323,6 +358,13 @@ export function teamServer({
   async function maySee(key, who) {
     const own = await reposFor(who)
     return !own || covers(own, key)
+  }
+  /** Whether this person may claim a ticket from a session on `repo`: not an issue of a repository they do not see. */
+  async function mayClaim(who, ticket, repo) {
+    const where = ticketRepos(ticket, repo)
+    if (!where) return true
+    for (const key of where) if (await maySee(key, who)) return true
+    return false
   }
   /** Why this person may not use a repository here, or null when they may. */
   async function whyNot(key, who) {
@@ -374,6 +416,53 @@ export function teamServer({
     return rows[0]?.value === 'on'
   }
 
+  /** How many days of activity history the team's creator chose to keep: null when they chose nothing. */
+  async function teamHistoryDays() {
+    const { rows } = await pool.query("select value from team_settings where key = 'history_days'")
+    const days = Number(rows[0]?.value)
+    return wholeIn(days, MIN_HISTORY_DAYS, MOST_HISTORY_DAYS) ? days : null
+  }
+
+  /** The days kept in fact: the team's choice or the server's standard, never above the maximum. Null keeps everything. */
+  async function daysKept() {
+    const { mostDays, standardDays } = await inForce()
+    const set = [mostDays, (await teamHistoryDays()) ?? standardDays].filter(Boolean)
+    return set.length ? Math.min(...set) : null
+  }
+
+  const limitsAnswer = async () => {
+    const { maximums, mostDays, standardDays } = await inForce()
+    return {
+      limits: await lessonLimits(pool, inForce),
+      maximums,
+      // What is kept in fact: the maximum may have been lowered since the creator chose.
+      historyDays: ((await teamHistoryDays()) ?? standardDays) && (await daysKept()),
+      hostHistoryDays: mostDays,
+      // What a team that chooses nothing gets, where the server sets one for all its teams.
+      standardHistoryDays: standardDays && Math.min(standardDays, mostDays ?? standardDays),
+      minHistoryDays: MIN_HISTORY_DAYS
+    }
+  }
+
+  /**
+   * The context sets, skills or tools one person sees (everything but replaced ones for an admin, else the approved ones
+   * and their own proposals). With ?page=<cursor> they come PAGE at a time, by id, and `next` is the cursor after them.
+   * Without it, as older apps ask, all at once in the order they show.
+   */
+  async function shared(url, who, table, order, limit) {
+    const after = url.searchParams.get('page')
+    if (after && !PAGE_CURSOR.test(after)) throw new HttpError(400, 'invalid page')
+    const params = who.role === 'admin' ? [] : [ownerOf(who)]
+    const seen = who.role === 'admin' ? "status <> 'superseded'" : "(status = 'approved' or (author_id = $1 and status = 'proposed'))"
+    if (after === null) return { rows: (await pool.query(`select * from ${table} where ${seen} order by ${order} limit ${limit}`, params)).rows }
+    params.push(after || '00000000-0000-0000-0000-000000000000')
+    const { rows } = await pool.query(`select * from ${table} where ${seen} and id > $${params.length} order by id limit ${PAGE + 1}`, params)
+    return { rows: rows.slice(0, PAGE), next: rows.length > PAGE ? rows[PAGE - 1].id : null }
+  }
+
+  /** The bare list for a request without ?page, as before. */
+  const answered = (next, items) => (next === undefined ? items : { items, next })
+
   /** A lesson's optional details as sent, or a 400 naming the bad one. */
   async function metaOf(input, who) {
     const { meta, error } = lessonMeta(input)
@@ -386,7 +475,18 @@ export function teamServer({
   const adminHashes = () => tokens.map((t) => sha256(t))
   const signIns = sessionStore({ pool, HttpError, life, adminHashes })
   // Where the host decides who is in the team, there are no invite codes to sign in with.
-  const assistants = !hostMembers && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days })
+  if (browserUser && !hostMembers) throw new Error('browserUser is for a host that decides who is in the team (hostMembers)')
+  if (!wholeIn(browserDays, 1, 30)) throw new Error('browserDays must be a whole number from 1 to 30')
+
+  /** The host's answer for a browser, held to the members table: someone revoked or unknown is nobody. */
+  async function inBrowser(headers) {
+    const theirs = await browserUser({ headers })
+    if (!theirs?.id) return null
+    const { rows } = await pool.query('select id, name, role from members where id = $1 and revoked_at is null', [theirs.id])
+    return rows[0] ?? null
+  }
+
+  const assistants = (!hostMembers || browserUser) && oauth({ pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
@@ -503,7 +603,7 @@ export function teamServer({
   /** Whose name a session is listed under. The creator's token has no name of its own, so an admin's app says it. */
   const listedUnder = (who, given, name = 'user') => (who.role === 'admin' && !hostMembers ? line(given, name, 200) : who.name)
 
-  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
+  const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, hostMembers, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
 
   const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, within, lessonsFor, log, tickets, uid })
 
@@ -525,6 +625,7 @@ export function teamServer({
   }
 
   const routes = {
+    ...(serverAdmin ? serverRoutes(serverAdmin, body, HttpError) : {}),
     ...teamBoard.routes,
     ...lessons.routes,
     ...askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: adminTokens.length > 0 }),
@@ -588,12 +689,9 @@ export function teamServer({
 
     // Initial context: a preprompt and reference files for the team or one project, given to every new session. Members
     // see the approved sets and their own proposals; the admin sees every proposal and decides.
-    'GET /v1/context': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from initial_context where status <> 'superseded' order by scope, created_at limit 2000")
-          : await pool.query("select * from initial_context where status = 'approved' or (author_id = $1 and status = 'proposed') order by scope, created_at limit 2000", [ownerOf(who)])
-      return (await acceptedOnly(rows, (r) => r.scope, who, (r) => r.scope !== TEAM_SCOPE)).map((r) => contextRow(r, ownerOf(who)))
+    'GET /v1/context': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'initial_context', 'scope, created_at', 2000)
+      return answered(next, (await acceptedOnly(rows, (r) => r.scope, who, (r) => r.scope !== TEAM_SCOPE)).map((r) => contextRow(r, ownerOf(who))))
     },
 
     // The admin's set is approved at once; a member's waits for the admin. One proposal per member and scope.
@@ -635,12 +733,9 @@ export function teamServer({
     },
 
     // Team skills. Members see approved skills and their own proposals; the admin sees every proposal.
-    'GET /v1/skills': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from skills where status <> 'superseded' order by name, created_at limit 1000")
-          : await pool.query("select * from skills where status = 'approved' or (author_id = $1 and status = 'proposed') order by name, created_at limit 1000", [ownerOf(who)])
-      return rows.map((r) => ({ ...skillRow(r), mine: r.author_id === ownerOf(who) }))
+    'GET /v1/skills': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'skills', 'name, created_at', 1000)
+      return answered(next, rows.map((r) => ({ ...skillRow(r), mine: r.author_id === ownerOf(who) })))
     },
 
     // Share a skill: the admin's is approved at once; a member's waits for the admin.
@@ -675,13 +770,10 @@ export function teamServer({
     },
 
     // Team tools, like skills: members see approved tools and their own proposals; the admin sees every proposal.
-    'GET /v1/tools': async (_req, _url, who) => {
-      const { rows } =
-        who.role === 'admin'
-          ? await pool.query("select * from team_tools where status <> 'superseded' order by repo_key, name, created_at limit 2000")
-          : await pool.query("select * from team_tools where status = 'approved' or (author_id = $1 and status = 'proposed') order by repo_key, name, created_at limit 2000", [ownerOf(who)])
+    'GET /v1/tools': async (_req, url, who) => {
+      const { rows, next } = await shared(url, who, 'team_tools', 'repo_key, name, created_at', 2000)
       const own = await reposFor(who)
-      return rows.filter((r) => !own || covers(own, r.repo_key)).map((r) => toolRow(r, who))
+      return answered(next, rows.filter((r) => !own || covers(own, r.repo_key)).map((r) => toolRow(r, who)))
     },
 
     'POST /v1/tools': async (req, _url, who) => {
@@ -715,7 +807,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -741,6 +833,39 @@ export function teamServer({
       if (!(await pool.query(`select 1 from ${APPROVED[what][0]} where id = $1 and status = 'superseded'`, [vid])).rowCount) throw new HttpError(404, 'no such old version')
       await putInForce(what, vid, who.name)
       return { ok: true }
+    },
+
+    'GET /v1/settings/limits': async (_req, _url, who) => {
+      if (who.role !== 'admin') throw new HttpError(403, 'only an admin can see the limits')
+      return limitsAnswer()
+    },
+
+    // The lesson limits are an admin's to change. How long history is kept is the creator's alone, because shortening it
+    // deletes what is older. null goes back to the standard limit, or to keeping everything.
+    'POST /v1/settings/limits': async (req, _url, who) => {
+      if (who.role !== 'admin') throw new HttpError(403, 'only an admin can change the limits')
+      const given = await body(req)
+      const { maximums, mostDays } = await inForce()
+      const changes = []
+      for (const [name, { key }] of Object.entries(LIMITS)) {
+        const value = given[name]
+        if (value === undefined) continue
+        if (value !== null && !wholeIn(value, 1, maximums[name])) throw new HttpError(400, `${name} must be a whole number from 1 to ${maximums[name]}`)
+        changes.push([key, value])
+      }
+      const days = given.historyDays
+      if (days !== undefined) {
+        if (!who.owner) throw new HttpError(403, "only the team's creator can change how long history is kept")
+        const most = mostDays ?? MOST_HISTORY_DAYS
+        if (days !== null && !wholeIn(days, MIN_HISTORY_DAYS, most)) throw new HttpError(400, `historyDays must be a whole number from ${MIN_HISTORY_DAYS} to ${most}`)
+        changes.push(['history_days', days])
+      }
+      if (!changes.length) throw new HttpError(400, 'nothing to change')
+      for (const [key, value] of changes) {
+        if (value === null) await pool.query('delete from team_settings where key = $1', [key])
+        else await pool.query('insert into team_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, String(value)])
+      }
+      return limitsAnswer()
     },
 
     // Who approves suggested lessons: the admins (default) or every member. Opening it up is the creator's call alone,
@@ -875,20 +1000,40 @@ export function teamServer({
         agent: oneOf(l.agent, AGENTS, 'agent'),
         createdAt: time(l.createdAt, 'createdAt')
       }
-      // A suggestion sent again (an outbox retry) is stored already: nothing to check or add.
-      if (status === 'suggested' && l.replace !== true && !(await pool.query('select 1 from learnings where id = $1', [lesson.id])).rowCount) {
-        const v = await verdict(pool, lesson)
-        if (v !== 'ok') return { ok: true, skipped: v }
+      // Read first, for the history: what a restore writes over.
+      const before = (await pool.query('select repo, text, author, status, meta from learnings where id = $1', [lesson.id])).rows[0]
+      // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
+      if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
+      // A restore is not held to the limits: the admin overwriting, or adding back a lesson the team no longer has (the app
+      // says `restore`; an older one is known by a date before yesterday).
+      const restoring = l.replace === true || (who.role === 'admin' && (l.restore === true || Date.parse(lesson.createdAt) < Date.now() - 86_400_000))
+      const room = restoring ? null : await takeLesson(pool, ownerOf(who), status === 'suggested', inForce)
+      if (room?.refused) throw new HttpError(429, room.refused)
+      let stored = false
+      try {
+        if (status === 'suggested' && l.replace !== true) {
+          const v = await verdict(pool, lesson)
+          if (v !== 'ok') return { ok: true, skipped: v }
+        }
+        const { rowCount } = await pool.query(
+          `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
+           values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
+           on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
+          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
+        )
+        stored = rowCount > 0
+      } finally {
+        if (!stored) await room?.giveBack()
       }
-      const { rowCount } = await pool.query(
-        `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
-         values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
-         on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
-        [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
-      )
-      // The history: who saved or suggested it. Written here, from the token, so it cannot be made up by the sender.
-      if (rowCount && l.replace !== true)
-        await record(pool, { repo: lesson.repo, kind: status ? 'suggested' : 'saved', subject: lesson.id, text: lesson.text, actor: author, by: status ? 'agent' : 'person', agent: lesson.agent, session: lesson.session })
+      // The history: who saved, suggested or overwrote it. Written here, from the token, so it cannot be made up by the sender.
+      if (stored) {
+        const entry = { repo: lesson.repo, subject: lesson.id, text: lesson.text, agent: lesson.agent, session: lesson.session }
+        if (l.replace !== true) await record(pool, { ...entry, kind: status ? 'suggested' : 'saved', actor: author, by: status ? 'agent' : 'person' })
+        else {
+          const kind = replacedAs(before, { ...lesson, status, meta })
+          if (kind) await record(pool, { ...entry, kind, ...(before && before.text !== lesson.text ? { before: before.text } : {}), actor: who.name, by: 'person' })
+        }
+      }
       return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
     },
 
@@ -966,7 +1111,9 @@ export function teamServer({
         subject: str(d.subject, 'subject', 200),
         text: typeof d.text === 'string' ? str(d.text, 'text', 4000) : '',
         before: d.before === undefined ? undefined : str(d.before, 'before', 4000),
-        actor: who.role === 'admin' ? line(d.actor, 'actor', 200) : who.name,
+        // An admin restoring a backup keeps the names in it. Where the host decides members, a decision written now is
+        // under the name the host gives.
+        actor: who.role === 'admin' && !(hostMembers && kind === 'decision' && Date.parse(time(d.at, 'at')) > Date.now() - 86_400_000) ? line(d.actor, 'actor', 200) : who.name,
         by: oneOf(d.by, new Set(['person', 'agent']), 'by'),
         agent: d.agent === undefined ? undefined : line(d.agent, 'agent', 40),
         session: d.session === undefined ? undefined : line(d.session, 'session'),
@@ -1013,7 +1160,7 @@ export function teamServer({
            where presence.owner = $9 or presence.owner is null or $10`,
           [s.session, s.repo, s.user, line(p.machine, 'machine', 200), as.title, as.branch, s.agent, s.status, s.member, who.role === 'admin', s.tickets, (ttl - 1) * 60, s.reason, s.model]
         )
-        if (rowCount) await log.seen(s, before)
+        if (rowCount) await log.seen(s, before, (ticket, repo) => mayClaim(who, ticket, repo))
       }
       // One that left its ticket is no longer listed.
       if (unlisted.length) await unlist(unlisted, who)
@@ -1065,11 +1212,13 @@ export function teamServer({
 
   const handleMcp = mcp({
     pool,
+    maximums: inForce,
     signIns,
     log,
     lessons,
     whyNot,
     maySee,
+    mayClaim,
     acceptedOnly,
     within,
     lessonsFor,
@@ -1082,6 +1231,13 @@ export function teamServer({
     ticketsOnly
   })
 
+  /** A page without the one line that points at invite codes. Found by plain search: no pattern to run over the page. */
+  function withoutInvites(html) {
+    const from = html.indexOf('<span data-invites>')
+    const to = from < 0 ? -1 : html.indexOf('</span>', from)
+    return to < 0 ? html : html.slice(0, from) + html.slice(to + '</span>'.length)
+  }
+
   /** Answers one request. `call` is filled in with who asked and for what. */
   async function answer(req, address, call) {
     const url = requestUrl(req.url)
@@ -1092,7 +1248,8 @@ export function teamServer({
       call.path = url.pathname
       if (url.pathname === '/health') return send(200, { ok: true })
       const page = req.method === 'GET' && Object.hasOwn(pages, url.pathname) && pages[url.pathname]
-      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: page.text }
+      // Where the host decides who is in the team, the page does not point anyone at invite codes.
+      if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(browserUser ? page.text.replace('<body>', '<body data-browser-signin>') : page.text) : page.text }
       // This server's own address, as the person reaching it knows it.
       const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
       if (assistants) {
@@ -1101,6 +1258,14 @@ export function teamServer({
       }
       // The calls made before there is a token.
       // A one-time code (or the server's token) signs a browser in to the web console, for half a day.
+      // The same for a browser the host already knows. Its cookie comes along with any request, so only our own pages may ask.
+      if (url.pathname === '/v1/web/session' && req.method === 'POST' && browserUser) {
+        if (!sameOrigin(req.headers, base)) return send(403, { error: 'only this server’s own page can sign a browser in' })
+        const person = await inBrowser(req.headers)
+        if (!person) return send(401, { error: 'not signed in' })
+        const pair = await signIns.open({ memberId: person.id, scope: 'web', maxMs: 12 * 3_600_000 })
+        return send(200, { ...pair, team: teamName, kind })
+      }
       if (url.pathname === '/v1/web/session' && req.method === 'POST' && !hostMembers) {
         if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
         try {
@@ -1225,7 +1390,15 @@ export function teamServer({
     /** What is on which ticket, and what happened (work.mjs), for a host that shows it itself. */
     work: log,
 
-    /** For the host to run about once an hour: rows nobody refreshed for a day are gone for good. */
-    cleanUp: () => pool.query("delete from presence where updated_at < now() - interval '1 day'")
+    /**
+     * For the host to run about once an hour: sessions nobody refreshed for a day are gone for good, and with `historyDays`
+     * so is activity history older than that.
+     */
+    async cleanUp() {
+      const gone = await pool.query("delete from presence where updated_at < now() - interval '1 day'")
+      const days = await daysKept()
+      if (days) await forgetOlder(pool, days)
+      return gone
+    }
   }
 }

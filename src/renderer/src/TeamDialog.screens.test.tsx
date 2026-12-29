@@ -254,6 +254,52 @@ describe('Team screen: repositories and remote agents', () => {
     expect(box.checked).toBe(true)
   })
 
+  const limits = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
+  const withLimits = (owner: boolean, api: Record<string, unknown>) =>
+    team({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner, name: 'Amit', team: 'Acme', features: ['limits'] })), repoRules: vi.fn(() => Promise.resolve([])), ...api })
+
+  it('the creator saves only what changed, and is told before history is deleted', async () => {
+    const setTeamLimits = vi.fn(() => Promise.resolve({ ...limits, limits: { ...limits.limits, lessonsPerDay: 50 }, historyDays: 90 }))
+    withLimits(true, { teamLimits: vi.fn(() => Promise.resolve(limits)), setTeamLimits })
+    const day = (await screen.findByLabelText('Lessons a person can add a day')) as HTMLInputElement
+    expect((screen.getByRole('button', { name: 'Save limits' }) as HTMLButtonElement).disabled).toBe(true)
+    await userEvent.clear(day)
+    await userEvent.type(day, '50')
+    await userEvent.type(screen.getByLabelText('Days of activity history to keep'), '90')
+    expect(screen.getByText(/older than 90 days will be deleted/)).toBeTruthy()
+    await click('Save and delete older activity')
+    expect(setTeamLimits).not.toHaveBeenCalled()
+    await click('Delete older activity: sure?')
+    expect(setTeamLimits).toHaveBeenCalledWith('t1', { lessonsPerDay: 50, historyDays: 90 })
+    expect(await screen.findByText('Saved.')).toBeTruthy()
+  })
+
+  it('an admin who did not create the team cannot change the days, empties a box for the standard value, and sees a refusal', async () => {
+    const setTeamLimits = vi.fn(() => Promise.reject(new Error('400: lessonsPerDay must be a whole number')))
+    withLimits(false, { teamLimits: vi.fn(() => Promise.resolve({ ...limits, historyDays: 60, hostHistoryDays: 90 })), setTeamLimits })
+    expect(((await screen.findByLabelText('Days of activity history to keep')) as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText(/keeps at most 90 days/)).toBeTruthy()
+    await userEvent.clear(screen.getByLabelText('Lessons a person can add a minute'))
+    await click('Save limits')
+    expect(setTeamLimits).toHaveBeenCalledWith('t1', { lessonsPerMinute: null })
+    expect(await screen.findByText(/must be a whole number/)).toBeTruthy()
+  })
+
+  it('shows All for an empty history box, and warns only about a number that can be saved', async () => {
+    withLimits(true, { teamLimits: vi.fn(() => Promise.resolve(limits)) })
+    const days = (await screen.findByLabelText('Days of activity history to keep')) as HTMLInputElement
+    expect(days.placeholder).toBe('All')
+    await userEvent.type(days, '5')
+    expect(screen.queryByText(/will be deleted/)).toBeNull()
+    await userEvent.type(days, '0')
+    expect(screen.getByText(/older than 50 days will be deleted/)).toBeTruthy()
+  })
+
+  it('says why the limits could not be read', async () => {
+    withLimits(true, { teamLimits: vi.fn(() => Promise.reject(new Error('cannot reach the server'))) })
+    expect(await screen.findByText(/cannot reach the server/)).toBeTruthy()
+  })
+
   it('shows why a rule was refused', async () => {
     team({ repoRules: vi.fn(() => Promise.resolve([])), addRepoRule: vi.fn(() => Promise.reject(new Error('400: use host/owner/name'))) })
     await userEvent.type(await screen.findByLabelText('Repository to accept'), 'github.com')

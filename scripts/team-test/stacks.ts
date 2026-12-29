@@ -90,7 +90,7 @@ async function postgres(): Promise<Stack> {
   let died = false
   let child: ReturnType<typeof spawn>
   const start = async () => {
-    const env = { ...process.env, DATABASE_URL: database, TEAM_TOKEN: TOKEN, PORT: '18787' }
+    const env = { ...process.env, DATABASE_URL: database, TEAM_TOKEN: TOKEN, PORT: '18787', HISTORY_DAYS: '30' }
     const mine = (child = spawn(process.execPath, ['index.mjs'], { cwd: server, env }))
     const said = (d: Buffer) => {
       output += d

@@ -1,0 +1,178 @@
+// Several teams on one server. Each team is a team server of its own (core.mjs) over storage of its own, so there is no
+// query that could mix them: the first team keeps the storage and address the server has, and each further one is at
+// /t/<name>. The design is in docs/hosting.md.
+import { teamServer, failedSignIns } from './core.mjs'
+import { noSlash } from './input.mjs'
+import { LIMITS, wholeIn } from './review.mjs'
+import { MIN_HISTORY_DAYS } from './work.mjs'
+
+const NAME = /^[a-z][a-z0-9-]{1,30}$/
+const MOST = { ...Object.fromEntries(Object.entries(LIMITS).map(([name, l]) => [name, l.most])), historyDays: 36_500 }
+const LEAST = { historyDays: MIN_HISTORY_DAYS }
+
+/** The owner's routes: the further teams, and the values the server sets for every team. */
+export const serverRoutes = (server, body, HttpError) => {
+  const ownerOnly = (who) => {
+    if (!who.owner) throw new HttpError(403, "only the server's owner can manage its teams")
+  }
+  return {
+    'GET /v1/server': async (_req, _url, who) => {
+      ownerOnly(who)
+      return server.describe()
+    },
+    'POST /v1/server/teams': async (req, _url, who) => {
+      ownerOnly(who)
+      const { slug, name } = await body(req)
+      if (typeof slug !== 'string' || !NAME.test(slug)) throw new HttpError(400, 'an address is 2 to 31 lower case letters, digits and dashes, starting with a letter')
+      if (typeof name !== 'string' || !name.trim() || name.trim().length > 200) throw new HttpError(400, 'a team needs a name of up to 200 characters')
+      if (!(await server.create(slug, name.trim()))) throw new HttpError(409, 'that address is taken, or the database still holds data for it')
+      return server.describe()
+    },
+    'POST /v1/server/teams/close': async (req, _url, who) => {
+      ownerOnly(who)
+      const { slug, closed } = await body(req)
+      if (typeof closed !== 'boolean' || !(await server.close(String(slug), closed))) throw new HttpError(404, 'no such team')
+      return server.describe()
+    },
+    // { defaults, maximums }, each by name. null goes back to what the server has without it.
+    'POST /v1/server/settings': async (req, _url, who) => {
+      ownerOnly(who)
+      const given = await body(req)
+      const changes = []
+      for (const kind of ['defaults', 'maximums']) {
+        for (const [name, value] of Object.entries(given[kind] ?? {})) {
+          if (!Object.hasOwn(MOST, name)) throw new HttpError(400, `there is no setting called ${String(name).slice(0, 40)}`)
+          const least = LEAST[name] ?? 1
+          if (value !== null && !wholeIn(value, least, MOST[name])) throw new HttpError(400, `${name} must be a whole number from ${least} to ${MOST[name]}`)
+          changes.push([`${kind}.${name}`, value])
+        }
+      }
+      if (!changes.length) throw new HttpError(400, 'nothing to change')
+      const now = await server.describe()
+      const after = { defaults: { ...now.defaults }, maximums: { ...now.maximums } }
+      for (const [key, value] of changes) {
+        const [kind, name] = key.split('.')
+        after[kind][name] = value
+      }
+      for (const [name, standard] of Object.entries(after.defaults)) {
+        if (standard && after.maximums[name] && standard > after.maximums[name]) throw new HttpError(400, `the standard ${name} cannot be above the maximum`)
+      }
+      await server.set(changes)
+      return server.describe()
+    }
+  }
+}
+
+/**
+ * pool: the first team's storage, which also holds the list of teams. open(name): the storage of another team, brought
+ * to the current schema. Everything else is what teamServer takes; single sign-on and the webhook are the first team's.
+ */
+export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, attempts = failedSignIns(), ...options }) {
+  const teams = new Map()
+  const rows = async () => (await pool.query('select slug, name, closed from server_teams order by slug')).rows
+  const row = async (slug) => (await pool.query('select slug, name, closed from server_teams where slug = $1', [slug])).rows[0]
+
+  async function settings() {
+    const set = { defaults: {}, maximums: {} }
+    for (const { key, value } of (await pool.query('select key, value from server_settings')).rows) {
+      const [kind, name] = key.split('.')
+      if (set[kind]) set[kind][name] = Number(value)
+    }
+    return set
+  }
+
+  const shared = { ...options, attempts, serverSettings: settings }
+
+  /**
+   * A further team's copy of the host's hooks. The host is told which team it is asked about, and what it says about who
+   * someone is counts there only for a member of that team: the role is the team's, and nobody is its owner.
+   */
+  function hooks(slug, storage) {
+    const { signIn, browserUser, reposOf, onAnswer } = options
+    const at = { team: slug }
+    const member = async (theirs) => {
+      if (!theirs?.id) return null
+      const { rows } = await storage.query('select id, name, role from members where id = $1 and revoked_at is null', [theirs.id])
+      return rows[0] ? { ...rows[0], owner: false } : null
+    }
+    return {
+      ...(signIn && { signIn: async (token) => member(await signIn(token, at)) }),
+      ...(browserUser && { browserUser: (request) => browserUser({ ...request, ...at }) }),
+      ...(reposOf && { reposOf: (who) => reposOf(who, at) }),
+      ...(onAnswer && { onAnswer: (answered) => onAnswer({ ...answered, ...at }) })
+    }
+  }
+
+  /** One team server per team, made the first time it is asked for. */
+  function instance(slug, name, fresh = false) {
+    let made = teams.get(slug)
+    if (!made) {
+      made = Promise.resolve(open(slug, { fresh })).then((storage) => teamServer({ ...shared, ...hooks(slug, storage), pool: storage, teamName: name }))
+      made.catch(() => teams.delete(slug))
+      teams.set(slug, made)
+    }
+    return made
+  }
+
+  const serverAdmin = {
+    async describe() {
+      return { teams: (await rows()).map((t) => ({ slug: t.slug, name: t.name, closed: !!t.closed, path: `t/${t.slug}` })), ...(await settings()), most: MOST }
+    },
+    async create(slug, name) {
+      const added = await pool.query('insert into server_teams (slug, name) values ($1, $2) on conflict (slug) do nothing', [slug, name])
+      if (!added.rowCount) return false
+      try {
+        await instance(slug, name, true)
+      } catch (e) {
+        await pool.query('delete from server_teams where slug = $1', [slug])
+        // Postgres: the schema is there without the team, say after restoring an older backup.
+        if (e.code === '42P06') return false
+        throw e
+      }
+      return true
+    },
+    async close(slug, closed) {
+      return !!(await pool.query('update server_teams set closed = $2 where slug = $1', [slug, closed])).rowCount
+    },
+    async set(changes) {
+      for (const [key, value] of changes) {
+        if (value === null) await pool.query('delete from server_settings where key = $1', [key])
+        else await pool.query('insert into server_settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value', [key, String(value)])
+      }
+    }
+  }
+
+  const first = teamServer({ ...shared, pool, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, serverAdmin })
+
+  const noTeam = { status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify({ error: 'no such team' }) }
+
+  return {
+    first,
+
+    async handle(req, { address, base } = {}) {
+      // /t/<name>/..., and /.well-known/<what>/t/<name>, where an assistant's sign-in looks for a server under a path.
+      const wellKnown = /^\/\.well-known\/([a-z-]+)\/t\/([^/?]+)(\/mcp)?(\?.*)?$/.exec(req.url)
+      const under = wellKnown ?? /^\/t\/([^/?]+)([/?].*)?$/.exec(req.url)
+      if (!under) return first.handle(req, { address, base })
+      const slug = wellKnown ? wellKnown[2] : under[1]
+      const url = wellKnown ? `/.well-known/${wellKnown[1]}${wellKnown[3] ?? ''}${wellKnown[4] ?? ''}` : (under[2] ?? '').replace(/^(?!\/)/, '/')
+      const team = NAME.test(slug) ? await row(slug) : null
+      if (!team || team.closed) return noTeam
+      const origin = noSlash(publicUrl || base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
+      const inner = { method: req.method, url, headers: req.headers, [Symbol.asyncIterator]: () => req[Symbol.asyncIterator]() }
+      return (await instance(slug, team.name)).handle(inner, { address, base: `${origin}/t/${slug}` })
+    },
+
+    /** The same clean-up as one team's, for every team, closed ones too: their history ages the same. */
+    async cleanUp() {
+      await first.cleanUp()
+      for (const t of await rows()) {
+        try {
+          await (await instance(t.slug, t.name)).cleanUp()
+        } catch (e) {
+          console.error(`clean-up of ${t.slug}:`, e.message)
+        }
+      }
+    }
+  }
+}

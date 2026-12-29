@@ -4,7 +4,7 @@ import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicPresence } from '../atomic'
-import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails } from '../../shared/types'
+import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
 import { PRESENCE_TTL_MS, type TeamBackend } from './backend'
@@ -39,6 +39,9 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 /** No control characters (they can hide text from people) and no HTML comments (they can hide text in previews). */
 // Neutralizing every comment opening is enough: without one, no closing form (-->, --!>) has anything to end.
 const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
+
+/** A team server's answer when somebody has added lessons faster than it takes them. */
+const PACED = /lessons (in a minute|a day)/
 
 export class Team {
   config: TeamConfig
@@ -424,6 +427,21 @@ export class Team {
     await s.setSecondPerson(on)
   }
 
+  /** A team server's lesson limits and history retention. */
+  async limits(): Promise<TeamLimits> {
+    return this.limitsServer().limits()
+  }
+
+  async setLimits(change: TeamLimitsChange): Promise<TeamLimits> {
+    return this.limitsServer().setLimits(change)
+  }
+
+  private limitsServer() {
+    const s = this.server()
+    if (!s) throw new Error('Only a team server has these settings')
+    return s
+  }
+
   /**
    * A person's decision on a lesson: approve (optionally with the text edited), or reject (an approved lesson is removed
    * from every session). The history keeps who decided, when, and the text before an edit.
@@ -461,6 +479,8 @@ export class Team {
         // Refused for good (the team does not accept that repository): retrying would never succeed.
         if (/accepts only the repositories/.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
+        // The server is pacing us: the rest would be refused too, so they go on a later pass.
+        if (PACED.test((e as Error).message)) break
       }
     }
     this.pendingReason = why
@@ -555,7 +575,18 @@ export class Team {
 
   /** Writes restored lessons as they are (ids, authors and dates kept). */
   async restore(lessons: Learning[], replace: boolean): Promise<void> {
-    for (const l of lessons) await this.attempt(() => this.backend.addLearning(l, replace))
+    // A team server holds an admin's restore to no limits when it is told that this is one.
+    const restored = this.server() && !replace ? lessons.map((l) => ({ ...l, restore: true })) : lessons
+    for (const [i, l] of restored.entries()) {
+      try {
+        await this.attempt(() => this.backend.addLearning(l, replace))
+      } catch (e) {
+        // Anyone else is paced like any other save: the lesson waits here and is sent later, and the restore goes on.
+        // The same for suggestions once too many are waiting: they go when some have been reviewed.
+        if (!PACED.test((e as Error).message) && !/suggested lessons waiting/.test((e as Error).message)) throw e
+        this.queue(lessons[i], (e as Error).message)
+      }
+    }
   }
 
   /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */

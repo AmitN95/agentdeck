@@ -21,6 +21,20 @@ export function sameLesson(candidate, existing) {
   return i === a.length && !left.some((w) => CHANGES_MEANING.test(w))
 }
 
+/** The details of a lesson in one order: a database may hand an object back with its keys in another. */
+const details = (meta) => JSON.stringify(Object.entries(meta ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+
+/** What the history says of a lesson written over (`before`: as it was, if it was there), or null when nothing changed. */
+export function replacedAs(before, now) {
+  if (!before) return now.status === 'rejected' ? 'rejected' : now.status ? 'suggested' : 'saved'
+  if (now.status !== before.status) {
+    if (now.status === 'rejected') return before.status ? 'rejected' : 'removed'
+    return now.status ? 'suggested' : 'approved'
+  }
+  const same = ['repo', 'text', 'author'].every((k) => now[k] === before[k]) && details(now.meta) === details(before.meta)
+  return same ? null : 'edited'
+}
+
 /**
  * One entry of the history, as a statement. id: given for entries from a client (re-sending one is harmless), made here otherwise.
  * lesson: written only while that lesson is still as it was read, for an entry that goes with a change to it.
@@ -39,13 +53,79 @@ export async function record(db, e) {
 
 /**
  * Whether a suggestion is taken: 'ok', or why not. 'rejected': a person rejected or removed the same lesson.
- * 'duplicate': it is saved or waiting already. There is no limit on how many an agent suggests.
+ * 'duplicate': it is saved or waiting already.
  */
 export async function verdict(db, { id, repo, text }) {
   const { rows } = await db.query('select text, status from learnings where repo = $1 and id <> $2 order by created_at desc limit 5000', [repo, id])
   const same = rows.filter((r) => sameLesson(text, r.text))
   if (same.some((r) => r.status === 'rejected')) return 'rejected'
   return same.length ? 'duplicate' : 'ok'
+}
+
+/** How many lessons one person may save or suggest in a day (UTC), and how many of theirs may wait for review. */
+export const LESSONS_A_MINUTE = 30
+export const DAILY_LESSONS = 1000
+export const MAX_WAITING = 200
+
+/** The limits an admin can change: where each is kept, what it is until then, and the most anyone can set it to. */
+export const LIMITS = {
+  lessonsPerMinute: { key: 'lessons_per_minute', standard: LESSONS_A_MINUTE, most: 1000 },
+  lessonsPerDay: { key: 'lessons_per_day', standard: DAILY_LESSONS, most: 100_000 },
+  suggestionsWaiting: { key: 'suggestions_waiting', standard: MAX_WAITING, most: 5000 }
+}
+
+export const wholeIn = (value, least, most) => Number.isInteger(value) && value >= least && value <= most
+
+/** teamServer's `lessonMaximums`: the most an admin of this server can set. A wrong value stops the server with a plain reason. */
+export function lessonMaximums(given = {}) {
+  const out = {}
+  for (const [name, { most }] of Object.entries(LIMITS)) {
+    const value = given[name]
+    if (value === undefined || value === null || String(value).trim() === '') out[name] = most
+    else if (wholeIn(Number(value), 1, most)) out[name] = Number(value)
+    else throw new Error(`the maximum for ${name} must be a whole number from 1 to ${most}`)
+  }
+  return out
+}
+
+/**
+ * The limits in force: what a team's admin chose, else the standard one, and never above the maximum. `rules` is the
+ * host's maximums, or a function answering { maximums, standards } where a server sets its own for all its teams.
+ */
+export async function lessonLimits(db, rules = lessonMaximums()) {
+  const { maximums, standards = {} } = typeof rules === 'function' ? await rules() : { maximums: rules }
+  const { rows } = await db.query('select key, value from team_settings where key = any($1)', [Object.values(LIMITS).map((l) => l.key)])
+  const kept = new Map(rows.map((r) => [r.key, Number(r.value)]))
+  return Object.fromEntries(Object.entries(LIMITS).map(([name, l]) => [name, Math.min(kept.get(l.key) || standards[name] || l.standard, maximums[name])]))
+}
+
+/**
+ * Takes one of this person's lessons for this minute and today, before it is checked and stored. Answers { refused } with
+ * why not, or { giveBack } to call when nothing was stored after all: that returns the day's count only, because the work
+ * of checking it was done, and the minute is what paces that work. Both are taken in one statement, so requests sent at
+ * once cannot pass them. The waiting cap is counted first, so requests at once can pass it by at most a minute's worth.
+ */
+export async function takeLesson(db, member, suggested, maximums) {
+  const { lessonsPerMinute, lessonsPerDay, suggestionsWaiting } = await lessonLimits(db, maximums)
+  if (suggested) {
+    const waiting = await db.query("select count(*)::int as n from learnings where author_id = $1 and status = 'suggested'", [member])
+    if (waiting.rows[0].n >= suggestionsWaiting) return { refused: `you have ${suggestionsWaiting} suggested lessons waiting; some need to be reviewed first` }
+  }
+  const minute = new Date().toISOString().slice(0, 16)
+  const day = minute.slice(0, 10)
+  const { rows } = await db.query(
+    `insert into lesson_quota (member, day, n, minute, m) values ($1, $2, 1, $3, 1)
+     on conflict (member) do update set day = $2, n = case when lesson_quota.day = $2 then lesson_quota.n + 1 else 1 end,
+       minute = $3, m = case when lesson_quota.minute = $3 then lesson_quota.m + 1 else 1 end
+     where (lesson_quota.day <> $2 or lesson_quota.n < $4) and (lesson_quota.minute <> $3 or lesson_quota.m < $5) returning n`,
+    [member, day, minute, lessonsPerDay, lessonsPerMinute]
+  )
+  if (!rows.length) {
+    const used = await db.query('select day, n from lesson_quota where member = $1', [member])
+    if (used.rows[0]?.day === day && used.rows[0].n >= lessonsPerDay) return { refused: `you reached the limit of ${lessonsPerDay} lessons a day; it starts again at midnight UTC` }
+    return { refused: `more than ${lessonsPerMinute} lessons in a minute; try again in a minute` }
+  }
+  return { giveBack: () => db.query('update lesson_quota set n = n - 1 where member = $1 and day = $2 and n > 0', [member, day]) }
 }
 
 export const decisionRow = (r) => ({
