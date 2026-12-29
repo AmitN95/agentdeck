@@ -24,7 +24,12 @@ export interface TeamBackend {
   addLearning(learning: Learning, replace?: boolean): Promise<AddResult | void>
   /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. */
   decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void>
-  /** The decision history: append-only, per project or 'all'. since: only entries at or after this time. */
+  /**
+   * Removes a lesson's text from the lesson and its history (a secret got into it), and the lesson from sessions. Who did
+   * what, and when, stays. Not on Supabase.
+   */
+  eraseLearning?(id: string, actor: string): Promise<void>
+  /** The decision history: append-only but for erased text, per project or 'all'. since: only entries at or after this time. */
   listDecisions(repo: string | 'all', since?: string): Promise<Decision[]>
   /** Adds one entry to the history. An id that exists is left alone; entries are never changed or removed. */
   addDecision(decision: Decision): Promise<void>

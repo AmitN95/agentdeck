@@ -120,6 +120,12 @@ create table if not exists decisions (
 create index if not exists decisions_repo on decisions (repo, created_at);
 create or replace function decisions_append_only() returns trigger language plpgsql as $$
 begin
+  -- Erasing text (a secret, somebody's details) is the one change allowed: who, what and when stay.
+  if tg_op = 'UPDATE' then
+    if new.text = '' and new.before_text is null and to_jsonb(new) - 'text' - 'before_text' = to_jsonb(old) - 'text' - 'before_text' then
+      return new;
+    end if;
+  end if;
   raise exception 'the decision history is append-only';
 end
 $$;

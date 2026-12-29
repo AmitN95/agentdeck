@@ -24,6 +24,22 @@ function fakeFetch(answer: (url: URL, init: RequestInit) => unknown) {
 }
 afterEach(() => vi.unstubAllGlobals())
 
+describe('LocalBackend: erasing a lesson’s text', () => {
+  it('leaves it in no file, keeps who and when, and records who erased it', async () => {
+    const home = dir()
+    const b = new LocalBackend(home)
+    await b.addLearning(lesson(1, { text: 'the password is hunter2', title: 'hunter2' }))
+    await b.addLearning(lesson(2))
+    await b.addDecision(decision(3, { kind: 'edited', text: 'hunter2!', before: 'hunter2' }))
+    await b.eraseLearning(id(1), 'amit')
+    const all = [await b.listLearnings('all'), await b.listDecisions('all')]
+    expect(JSON.stringify(all)).not.toContain('hunter2')
+    expect(all[0]).toMatchObject([{ status: 'rejected', text: 'Erased by amit.' }, { text: 'lesson 2' }])
+    expect(all[1]).toMatchObject([{ id: id(3), actor: 'dana', text: '' }, { kind: 'removed', actor: 'amit', text: '' }])
+    await expect(b.eraseLearning(id(9), 'amit')).rejects.toThrow('not saved here')
+  })
+})
+
 describe('LocalBackend: suggested lessons and the history', () => {
   it('keeps a lesson’s status, and approving clears it (with the text as edited)', async () => {
     const b = new LocalBackend(dir())

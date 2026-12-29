@@ -121,6 +121,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
   const [removing, setRemoving] = useState('')
+  const [erasing, setErasing] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [only, setOnly] = useState('')
 
@@ -147,6 +148,21 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       setEditing(null)
       setRemoving('')
       setPicked(new Set())
+      onChanged?.()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const erase = async (l: ReviewItem) => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      setView(await window.api.reviewErase(l.teamId, l.repo, l.id))
+      setErasing('')
       onChanged?.()
     } catch (e) {
       setError((e as Error).message)
@@ -315,6 +331,23 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                       <button onClick={() => setRemoving(l.id)}>Remove…</button>
                     </div>
                   ))}
+                {l.canErase &&
+                  editing?.id !== l.id &&
+                  (erasing === l.id ? (
+                    <div className="row end">
+                      <span className="warn">Erase its text, history included? This cannot be undone. Backups and copies in knowledge vaults keep it.</span>
+                      <button onClick={() => setErasing('')}>Keep</button>
+                      <button className="danger" disabled={busy} onClick={() => void erase(l)}>
+                        Erase text
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row end">
+                      <button title="For a password or personal details that got into a lesson" onClick={() => setErasing(l.id)}>
+                        Erase text…
+                      </button>
+                    </div>
+                  ))}
               </article>
             ))}
           </ScrollList>
@@ -378,7 +411,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     </p>
                   </>
                 )}
-                {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
+                {h.kind !== 'edited' && <p className="review-text">{h.text || <span className="muted">Text erased</span>}</p>}
               </article>
             ))}
           </ScrollList>

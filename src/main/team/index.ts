@@ -243,6 +243,24 @@ export class Team {
     await this.server()?.revokeMember(id)
   }
 
+  /** Whether you may erase a lesson's text: on Personal you, on a team server that can, its admins. */
+  async canErase(): Promise<boolean> {
+    if (!this.server()) return !!this.backend.eraseLearning
+    const info = await this.info().catch(() => null)
+    return info?.role === 'admin' && !!info.features?.includes('erase')
+  }
+
+  async erase(id: string): Promise<void> {
+    if (this.outbox().some((l) => l.id === id)) throw new Error('That lesson has not reached the team yet; try again when it is back online')
+    await this.attempt(() => this.backend.eraseLearning!(id, this.config.user))
+    // The last copies fetched, kept for when the team cannot be reached, hold the text too.
+    for (const f of readdirSync(this.cacheDir).filter((x) => x.endsWith('.json'))) {
+      const file = join(this.cacheDir, f)
+      const kept = (JSON.parse(readFileSync(file, 'utf8')) as Learning[]).filter((l) => l.id !== id)
+      writeFileSync(file, JSON.stringify(kept))
+    }
+  }
+
   async setRole(id: string, role: 'admin' | 'member'): Promise<void> {
     await this.server()?.setMemberRole(id, role)
   }

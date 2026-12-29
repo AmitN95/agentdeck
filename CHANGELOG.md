@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Erasing a lesson’s text:** for a password or personal details that got into one, an admin (on this computer, you) can erase it in **Tools → Lesson review**, history included. Who did what, and when, stays. Backups and knowledge vault copies keep it. Team servers need the update; not on Supabase.
 - **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
 - **Atomic Chat sessions ask before they run a command** or change a file outside their worktree. One you are not watching waits for your answer.
 - **AWS and Google Cloud deploys** keep Terraform's state, which holds the admin token and database password, readable only by you.

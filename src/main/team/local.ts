@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Decision, Learning, Presence, LessonDetails } from '../../shared/types'
@@ -87,6 +88,31 @@ export class LocalBackend implements TeamBackend {
       return
     }
     throw new Error('That lesson is not saved here any more')
+  }
+
+  async eraseLearning(id: string, actor: string): Promise<void> {
+    let repo: string | undefined
+    for (const f of readdirSync(this.dir).filter((x) => x.endsWith('.jsonl'))) {
+      const found = this.read(f)
+      const at = found.findIndex((l) => l.id === id)
+      if (at < 0) continue
+      repo = found[at].repo
+      const { title: _t, source: _s, commit: _c, checkedOn: _d, topics: _o, ...kept } = found[at]
+      found[at] = { ...kept, text: `Erased by ${actor}.`, status: 'rejected' }
+      writeWhole(join(this.dir, f), found.map((l) => JSON.stringify(l) + '\n').join(''))
+    }
+    for (const f of readdirSync(this.decisionsDir).filter((x) => x.endsWith('.jsonl'))) {
+      const found = this.readDecisions(f)
+      if (!found.some((d) => d.subject === id)) continue
+      const blank = found.map((d) => {
+        if (d.subject !== id) return d
+        const { before: _b, ...rest } = d
+        return { ...rest, text: '' }
+      })
+      writeWhole(join(this.decisionsDir, f), blank.map((d) => JSON.stringify(d) + '\n').join(''))
+    }
+    if (!repo) throw new Error('That lesson is not saved here any more')
+    await this.addDecision({ id: randomUUID(), repo, kind: 'removed', subject: id, text: '', actor, by: 'person', at: new Date().toISOString() })
   }
 
   private readDecisions(file: string): Decision[] {

@@ -715,7 +715,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {
@@ -960,6 +960,26 @@ export function teamServer({
 
     // Project decisions an agent or a person wrote down. Lesson entries are written by the server itself; only the admin
     // restoring a backup may send those, with their names.
+    // A secret or somebody's details in a lesson: the text goes from the lesson and from every history entry about it,
+    // and the lesson reaches no session. Who did what, and when, stays. Backups made earlier still hold the text.
+    'POST /v1/learnings/erase': async (req, _url, who) => {
+      admin(who)
+      const id = uid((await body(req)).id)
+      const lesson = (await pool.query('select repo, meta from learnings where id = $1', [id])).rows[0]
+      const entries = (await pool.query('select distinct repo from decisions where subject = $1', [id])).rows
+      const repos = [...new Set([...(lesson ? [lesson.repo, ...(lesson.meta?.repos ?? [])] : []), ...entries.map((e) => e.repo)])]
+      const seen = await Promise.all(repos.map((repo) => maySee(repo, who)))
+      if (!seen.includes(true)) throw new HttpError(404, 'no lesson with that id')
+      if (seen.includes(false)) throw new HttpError(403, 'this lesson is also for a repository you have no access to in this team; ask one of its admins to erase it')
+      const gone = `Erased by ${who.name}.`
+      await pool.batch([
+        ['update learnings set text = $2, status = $3, meta = $4 where id = $1', [id, gone, 'rejected', lesson?.meta?.repos ? { repos: lesson.meta.repos } : null]],
+        ['update decisions set text = $2, before_text = null where subject = $1', [id, '']]
+      ])
+      await record(pool, { repo: lesson?.repo ?? repos[0], kind: 'removed', subject: id, text: '', actor: who.name, by: 'person' })
+      return { ok: true }
+    },
+
     'POST /v1/decisions': async (req, _url, who) => {
       const d = await body(req)
       await acceptRepo(line(d.repo, 'repo'), who)

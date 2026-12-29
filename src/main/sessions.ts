@@ -1128,9 +1128,10 @@ export class SessionManager extends EventEmitter {
     const history: ReviewView['history'] = []
     for (const team of this.teams.all()) {
       const canReview = await team.canReview()
+      const canErase = await team.canErase()
       const lessons = await team.learnings('all').catch(() => [] as Learning[])
       const queued = team.queuedIds()
-      for (const l of lessons) items.push({ ...l, teamId: team.id, teamName: team.name, canReview: canReview && !queued.has(l.id), ...(queued.has(l.id) ? { queued: true } : {}) })
+      for (const l of lessons) items.push({ ...l, teamId: team.id, teamName: team.name, canReview: canReview && !queued.has(l.id), ...(canErase && !queued.has(l.id) ? { canErase: true } : {}), ...(queued.has(l.id) ? { queued: true } : {}) })
       for (const d of (await team.decisions('all').catch(() => [])).slice(-500)) history.push({ ...d, teamId: team.id, teamName: team.name })
     }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -1154,6 +1155,15 @@ export class SessionManager extends EventEmitter {
     const team = this.teams.get(teamId)
     if (!(await team.canReview())) throw new Error(`Only the admin of ${team.name} approves and rejects lessons`)
     await team.decide(repo, id, action, text, details)
+    await this.refreshLearnings(team.id, repo).catch(() => '')
+    return this.review()
+  }
+
+  /** Takes a lesson's text out of the team, history included (a secret got into it). */
+  async erase(teamId: string, repo: string, id: string): Promise<ReviewView> {
+    const team = this.teams.get(teamId)
+    if (!(await team.canErase())) throw new Error(`Only the admin of ${team.name} erases a lesson’s text`)
+    await team.erase(id)
     await this.refreshLearnings(team.id, repo).catch(() => '')
     return this.review()
   }

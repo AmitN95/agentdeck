@@ -1084,6 +1084,8 @@ export interface Api {
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
   reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
+  /** Removes a lesson's text from the team and its history. */
+  reviewErase(teamId: string, repo: string, id: string): Promise<ReviewView>
   tools(): Promise<ToolsView>
   scanTools(): Promise<ToolsView>
   /** Turns a suggestion on for your sessions on that project, with the draft as you edited it. */
@@ -1330,6 +1332,8 @@ export interface ReviewItem extends Learning {
   teamName: string
   /** false: a member of a team server sees suggestions but only an admin decides; or the lesson is still queued. */
   canReview: boolean
+  /** You may erase its text (history included). */
+  canErase?: boolean
   /** Still waiting to upload to the team: nobody can decide on it yet. */
   queued?: boolean
 }

@@ -320,3 +320,17 @@ describe('Editing lesson details', () => {
     expect(reviewDecide).not.toHaveBeenCalled()
   })
 })
+
+describe('erasing a lesson’s text', () => {
+  it('is offered only to who may, asks first, and says what it cannot reach', async () => {
+    const reviewErase = vi.fn(() => Promise.resolve(view({ approved: [] })))
+    open(view({ suggested: [], approved: [item('c', { canErase: true }), item('d')] }), { reviewErase })
+    await userEvent.click(await screen.findByRole('tab', { name: /Saved|Approved/ }))
+    expect(screen.getAllByRole('button', { name: 'Erase text…' })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text…' }))
+    expect(screen.getByText(/cannot be undone\. Backups and copies in knowledge vaults keep it/)).toBeTruthy()
+    expect(reviewErase).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Erase text' }))
+    expect(reviewErase).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c')
+  })
+})
