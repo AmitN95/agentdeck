@@ -7,6 +7,8 @@ export interface Note {
   kind: NoteKind
   title: string
   body: string
+  /** Kept with the notice behind the bell, never shown in a desktop notification. */
+  text?: string
   /** What a click on the notification opens. */
   command: AppCommand
 }
@@ -130,4 +132,9 @@ export class TeamWatch {
     }
     return notes
   }
+}
+
+/** A team will never take this: it no longer waits to be sent, so the notice keeps the text. */
+export function refusedNote(team: string, what: 'lesson' | 'history entry', text: string, why: string): Note {
+  return { kind: 'lesson', title: `${team} refused a ${what}`, body: `It was not sent. ${why}`, text, command: { type: 'notifications' } }
 }

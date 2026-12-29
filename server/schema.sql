@@ -286,6 +286,16 @@ alter table work_events add column if not exists reason text;
 alter table presence add column if not exists model text;
 alter table work_events add column if not exists model text;
 
+-- How many lessons each person added this minute and today (UTC): one row per person, so the limits hold for every way to add one.
+create table if not exists lesson_quota (
+  member text primary key,
+  day    text not null,
+  n      int not null,
+  minute text not null,
+  m      int not null
+);
+create index if not exists learnings_waiting on learnings (author_id) where status = 'suggested';
+
 -- A person's request that a teammate review a pull request, until one of them closes it.
 create table if not exists review_asks (
   id         uuid primary key,
@@ -344,4 +354,17 @@ create table if not exists oauth_codes (
   redirect_uri text not null,
   challenge    text not null,
   expires_at   timestamptz not null
+);
+
+-- A server with several teams (teams.mjs): the further teams, and what the owner sets for all of them. Only the first
+-- team's copy of these is used.
+create table if not exists server_teams (
+  slug        text primary key,
+  name        text not null,
+  closed      boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create table if not exists server_settings (
+  key         text primary key,
+  value       text not null
 );

@@ -512,6 +512,9 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--panel); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-weight: 500; }
 .check-row input { margin-top: 3px; }
+.team-limits label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.team-limits label input { flex: none; width: 110px; }
+.team-limits button { margin-top: 12px; align-self: flex-start; width: fit-content; display: block; }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */
 input[type='checkbox']:not(.switch), input[type='radio'] { width: 16px; height: 16px; flex: none; padding: 0; box-shadow: none; accent-color: var(--accent); }
 .check-row { align-items: flex-start; gap: 10px; }
@@ -1161,6 +1164,7 @@ legend .optional { margin-inline-start: 6px; }
 .bell-panel li > div { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bell-panel li strong { font-size: 13px; overflow-wrap: anywhere; }
 .bell-icon { color: var(--muted); }
+.bell-text { display: block; max-height: 110px; overflow-y: auto; margin-top: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 pre.old-version { margin: 4px 0 6px; padding: 8px 10px; max-height: 200px; overflow: auto; background: var(--well); border: 1px solid var(--line); border-radius: 8px; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Every warning and error message carries the warning triangle, in the message's own color. One rule, so a new message

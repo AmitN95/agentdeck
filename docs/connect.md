@@ -1,7 +1,12 @@
 # Use your team without the app
 
-A team server is enough on its own. Claude (browser, desktop, phone and Claude Code) and other MCP clients can use the
-team's lessons, suggest new ones and show what they work on. Nobody has to install AgentDeck.
+**You don't have to install AgentDeck.** A team server is enough on its own, wherever you host it. Claude (browser,
+desktop, phone and Claude Code) can use the team's lessons, suggest new ones and show what it works on, and the web
+console covers approvals, the board and people. Other MCP clients can point at `/mcp`; see the end of this page for what
+sign-in allows.
+
+The desktop app adds what needs your computer: running agents side by side on their own branches, the task queue, work
+plans and reviewing changes.
 
 **What the server needs:** claude.ai connects from Anthropic's servers, so it must have a **public HTTPS address** on
 port 443 (the [Railway, Google Cloud and AWS scripts](../README.md#start-a-team-about-two-minutes) give you one). A
@@ -34,7 +39,8 @@ sign-in lasts no longer than `OIDC_SESSION_DAYS`.
   remove people** if you want to say "invite Dana" to Claude. Claude answers with a code to send to Dana.
 - **The team console** at `https://your-server/board`: sign in with your code. It looks like AgentDeck and holds what the
   server does: the board, **Lessons** (approve what assistants suggest; it reaches nobody until then), **People** (invite,
-  new codes, remove), **Tokens** and **Connect**. It works on a phone too. `/review` opens it on Lessons.
+  new codes, remove), **Tokens**, **Settings** (admins: accepted repositories, limits and token savers; the creator also
+  who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons.
 - **A new code** for someone who already joined: only with your admin connection ("make a new code for Dana").
 
 ## Put a server online with Claude's help

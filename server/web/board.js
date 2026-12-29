@@ -18,6 +18,7 @@ const ICONS = {
   popout: 'M14 4h6v6 M20 4l-8 8 M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   leave: 'M9.5 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3.5 M15 16.5l4.5-4.5L15 7.5 M19.5 12H9.5',
   appearance: 'M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Z',
+  settings: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z M10.3 3.6a1.75 1.75 0 0 1 3.4 0l.2.8a1.75 1.75 0 0 0 2.6 1.1l.7-.45a1.75 1.75 0 0 1 2.4 2.4l-.45.7a1.75 1.75 0 0 0 1.1 2.6l.8.2a1.75 1.75 0 0 1 0 3.4l-.8.2a1.75 1.75 0 0 0-1.1 2.6l.45.7a1.75 1.75 0 0 1-2.4 2.4l-.7-.45a1.75 1.75 0 0 0-2.6 1.1l-.2.8a1.75 1.75 0 0 1-3.4 0l-.2-.8a1.75 1.75 0 0 0-2.6-1.1l-.7.45a1.75 1.75 0 0 1-2.4-2.4l.45-.7a1.75 1.75 0 0 0-1.1-2.6l-.8-.2a1.75 1.75 0 0 1 0-3.4l.8-.2a1.75 1.75 0 0 0 1.1-2.6l-.45-.7a1.75 1.75 0 0 1 2.4-2.4l.7.45a1.75 1.75 0 0 0 2.6-1.1Z',
   lesson: 'M12 3.5a6 6 0 0 1 3.5 10.9c-.6.45-1 1.1-1 1.85v.25h-5v-.25c0-.75-.4-1.4-1-1.85A6 6 0 0 1 12 3.5Z M10 19.5h4',
   people: 'M9 5a3.25 3.25 0 1 1 0 6.5A3.25 3.25 0 0 1 9 5Z M2.75 19c0-3.2 2.7-5.25 6.25-5.25s6.25 2.05 6.25 5.25 M16 5.25a3.25 3.25 0 0 1 0 6 M17.5 14c2.3.5 3.75 2.3 3.75 5',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1'
@@ -66,12 +67,15 @@ const shortId = (t) => (t.ticket.startsWith(`${repoName(t.repo)}#`) ? t.ticket.s
 const avatarClass = (name) => `avatar c${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 6}`
 const initials = (name) => name.split(/\s+/).map((w) => [...w][0]).slice(0, 2).join('').toUpperCase()
 
-let token = sessionStorage.getItem('board')
+// Several teams can share one host, at /t/<name>/: each keeps its own sign-in.
+const team = new URL('.', location.href).pathname
+const slot = (name) => (team === '/' ? name : `${team}${name}`)
+let token = sessionStorage.getItem(slot('board'))
 // Held by a sign-in with a code: it may review lessons and manage people, and renews itself. A link from the app only reads.
-let refreshToken = sessionStorage.getItem('refresh')
+let refreshToken = sessionStorage.getItem(slot('refresh'))
 let renewing
 let me = null
-let kind = sessionStorage.getItem('kind') || 'selfhosted'
+let kind = sessionStorage.getItem(slot('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
 const edits = new Map()
@@ -97,18 +101,25 @@ async function send(path, method, bearer, body) {
 function keep(pair) {
   token = pair.token
   refreshToken = pair.refreshToken ?? null
-  sessionStorage.setItem('board', token)
-  if (refreshToken) sessionStorage.setItem('refresh', refreshToken)
-  else sessionStorage.removeItem('refresh')
+  sessionStorage.setItem(slot('board'), token)
+  if (refreshToken) sessionStorage.setItem(slot('refresh'), refreshToken)
+  else sessionStorage.removeItem(slot('refresh'))
 }
 
 async function api(path, method = 'GET', body) {
   try {
     return await send(path, method, token, body)
   } catch (e) {
-    if (e.status !== 401 || !refreshToken) throw e
-    // The hour-long token ran out: renew once, however many calls found out together.
-    renewing ??= send('v1/session/refresh', 'POST', null, { refreshToken }).then(keep).finally(() => (renewing = null))
+    if (e.status !== 401 || (!refreshToken && !hostSignsIn())) throw e
+    // The hour-long token ran out: renew once, however many calls found out together. When the whole sign-in has
+    // ended, a browser the host knows gets a new one.
+    renewing ??= (refreshToken ? send('v1/session/refresh', 'POST', null, { refreshToken }) : Promise.reject(e))
+      .catch((over) => {
+        if (!hostSignsIn()) throw over
+        return send('v1/web/session', 'POST')
+      })
+      .then(keep)
+      .finally(() => (renewing = null))
     await renewing
     return send(path, method, token, body)
   }
@@ -131,10 +142,11 @@ async function signIn(given) {
   try {
     const pair = await send('v1/web/session', 'POST', null, { code: given })
     kind = pair.kind
-    sessionStorage.setItem('kind', kind)
+    sessionStorage.setItem(slot('kind'), kind)
     keep(pair)
   } catch (e) {
-    if (e.status !== 401 || given.startsWith('inv_')) throw e
+    // Where the host decides who is in the team, this server has no v1/web/session: a token still opens the board.
+    if ((e.status !== 401 && e.status !== 404) || given.startsWith('inv_')) throw e
     await signInFromLink(given)
   }
 }
@@ -145,11 +157,11 @@ function showSignIn(message) {
   data = null
   drawn = ''
   refreshToken = null
-  me = lessons = members = null
+  me = lessons = members = settings = null
   edits.clear()
   view = 'board'
-  sessionStorage.removeItem('board')
-  sessionStorage.removeItem('refresh')
+  sessionStorage.removeItem(slot('board'))
+  sessionStorage.removeItem(slot('refresh'))
   $('code-box').replaceChildren()
   $('code-box').hidden = true
   if ($('sheet').open) $('sheet').close()
@@ -316,7 +328,7 @@ function drawTotals() {
   $('totals').replaceChildren(...(panels.length ? panels : [el('p', 'note', 'No total is large enough to show yet.')]))
 }
 
-const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', connect: 'Connect' }
+const TITLES = { board: 'Board', lessons: 'Lessons', people: 'People', tokens: 'Tokens', settings: 'Settings', connect: 'Connect' }
 const admin = () => me?.role === 'admin'
 const reviews = () => admin() || me?.reviewBy === 'members'
 
@@ -375,12 +387,12 @@ function lessonCard(l) {
 }
 
 /** A button that asks once more before it does something that cannot be taken back. */
-function confirmed(label, run) {
+function confirmed(label, run, ask = `${label}: sure?`) {
   let sure = false
   const b = action(label, 'danger', async () => {
     if (sure) return run()
     sure = true
-    b.textContent = `${label}: sure?`
+    b.textContent = ask
   })
   return b
 }
@@ -434,7 +446,214 @@ function drawPeople() {
   $('members').replaceChildren(...(members?.length ? members.map(memberRow) : [el('p', 'note', members ? 'Nobody has been invited yet.' : 'Loading…')]))
 }
 
+// The token savers are built into the app; the server keeps only their ids.
+const SAVER_TITLES = { github: 'GitHub pull requests', files: 'Files and context', linear: 'Linear issues' }
+const LIMIT_NAMES = ['lessonsPerMinute', 'lessonsPerDay', 'suggestionsWaiting']
+let settings
+
+/** Its own line, which the board's refresh leaves alone; it stays until the next change. */
+function refused(message = '') {
+  $('settings-error').textContent = message
+  $('settings-error').hidden = !message
+  if (message) $('settings-error').scrollIntoView?.({ block: 'nearest' })
+}
+
+async function loadSettings() {
+  me = await api('v1/whoami')
+  const [repos, savers, limits] = await Promise.all([api('v1/repos'), api('v1/savers'), api('v1/settings/limits')])
+  // Only the owner of a server that can hold several teams has these; a further team's console answers 404.
+  const server = me.owner
+    ? await api('v1/server').catch((e) => {
+        if (e.status === 404) return null
+        throw e
+      })
+    : null
+  settings = { rules: repos.rules, savers: savers.savers, limits, server }
+}
+
+/**
+ * Sends one change and shows what is in force afterwards. The limits form is left as typed. Offline or refused, the page
+ * goes back to what was last read and says why.
+ */
+async function set(path, body) {
+  refused()
+  let done = false
+  try {
+    await api(path, 'POST', body)
+    done = true
+    await loadSettings()
+  } catch (e) {
+    refused(e.message)
+    await loadSettings().catch(() => {})
+  }
+  drawSettings()
+  return done
+}
+
+/** `limitsToo` refills the limits form: on opening the tab and after saving it, never while something is typed in it. */
+function drawSettings(limitsToo = false) {
+  $('settings-loading').hidden = !!settings
+  $('settings-panels').hidden = !settings
+  if (!settings) return
+  const { rules, savers, limits } = settings
+  $('repo-note').textContent = rules.length
+    ? 'The team accepts only these repositories: sessions, lessons and tickets on any other stay off the server.'
+    : 'The team accepts any repository. List the ones it may hold to keep the rest off the server.'
+  $('repo-rules').replaceChildren(
+    ...rules.map((r) => {
+      const remove = () => set('v1/repos/remove', { pattern: r })
+      // Removing the last one opens the team to every repository, so it asks first.
+      const button = rules.length === 1 ? confirmed('Remove', remove, 'Accept any repository?') : action('Remove', '', remove)
+      return el('div', 'member', el('span', 'who', el('span', '', r), el('small', 'muted', r.endsWith('/*') ? 'every repository of this owner' : '')), button)
+    })
+  )
+
+  $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change who approves lessons.'
+  $('review-by').value = me.reviewBy
+  $('second-person').checked = !!me.secondPerson
+  $('review-by').disabled = $('second-person').disabled = !me.owner
+
+  fillLimits(!limitsToo)
+  drawServer(!limitsToo)
+  drawSavers()
+}
+
+/** What each box was last filled with: a box that differs from it was typed in. */
+let filled = {}
+
+/** With `keepTyped`, a box somebody typed in stays, and the others follow what is in force now. */
+function fillLimits(keepTyped) {
+  const { limits } = settings
+  const form = $('limits').elements
+  const put = (name, value) => {
+    if (!keepTyped || form[name].value === filled[name]) form[name].value = value
+    filled[name] = String(value)
+  }
+  for (const name of LIMIT_NAMES) {
+    put(name, limits.limits[name])
+    form[name].max = limits.maximums[name]
+  }
+  put('historyDays', limits.historyDays ?? '')
+  form.historyDays.min = limits.minHistoryDays
+  form.historyDays.max = limits.hostHistoryDays ?? 36_500
+  form.historyDays.placeholder = String(limits.hostHistoryDays ?? 'All')
+  form.historyDays.disabled = !me.owner
+  $('history-note').textContent = `${limits.hostHistoryDays ? `This server keeps at most ${limits.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.${me.owner ? '' : ' Only the team’s creator can change the days.'}`
+
+  limitsChanged()
+}
+
+/** Boxes are kept between redraws, so the keyboard stays where it was. */
+function drawSavers() {
+  const on = settings.savers
+  const ids = Object.keys({ ...SAVER_TITLES, ...Object.fromEntries(on.map((id) => [id, id])) })
+  if (ids.join() !== [...$('savers').querySelectorAll('input')].map((i) => i.value).join()) {
+    $('savers').replaceChildren(
+      ...ids.map((id) => {
+        const box = el('input')
+        box.type = 'checkbox'
+        box.value = id
+        box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }))
+        return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
+      })
+    )
+  }
+  for (const box of $('savers').querySelectorAll('input')) box.checked = on.includes(box.value)
+}
+
+/** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
+let serverFilled = {}
+
+function drawServer(keepTyped) {
+  const { server } = settings
+  $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
+  if (!server?.teams) return
+  $('teams').replaceChildren(
+    ...server.teams.map((t) => {
+      const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed })
+      // A new tab with its own sign-in: this one stays as it is.
+      const open = el('a', '', t.path)
+      open.href = `${t.path}/board`
+      open.target = '_blank'
+      open.rel = 'noreferrer'
+      return el('div', 'member', el('span', 'who', el('span', '', t.name), t.closed ? el('small', 'muted', 'closed, its data is kept') : open), t.closed ? action('Reopen', '', close) : confirmed('Close', close, 'Stop this team: sure?'))
+    })
+  )
+  const form = $('server-settings').elements
+  for (const kind of ['defaults', 'maximums']) {
+    for (const name of [...LIMIT_NAMES, 'historyDays']) {
+      const box = `${kind}.${name}`
+      const value = String(server[kind][name] ?? '')
+      if (!keepTyped || form[box].value === serverFilled[box]) form[box].value = value
+      serverFilled[box] = value
+      form[box].max = server.most[name]
+      form[box].placeholder = name === 'historyDays' ? 'All' : 'Built in'
+    }
+  }
+  serverChanged()
+}
+
+function serverChange() {
+  const form = $('server-settings').elements
+  const change = {}
+  for (const kind of ['defaults', 'maximums']) {
+    for (const name of [...LIMIT_NAMES, 'historyDays']) {
+      const typed = form[`${kind}.${name}`].value
+      if (typed === String(settings.server[kind][name] ?? '')) continue
+      change[kind] = { ...change[kind], [name]: typed === '' ? null : Number(typed) }
+    }
+  }
+  return change
+}
+
+/** Setting a number of days for every team deletes history, so it takes a second press. */
+let sureForAll = false
+
+function serverChanged() {
+  sureForAll = false
+  const change = serverChange()
+  // Only a shorter time than before deletes anything: raising it, or emptying the box, keeps more.
+  const days = ['defaults', 'maximums'].flatMap((kind) => {
+    const next = change[kind]?.historyDays
+    return next && next < (settings.server[kind].historyDays ?? Infinity) ? [next] : []
+  })
+  $('server-warning').textContent = days.length ? `Teams can lose activity older than ${Math.min(...days)} days within an hour. This cannot be undone.` : ''
+  $('server-warning').hidden = !days.length
+  $('save-server').textContent = 'Save for every team'
+  $('save-server').disabled = !Object.keys(change).length
+}
+
+function limitsChange() {
+  const { limits, historyDays } = settings.limits
+  const form = $('limits').elements
+  const change = {}
+  for (const name of LIMIT_NAMES) if (form[name].value !== String(limits[name])) change[name] = form[name].value === '' ? null : Number(form[name].value)
+  const days = form.historyDays.value === '' ? null : Number(form.historyDays.value)
+  if (me.owner && days !== historyDays) change.historyDays = days
+  return change
+}
+
+/** Saving a number that deletes history takes a second press. */
+let sureToDelete = false
+
+function limitsChanged() {
+  sureToDelete = false
+  const change = limitsChange()
+  const { historyDays, hostHistoryDays, minHistoryDays, standardHistoryDays } = settings.limits
+  // An emptied box falls back to the server's standard, which can be shorter than what the team keeps now.
+  const days = change.historyDays === null ? standardHistoryDays : change.historyDays
+  const kept = [historyDays, hostHistoryDays].filter(Boolean)
+  // No warning for a number that cannot be saved.
+  const deletes = !!days && Number.isInteger(days) && days >= minHistoryDays && days <= (hostHistoryDays ?? 36_500) && (!kept.length || days < Math.min(...kept))
+  $('history-warning').textContent = deletes ? `Activity older than ${days} days will be deleted within an hour. This cannot be undone.` : ''
+  $('history-warning').hidden = !deletes
+  $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save limits'
+  $('save-limits').disabled = !Object.keys(change).length
+  return deletes
+}
+
 function subtitle() {
+  if (view === 'settings') return settings?.server?.teams ? 'Changes apply to this team, unless they say every team.' : 'Changes apply to the whole team.'
   if (view === 'lessons') return `${ofKind('suggested').length} waiting for review · ${ofKind('approved').length} approved`
   if (view === 'people') return 'Each person gets their own one-time code.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
@@ -449,7 +668,19 @@ async function show(next) {
   draw()
   if (next === 'lessons') await loadLessons()
   else if (next === 'people') await loadMembers()
-  else return
+  else if (next === 'settings') {
+    refused()
+    drawSettings()
+    try {
+      await loadSettings()
+    } catch (e) {
+      $('settings-loading').hidden = true
+      return refused(e.message)
+    }
+    // Filled here and after a save, not on each refresh, so a number being typed stays.
+    drawSettings(true)
+    return
+  } else return
   draw()
 }
 
@@ -458,6 +689,8 @@ function draw() {
   const filtered = !!(repo || mine || $('search').value.trim())
   const focused = document.activeElement?.dataset?.ticket
   const focusedRepo = document.activeElement?.dataset?.repo
+  // Where the host decides who is in the team there are no invite codes, and so nothing to connect with here.
+  document.querySelector('[data-view="connect"]').hidden = !!data.hostMembers
   drawRepos()
   drawTotals()
   $('mine').setAttribute('aria-pressed', String(mine))
@@ -498,6 +731,7 @@ async function load() {
   if (refreshToken && !me) {
     me = await api('v1/whoami')
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
+    document.querySelector('[data-view="settings"]').hidden = !admin()
     if (location.pathname.endsWith('/review')) view = 'lessons'
     await loadLessons()
     drawn = ''
@@ -560,7 +794,46 @@ function refresh() {
 
 applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
-for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
+$('add-repo').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() })) $('repo-pattern').value = ''
+})
+$('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }))
+$('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }))
+$('add-team').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (await set('v1/server/teams', { slug: $('team-slug').value.trim(), name: $('team-name').value.trim() })) $('add-team').reset()
+})
+$('server-settings').addEventListener('input', () => (($('server-saved').textContent = ''), serverChanged()))
+$('server-settings').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  if (!sureForAll && !$('server-warning').hidden) {
+    sureForAll = true
+    $('save-server').textContent = 'Delete older activity: sure?'
+    return
+  }
+  if (await set('v1/server/settings', serverChange())) $('server-saved').textContent = 'Saved.'
+})
+$('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
+$('limits').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  refused()
+  if (sureToDelete === false && $('history-warning').hidden === false) {
+    sureToDelete = true
+    $('save-limits').textContent = 'Delete older activity: sure?'
+    return
+  }
+  // A refusal leaves what was typed in the boxes, to correct.
+  try {
+    await api('v1/settings/limits', 'POST', limitsChange())
+    await loadSettings()
+    drawSettings(true)
+    $('limits-saved').textContent = 'Saved.'
+  } catch (error) {
+    refused(error.message)
+  }
+})
 $('invite').addEventListener('submit', async (e) => {
   e.preventDefault()
   const name = $('invitee').value.trim()
@@ -582,6 +855,13 @@ $('close').append(icon('close', 16))
 
 $('signin').addEventListener('submit', async (e) => {
   e.preventDefault()
+  if (document.body.dataset.browserSignin !== undefined) {
+    sessionStorage.removeItem(slot('signed-out'))
+    await signInFromHost()
+    if (token) await start()
+    else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
+    return
+  }
   try {
     await signIn(tokenFrom($('code').value))
     $('code').value = ''
@@ -592,6 +872,8 @@ $('signin').addEventListener('submit', async (e) => {
 })
 $('out').addEventListener('click', () => {
   if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
+  // Otherwise a browser the host knows would sign straight back in.
+  sessionStorage.setItem(slot('signed-out'), '1')
   showSignIn()
 })
 $('theme').addEventListener('click', () => {
@@ -611,4 +893,33 @@ document.addEventListener('keydown', (e) => {
     $('search').focus()
   }
 })
-start()
+/** The host knows this server's browser users, and this tab has not been signed out. */
+function hostSignsIn() {
+  return document.body.dataset.browserSignin !== undefined && !sessionStorage.getItem(slot('signed-out'))
+}
+
+/** Where the host signs browsers in itself, ask it; if it does not know this one, the sign-in form stays. */
+async function signInFromHost() {
+  if (token || !hostSignsIn()) return
+  try {
+    const pair = await send('v1/web/session', 'POST')
+    kind = pair.kind
+    sessionStorage.setItem(slot('kind'), kind)
+    keep(pair)
+  } catch {
+    // Not signed in there.
+  }
+}
+// Nor where the host only decides who is in the team: what signs in there is the app's link, or a token.
+if (document.body.dataset.hostMembers !== undefined) {
+  document.querySelector('#signin .muted').textContent = 'Open the team board from AgentDeck, or paste a token from the service that hosts your team.'
+  document.querySelector('label[for="code"]').textContent = $('code').placeholder = 'Token'
+}
+// There are no invite codes where the host signs people in: the form is one button.
+if (document.body.dataset.browserSignin !== undefined) {
+  $('code').required = false
+  $('code').hidden = true
+  document.querySelector('label[for="code"]').hidden = true
+  document.querySelector('#signin .muted').hidden = true
+}
+signInFromHost().then(start)

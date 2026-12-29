@@ -1,6 +1,6 @@
 import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
-import type { ReviewAsk } from '../shared/asks'
+import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
 import { archived, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
@@ -9,7 +9,7 @@ import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, shell, nativeTheme, screen } from 'electron'
-import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails } from '../shared/types'
+import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
 import { atomicDown } from './atomic'
@@ -49,7 +49,7 @@ import { installMenu } from './menu'
 import { BackupScheduler, readBackupFile, setAgentSource, setProfileSource, setSkillSource, setToolSource, apply as applyImport, collect, count, incomplete, preview, review, snapshot, stamp, writePrivate } from './backup'
 import { writeBackup, type BackupSkill } from '../shared/lessons'
 import { pingText, sendPing } from './ping'
-import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note } from './notify'
+import { NOTE_SETTING, TeamWatch, inviteNotes, prNote, sessionNote, toolNote, type Note, refusedNote } from './notify'
 import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
 import { saversView, setTeamSaver, syncTeamSavers } from './savers/teams'
@@ -463,6 +463,12 @@ const send = (channel: string, ...args: unknown[]) => {
   if (channel === 'sessions' || channel === 'settings') overviewWin?.webContents.send(channel, ...args)
 }
 const inbox = new Inbox(join(HOME, 'notices.json'), (items) => send('notices', items))
+// A lesson a team will never take leaves its queue: the bell keeps it, even while the app is quitting.
+teams.tellRefused((team, what, text, why) => {
+  const note = refusedNote(team.name, what, text, why)
+  if (quitting) inbox.add(note)
+  else notify(note)
+})
 ipcMain.handle('notices:list', () => inbox.list())
 ipcMain.handle('notices:read', (_e, id?: unknown) => inbox.read(typeof id === 'string' ? id : undefined))
 ipcMain.handle('notices:dismiss', (_e, id?: unknown) => inbox.dismiss(typeof id === 'string' ? id : undefined))
@@ -1004,6 +1010,7 @@ ipcMain.handle('knowledge:dir', async () => {
 })
 ipcMain.handle('knowledge:sync', async () => {
   await sessions.refreshAllLearnings()
+  await sessions.backfillVault()
   await knowledge.sync()
   await referenceNotes()
   await sessions.refreshDigests()
@@ -1060,7 +1067,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   apply(prev, next)
   if (prev.shareTokens && !next.shareTokens) for (const t of teams.all()) void t.stopSharingTokens()
   if (prev.atomicShare !== next.atomicShare) void shareChats().catch(() => undefined)
-  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.refreshDigests()), 0)
+  if (prev.knowledgeDir !== next.knowledgeDir || prev.knowledgeEmbeddings !== next.knowledgeEmbeddings) setTimeout(() => void sessions.refreshAllLearnings().then(() => sessions.backfillVault()).then(() => sessions.refreshDigests()), 0)
   if (prev.lessonsEverywhere !== next.lessonsEverywhere) void applyEverywhere(next.lessonsEverywhere)
   if (prev.checkUpdates !== next.checkUpdates) updates?.schedule(next.checkUpdates)
   if (prev.autoUpdate !== next.autoUpdate) void updates?.setAuto(next.autoUpdate)
@@ -1115,6 +1122,8 @@ ipcMain.handle('sessions:insights', () => sessions.insights())
 ipcMain.handle('review:count', () => sessions.reviewCount())
 ipcMain.handle('review:by', (_e, id: string, who: 'admin' | 'members') => teams.get(id).setReviewBy(who === 'members' ? 'members' : 'admin'))
 ipcMain.handle('review:second', (_e, id: string, on: boolean) => teams.get(id).setSecondPerson(on === true))
+ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
+ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
 ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details))
 ipcMain.handle('tools:list', () => finder.view())
@@ -1197,8 +1206,10 @@ async function reviewServer(sessionId: string) {
 ipcMain.handle('asks:teammates', async (_e, id: string) => (await reviewServer(id)).server.teammates())
 ipcMain.handle('asks:send', async (_e, id: string, to: string) => {
   const { s, server } = await reviewServer(id)
-  if (!s.pr || s.hidden) throw new Error('This session has no pull request to share.')
-  await server.askReview({ to, repo: s.repoKey, pr: s.pr, title: sharedTitle(s) })
+  // The repository the pull request is in: from a fork, that is not the one the session's folder was cloned from.
+  const repo = pullRequestRepo(s.pr)
+  if (!s.pr || !repo || s.hidden) throw new Error('This session has no pull request to share.')
+  await server.askReview({ to, repo, pr: s.pr, title: sharedTitle(s) })
 })
 ipcMain.handle('asks:list', () => reviewAsks())
 ipcMain.handle('asks:done', async (_e, teamId: string, id: string) => (await teams.get(teamId).reviewing())?.reviewDone(id))
@@ -1414,7 +1425,7 @@ function refreshMenu(force = false): void {
       return cur ? sessionItems(cur, menuState(cur), sessionActions(cur), true) : null
     },
     sessionCount: () => sessions.list().length,
-    checkForUpdates: () => (command({ type: 'settings', tab: 'general' }), void updates?.check()),
+    checkForUpdates: () => (command({ type: 'settings', tab: 'updates' }), void updates?.check()),
     openLogs,
     copyDiagnostics: () => void diagnostics().then((text) => clipboard.writeText(text))
   })
@@ -1505,13 +1516,13 @@ app.whenReady().then(() => {
   updates = new Updates((s, prev) => {
     send('updates:status', s)
     if (s.state === 'ready' && prev.state !== 'ready')
-      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings' } })
+      notify({ kind: 'update', title: `AgentDeck ${s.version} is ready`, body: 'Restart to update. Your sessions resume where they were.', command: { type: 'settings', tab: 'updates' } })
     if (s.state === 'available' && prev.state !== 'available')
       notify({
         kind: 'update',
         title: `AgentDeck ${s.version} is out`,
         body: s.mode === 'auto' ? 'Update when you are ready: Settings → Updates.' : 'Download it from the release page (Settings → Updates).',
-        command: { type: 'settings' }
+        command: { type: 'settings', tab: 'updates' }
       })
   })
   void updates.setAuto(settings.autoUpdate)

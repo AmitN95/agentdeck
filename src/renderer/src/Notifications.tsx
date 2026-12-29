@@ -2,6 +2,7 @@ import { useDialog } from './dialog'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Notice, NoticeKind } from '../../shared/types'
+import { ConfirmDialog } from './Confirm'
 import { useClosing } from './useClosing'
 import { Icon, type IconName } from './Icon'
 
@@ -32,6 +33,8 @@ function above(bell: HTMLElement | null): React.CSSProperties | undefined {
 export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
   const [items, setItems] = useState<Notice[]>([])
   const [open, setOpen] = useState(false)
+  const [copied, setCopied] = useState('')
+  const [discard, setDiscard] = useState<Notice>()
   const { mounted, leaving } = useClosing(open)
   const root = useRef<HTMLButtonElement>(null)
 
@@ -64,6 +67,11 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
   const label = unread ? `Notifications, ${unread} new` : 'Notifications'
   const act = (n: Notice) => {
     void window.api.noticeRead(n.id)
+    // A refused lesson has nowhere to go to: the button copies it, to change and save again.
+    if (n.text) return void window.api.copy(n.text).then(() => {
+      setCopied(n.id)
+      setTimeout(() => setCopied(''), 1800)
+    })
     setOpen(false)
     onOpen(n)
   }
@@ -81,7 +89,7 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
               <div className="bell-head">
                 <h2>Notifications</h2>
                 {unread > 0 && <button type="button" className="link" onClick={() => void window.api.noticeRead()}>Mark all read</button>}
-                {items.length > 0 && <button type="button" className="link" onClick={() => void window.api.noticeDismiss()}>Clear all</button>}
+                {items.some((n) => !n.text) && <button type="button" className="link" onClick={() => void window.api.noticeDismiss()}>Clear all</button>}
               </div>
               {!items.length && <p className="bell-empty">Nothing needs you right now.</p>}
               <ul>
@@ -91,9 +99,10 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
                     <div>
                       <strong>{n.title}</strong>
                       <span className="muted small">{n.body} · {ago(n.at)}</span>
+                      {n.text && <span className="bell-text" tabIndex={0} role="group" aria-label="Refused text">{n.text}</span>}
                     </div>
-                    <button type="button" onClick={() => act(n)}>{LOOK[n.kind][1]}</button>
-                    <button type="button" className="ghost" aria-label={`Dismiss ${n.title}`} onClick={() => void window.api.noticeDismiss(n.id)}>×</button>
+                    <button type="button" onClick={() => act(n)}>{n.text ? <span aria-live="polite">{copied === n.id ? 'Copied ✓' : 'Copy'}</span> : LOOK[n.kind][1]}</button>
+                    <button type="button" className="ghost" aria-label={`Dismiss ${n.title}`} onClick={() => (n.text ? setDiscard(n) : void window.api.noticeDismiss(n.id))}>×</button>
                   </li>
                 ))}
               </ul>
@@ -101,6 +110,12 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
           </div>,
           document.body
         )}
+      {/* Outside the panel's own tree, so a click in it does not reach the panel's backdrop. */}
+      {discard && (
+        <ConfirmDialog title="Discard this text?" confirmLabel="Discard" danger onCancel={() => setDiscard(undefined)} onConfirm={() => (setDiscard(undefined), window.api.noticeDismiss(discard.id))}>
+          <p>This is the only copy of it. It was not sent to the team. Copy it first if you want to keep it.</p>
+        </ConfirmDialog>
+      )}
     </>
   )
 }

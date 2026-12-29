@@ -12,7 +12,7 @@
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
-    <p class="muted">Paste your invite code (admins: the admin code).<br>No code yet? <a href="connect">How to connect</a>.</p>
+    <p class="muted">Paste your invite code (admins: the admin code).<br><span data-invites>No code yet? <a href="connect">How to connect</a>.</span></p>
     <label for="code" class="sr">Invite code or token</label>
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
@@ -27,7 +27,8 @@
         <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
         <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
-        <button type="button" class="repo" data-view="connect" aria-pressed="false"></button>
+        <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>
@@ -102,6 +103,63 @@
         <div class="copy"><code id="cli"></code><button type="button" data-copy="cli">Copy</button></div>
         <p class="muted">Then type <code>/mcp</code> in Claude Code and choose <b>Authenticate</b>.</p>
       </section>
+      </section>
+
+      <section id="view-settings" hidden>
+        <p id="settings-error" class="error" role="alert" hidden></p>
+        <p id="settings-loading" class="note">Loading…</p>
+        <div id="settings-panels" class="stack" hidden>
+        <section class="panel">
+          <h2>Repositories</h2>
+          <p id="repo-note" class="muted"></p>
+          <div id="repo-rules"></div>
+          <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/*"><button type="submit">Accept</button></form>
+        </section>
+        <section class="panel">
+          <h2>Approving lessons</h2>
+          <p id="review-note" class="muted"></p>
+          <label class="setting"><span>Who approves suggested lessons</span>
+            <select id="review-by"><option value="admin">Only admins and the creator</option><option value="members">Every member</option></select></label>
+          <label class="setting check"><input id="second-person" type="checkbox"><span>A lesson a person saves also waits, and somebody else approves it</span></label>
+        </section>
+        <form id="limits" class="panel">
+          <h2>Limits</h2>
+          <p class="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
+          <label class="setting"><span>Lessons a person can add a minute</span><input name="lessonsPerMinute" type="number" min="1"></label>
+          <label class="setting"><span>Lessons a person can add a day</span><input name="lessonsPerDay" type="number" min="1"></label>
+          <label class="setting"><span>Suggestions a person can have waiting for review</span><input name="suggestionsWaiting" type="number" min="1"></label>
+          <label class="setting"><span>Days of activity history to keep</span><input name="historyDays" type="number" placeholder="All"></label>
+          <p id="history-note" class="muted"></p>
+          <p id="history-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-limits">Save limits</button><span id="limits-saved" class="muted" role="status"></span></div>
+        </form>
+        <section id="teams-panel" class="panel" hidden>
+          <h2>Teams on this server</h2>
+          <p class="muted">Each team has its own people, lessons, board and settings. Sign in to a team’s console with your admin code to invite its first admin.</p>
+          <div id="teams"></div>
+          <form id="add-team" class="row">
+            <label for="team-name" class="sr">Team name</label><input id="team-name" autocomplete="off" maxlength="200" required placeholder="Team name">
+            <label for="team-slug" class="sr">Address</label><input id="team-slug" autocomplete="off" maxlength="31" required pattern="[a-z][a-z0-9\-]{1,30}" title="2 to 31 lower case letters, digits and dashes, starting with a letter" placeholder="address, e.g. platform">
+            <button type="submit">Add team</button>
+          </form>
+        </section>
+        <form id="server-settings" class="panel" hidden>
+          <h2>For every team</h2>
+          <p class="muted">A team’s admins can change their own limits, up to the maximum. Where they have not, the standard value applies. Empty a box for the built-in one.</p>
+          <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
+          <div class="setting pair"><span>Lessons a person can add a minute</span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
+          <div class="setting pair"><span>Lessons a person can add a day</span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
+          <div class="setting pair"><span>Suggestions waiting for review</span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
+          <div class="setting pair"><span>Days of activity history</span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
+          <p id="server-warning" class="error" role="alert" hidden></p>
+          <div class="save"><button type="submit" id="save-server">Save for every team</button><span id="server-saved" class="muted" role="status"></span></div>
+        </form>
+        <section class="panel">
+          <h2>Token savers</h2>
+          <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions.</p>
+          <div id="savers"></div>
+        </section>
+        </div>
       </section>
 
       <section id="view-tokens" hidden>

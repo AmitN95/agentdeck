@@ -458,6 +458,24 @@ if (process.env.SKIP_DOCKER) {
         await req(owner, '/v1/claims/release', 'POST', { ticket: why })
       }
 
+      // Several teams on one server (Postgres: a schema each). A host that embeds the server, as on D1, has one.
+      {
+        const owner = 'test-team-token-0123456789'
+        const at = (path: string, token = owner, body?: unknown) =>
+          fetch(`${server}${path}`, { method: body ? 'POST' : 'GET', body: body ? JSON.stringify(body) : undefined, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } })
+        if ((await at('/v1/server')).status === 200) {
+          const name = `t${Date.now().toString(36)}-e2e`
+          check((await at('/v1/server/teams', owner, { slug: name, name: 'Second' })).status === 200, 'teams: the owner adds a team')
+          check(((await (await at(`/t/${name}/v1/whoami`)).json()) as { team: string }).team === 'Second', 'teams: it answers at its own address')
+          const theirs = await redeemed(`${server}/t/${name}`, (await (await at(`/t/${name}/v1/members`, owner, { name: 'grace' })).json()) as { id: string; token: string })
+          check((await at(`/t/${name}/v1/whoami`, theirs.token)).status === 200 && (await at('/v1/whoami', theirs.token)).status === 401, 'teams: a sign-in works only in its own team')
+          check(((await (await at(`/t/${name}/v1/learnings?repo=github.com/acme/shop`)).json()) as unknown[]).length === 0, 'teams: a new team sees nothing of the first')
+          check(!JSON.stringify(await (await at('/v1/members')).json()).includes('grace'), 'teams: the first team does not list its people')
+          check((await at('/v1/server/teams', owner, { slug: name, name: 'Again' })).status === 409, 'teams: an address is used once')
+          check((await at('/v1/server/teams/close', owner, { slug: name, closed: true })).status === 200 && (await at(`/t/${name}/v1/whoami`)).status === 404, 'teams: a closed team stops answering')
+        }
+      }
+
       // Hostile input: refused with a reason, and the server stays up.
       {
         const { connect } = await import('node:net')
@@ -481,6 +499,9 @@ if (process.env.SKIP_DOCKER) {
         await post('/v1/presence', JSON.stringify(['nl']), 'DELETE')
         const name = `race-${Date.now()}`
         await Promise.all(Array.from({ length: 8 }, () => post('/v1/skills', JSON.stringify({ name, description: 'd', files: [{ path: 'SKILL.md', content: 'x' }] }))))
+        const paged = (await (await fetch(`${server}/v1/skills?page=`, { headers: { authorization: `Bearer ${owner}` } })).json()) as { items: { id: string }[]; next: string | null }
+        check(paged.items.length > 0 && paged.items.length <= 50, 'skills: a page of them on request')
+        check((await fetch(`${server}/v1/skills?page=${paged.items[0].id}`, { headers: { authorization: `Bearer ${owner}` } })).status === 200, 'skills: the next page follows an id')
         const approved = ((await (await fetch(`${server}/v1/skills`, { headers: { authorization: `Bearer ${owner}` } })).json()) as { name: string; status: string }[]).filter((k) => k.name === name && k.status === 'approved')
         check(approved.length === 1, 'hostile: approvals at the same moment leave one approved version')
         const invited = await redeemed(server, (await (await post('/v1/members', JSON.stringify({ name: 'mallory' }))).json()) as { id: string; token: string })
@@ -737,6 +758,9 @@ if (process.env.SKIP_DOCKER) {
         await old.join(await admin.invite('Olga'), 'Olga')
         check((await old.info())?.role === 'member', 'upgrade: the member joins')
         await sql('alter table members drop column role')
+        // And from before the daily lesson limit, with history older than the test server keeps (HISTORY_DAYS=30).
+        await sql('drop table lesson_quota')
+        await sql("insert into work_events (at, type, repo, user_name, session, agent) values (now() - interval '40 days', 'session.started', 'github.com/acme/old', 'a', 'long-ago', 'claude'), (now(), 'session.started', 'github.com/acme/old', 'a', 'just-now', 'claude')")
         await stack.restartServer()
         let up = false
         for (let i = 0; i < 40 && !up; i++) {
@@ -749,6 +773,10 @@ if (process.env.SKIP_DOCKER) {
         check((await admin.members()).some((m) => m.name === 'Olga' && m.role === 'member'), 'upgrade: the admin lists the member with a role')
         await admin.setRole((await admin.members()).find((m) => m.name === 'Olga')!.id, 'admin')
         check((await old.info())?.role === 'admin', 'upgrade: roles work on the upgraded database')
+        const kept = () => sql("select string_agg(session, ',' order by seq) from work_events where repo = 'github.com/acme/old'")
+        for (let i = 0; i < 40 && (await kept()) !== 'just-now'; i++) await new Promise((r) => setTimeout(r, 250))
+        check((await kept()) === 'just-now', 'history: what is older than HISTORY_DAYS is gone, the rest stays')
+        check((await sql('select count(*) from lesson_quota')) === '0', 'upgrade: the daily lesson count has its table')
       } else if (stack.restartServer) await stack.restartServer()
       // The wrong tokens sent above are counted for a minute, and more follow. A restart (as above) forgets them.
       else await new Promise((r) => setTimeout(r, 61_000))

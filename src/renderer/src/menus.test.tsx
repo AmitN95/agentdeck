@@ -81,6 +81,35 @@ describe('deleting a shared plan', () => {
 })
 
 describe('the notifications panel', () => {
+  it('shows the text of a refused lesson and copies it', async () => {
+    const copy = vi.fn(async () => {})
+    const notice = { id: 'n', kind: 'lesson', title: 'Acme refused a lesson', body: 'It was not sent.', text: 'the lesson itself', command: { type: 'notifications' }, at: Date.now(), read: false }
+    stubApi({ copy, notices: vi.fn(async () => [notice]), onNotices: vi.fn(() => () => {}), noticeRead: vi.fn(async () => {}) })
+    render(<Notifications onOpen={() => {}} />)
+    await act(async () => void window.dispatchEvent(new Event('agentdeck:notifications')))
+    expect(screen.getByText('the lesson itself')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    expect(copy).toHaveBeenCalledWith('the lesson itself')
+    expect(await screen.findByRole('button', { name: 'Copied ✓' })).toBeTruthy()
+    expect(screen.getByText('the lesson itself').tabIndex).toBe(0)
+  })
+
+  it('asks before discarding a refused lesson, and Clear all is not offered for it alone', async () => {
+    const noticeDismiss = vi.fn(async () => {})
+    const notice = { id: 'n', kind: 'lesson', title: 'Acme refused a lesson', body: 'It was not sent.', text: 'the lesson itself', command: { type: 'notifications' }, at: Date.now(), read: false }
+    stubApi({ noticeDismiss, notices: vi.fn(async () => [notice]), onNotices: vi.fn(() => () => {}) })
+    render(<Notifications onOpen={() => {}} />)
+    await act(async () => void window.dispatchEvent(new Event('agentdeck:notifications')))
+    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Acme refused a lesson' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(noticeDismiss).not.toHaveBeenCalled()
+    // The panel behind is still open.
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Acme refused a lesson' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(noticeDismiss).toHaveBeenCalledWith('n')
+  })
+
   it('opens from the menu bar, takes focus and closes with Escape', async () => {
     stubApi({ notices: vi.fn(async () => []), onNotices: vi.fn(() => () => {}) })
     render(<Notifications onOpen={() => {}} />)

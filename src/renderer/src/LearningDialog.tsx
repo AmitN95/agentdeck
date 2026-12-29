@@ -2,6 +2,7 @@ import { useDialog } from './dialog'
 import { useState } from 'react'
 import { Icon } from './Icon'
 import { backdrop } from './backdrop'
+import { cleanError } from './errors'
 import type { Session } from '../../shared/types'
 
 /** Save learning: one note for every future session on this repository (Electron has no window.prompt). */
@@ -16,7 +17,7 @@ export function LearningDialog({ session, onClose }: { session: Session; onClose
       .addLearning(session.id, text.trim())
       .then(onClose)
       .catch((e: Error) => {
-        setError(e.message)
+        setError(cleanError(e))
         setBusy(false)
       })
   }
@@ -47,7 +48,7 @@ export function LearningDialog({ session, onClose }: { session: Session; onClose
           placeholder="e.g. Run the migrations before the integration tests, or the orders table is missing."
         />
         <p className="muted">Every new session here reads it, and your team does too if this session is shared.</p>
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <div className="row end">
           <button type="button" onClick={onClose}>Cancel</button>
           <button className="primary" disabled={!text.trim() || busy}>{busy ? 'Saving…' : 'Save'}</button>

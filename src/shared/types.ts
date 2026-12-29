@@ -816,7 +816,7 @@ export interface LoginSupport {
 /** Things the menu bar / tray (or the app menu) asks the window to do. */
 export type AppCommand =
   | { type: 'session-action'; id: string; action: 'rename' | 'learning' | 'changes' | 'archived' | 'split' }
-  | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' }
+  | { type: 'open-session'; id: string } | { type: 'new-session' } | { type: 'tickets' } | { type: 'overview' } | { type: 'toggle-overview' } | { type: 'tools' } | { type: 'agents' } | { type: 'review' } | { type: 'sessions' } | { type: 'settings'; tab?: 'general' | 'data' | 'updates' }
   | { type: 'add-tasks' } | { type: 'teams' } | { type: 'search' } | { type: 'notifications' } | { type: 'step-session'; by: 1 | -1 } | { type: 'next-for-you' } | { type: 'open-plan'; key: string }
 
 /** One team found in a backup file, and the lessons it holds. */
@@ -897,7 +897,7 @@ export interface Api {
   /** Compares each mapped backup team (backup team id → your team id) with what that team has now. */
   reviewImport(file: string, mapping: Record<string, string>): Promise<ImportReview[]>
   /** Imports: new lessons always; each conflict as decided (keyed by lesson id). */
-  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number }>
+  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }>
   /** Compares the backup's tools with the ones you use now. */
   reviewToolImport(file: string): Promise<ToolImportReview>
   applyToolImport(file: string, choices: Record<string, ToolImportChoice>): Promise<{ added: number; replaced: number; kept: number }>
@@ -1080,6 +1080,9 @@ export interface Api {
   reviewCount(): Promise<number>
   /** Team creator: who may approve and reject suggested lessons on a team server. */
   setReviewBy(teamId: string, who: 'admin' | 'members'): Promise<void>
+  /** A team server's lesson limits and history retention, for its admins. */
+  teamLimits(teamId: string): Promise<TeamLimits>
+  setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
@@ -1209,6 +1212,25 @@ export interface TeamsView {
   user: string
   teams: TeamSummary[]
 }
+
+export type LessonLimit = 'lessonsPerMinute' | 'lessonsPerDay' | 'suggestionsWaiting'
+
+export interface TeamLimits {
+  /** In force now. */
+  limits: Record<LessonLimit, number>
+  /** The most the host lets an admin set. */
+  maximums: Record<LessonLimit, number>
+  /** Days of activity history the team's creator chose to keep; null when they chose nothing. */
+  historyDays: number | null
+  /** Set by whoever runs the server; history is never kept longer. */
+  hostHistoryDays: number | null
+  /** What a team that chooses nothing keeps, on a server that sets one for all its teams. */
+  standardHistoryDays?: number | null
+  minHistoryDays: number
+}
+
+/** null goes back to the standard limit, or to keeping everything. */
+export type TeamLimitsChange = Partial<Record<LessonLimit, number | null>> & { historyDays?: number | null }
 
 export interface TeamInfo {
   team: string
@@ -1449,6 +1471,8 @@ export interface Notice {
   kind: NoticeKind
   title: string
   body: string
+  /** Text kept in the notice to be copied: a lesson a team refused, which is nowhere else. */
+  text?: string
   command: AppCommand
   at: number
   read: boolean

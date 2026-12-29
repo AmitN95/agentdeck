@@ -414,6 +414,8 @@ export function ImportFlow({ preview, onDone }: { preview: ImportPreview; onDone
                 const parts = [`${plural(r.added, 'lesson')} added`]
                 if (r.replaced) parts.push(`${r.replaced} replaced`)
                 if (r.kept) parts.push(`${r.kept} kept as they were`)
+                if (r.queued) parts.push(`${r.queued} of them waiting to be sent`)
+                if (r.refused) parts.push(`${r.refused} refused by the team (the backup file still has ${r.refused === 1 ? 'it' : 'them'})`)
                 if (unchanged) parts.push(`${unchanged} already there`)
                 sentences.push(parts.join(', ') + '.')
               }

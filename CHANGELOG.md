@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+Changes to the team server. Update it by re-running its setup or deploy script; D1 hosts also apply `server/migrations/d1/0006_lesson_quota.sql`, which saving a lesson now needs.
+
+- **Limits on lessons:** each person can save or suggest 30 a minute and 1,000 a day (UTC), in the app and over MCP, and have 200 suggestions waiting for review. An admin restoring a backup is not held to it. Lessons past the limit wait in the app and are sent later.
+- **Team settings in the web console:** admins get a **Settings** tab at `<server>/board` with accepted repositories, limits and token savers; the creator also sets who approves lessons and how long history is kept. No desktop app needed.
+- **Admins set the limits** in the desktop app or the console: lessons a minute and a day, and suggestions waiting. The team's creator can also set how long activity history is kept. Whoever runs the server can cap them. [docs/hosting.md](docs/hosting.md#limits)
+- **Activity history can be kept for a set time:** set `HISTORY_DAYS` (30 or more) to delete older events, board work reports and records of which lessons a session was given. Lessons, the decision history, work plans and everything else are kept. Off unless you set it. [docs/hosting.md](docs/hosting.md#activity-history)
+- **Hosted teams can sign in from a browser.** A host that knows its own browser users can turn on the web console and
+  Claude's connect page for them, without invite codes. Off unless the host provides it.
+- **Several teams on one server.** The server owner adds teams, each at its own address with its own members, lessons,
+  board and settings, and sets server-wide standard values and maximums. An existing server becomes the first team.
+  A host's own sign-in lets someone into a further team only as a member of it.
+- **Large shared lists** (context sets, skills and tools, proposals included) reach the desktop app a page at a time. Older apps get them as before.
+- **A session's work on the board** is reported only by the person listing that session.
+- **Review requests** carry only the address of a pull request or merge request in the repository they name. A session whose pull request AgentDeck only knows as a compare page no longer offers **Ask for review**. Update the desktop app with the server: an older app working from a fork has its review request refused.
+- **A lesson an admin writes over** (restoring a backup) is now in the decision history.
+- **Tickets:** where a service decides which repositories each person sees, a GitHub issue of a repository they do not see is no longer claimed for them.
+- **Team tools:** more ways of downloading and running code are refused, such as a shell reading a download directly. The approval screen says the check is a help, not a guarantee.
+- **Fixed:** the messages of an MCP batch run one at a time.
+- **Fixed, where a service decides who is in the team:** the web console no longer offers **Connect**, and a decision an admin writes is under the name the service gives.
+- **Fixed:** Open on an update notification, and Check for Updates in the menu, go straight to Settings → Updates.
+- **The knowledge vault is built from your whole history:** choosing a folder, or **Sync now**, writes every approved
+  lesson and recorded decision of your teams, not only those of repositories with a session open.
+- **Fix:** choosing a different vault folder left out what the previous one had been given.
+- **Fixed:** the web console keeps a separate sign-in for each team on one server, and a new team's address answers only
+  once its storage has been checked.
+- **Fixed:** a lesson the team server will never take (text that looks like a key, too long) no longer waits to upload
+  for ever while the app says it was saved. Saving it shows the server's reason and keeps what you typed. One already
+  waiting leaves the queue, and the bell keeps its text, until you discard it, and says why. Importing a backup goes on past it and counts it.
+- **Fixed:** importing a backup no longer stops at a lesson of a repository you have no access to, or at the limits on
+  lessons: the first is counted as refused, and the rest wait and are sent later. A waiting lesson of such a repository
+  leaves the queue, and the bell keeps its text, as for a repository the team does not accept. After any "too many
+  requests" answer, what is waiting stops being sent until the next try.
+- **Fixed, several teams on one server:** a clean-up that fails for one team is reported to the host's `onError`, not written to the console.
+- The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
+- **Fixed:** a lesson or decision stored under a repository name with capitals is no longer hidden from someone allowed that
+  repository.
+- **Fixed, where a service decides who is in the team:** the web console's sign-in page no longer asks for an invite or
+  admin code, and a token typed there opens the board instead of answering "not found".
+- The README, docs and site say up front that the app is optional: a team server alone works from Claude.
+
 ## 0.17.2
 
 - **Fixed, where a service decides which repositories each person sees:** somebody who no longer sees a repository can no longer read or change a work plan they made on it. Lessons given there are not given to them again, nor marked by them. A lesson for several projects names only the ones the reader sees. [docs/hosting.md](docs/hosting.md#who-sees-what)

@@ -23,6 +23,7 @@ import { writeOwnFile } from './safe-write'
 import { REVIEW_FILE, cleanComments, reviewFile, reviewNote } from '../shared/review-comments'
 import { linkDir, shellArgs, unlinkDir, userShell, quoteArg, which } from './platform'
 import { PERSONAL, type Teams } from './team/registry'
+import { refusedForGood } from './team/backend'
 import type { InitialContext } from './initialcontext'
 
 const BACKLOG_LIMIT = 1_000_000 // characters of terminal output kept per session for replay
@@ -244,15 +245,22 @@ export class SessionManager extends EventEmitter {
       if (team.lockReason(s.repoKey, s.repo)) continue
       const text = `${n.title}\n${n.body}`.slice(0, 4000)
       const input = { repo: s.repoKey, text, session: 'Knowledge vault', agent: Object.hasOwn(AGENTS, n.agent) ? (n.agent as AgentId) : 'shell' }
-      if (agent.includes(n)) {
-        // An agent wrote it: it waits in Review as a suggestion, and no session reads it until a person approves it.
-        const r = await team.suggestLesson(input)
-        k.markShared(n.id, 'learning' in r ? r.learning.id : undefined)
-        continue
+      try {
+        if (agent.includes(n)) {
+          // An agent wrote it: it waits in Review as a suggestion, and no session reads it until a person approves it.
+          const r = await team.suggestLesson(input)
+          k.markShared(n.id, 'learning' in r ? r.learning.id : undefined)
+          continue
+        }
+        const learning = await team.addLearning(input)
+        k.markShared(n.id, learning.id)
+        await this.refreshLearnings(team.id, s.repoKey).catch(() => '')
+      } catch (e) {
+        if (!refusedForGood(e)) throw e
+        // The note stays in the vault; the other notes still go.
+        team.onRefused?.('lesson', text, (e as Error).message)
+        k.markShared(n.id)
       }
-      const learning = await team.addLearning(input)
-      k.markShared(n.id, learning.id)
-      await this.refreshLearnings(team.id, s.repoKey).catch(() => '')
     }
   }
 
@@ -260,6 +268,23 @@ export class SessionManager extends EventEmitter {
   async refreshAllLearnings(): Promise<void> {
     const pairs = new Set(this.sessions.map((s) => `${this.teams.get(s.teamId).id}\n${s.repoKey}`))
     await Promise.all([...pairs].map((p) => this.refreshLearnings(...(p.split('\n') as [string, string])).catch(() => '')))
+  }
+
+  /**
+   * Everything each team already knows into the vault: every approved lesson and written decision, of every
+   * repository, whether or not a session is open on it. Once each, so running it again adds only what is new.
+   */
+  async backfillVault(): Promise<void> {
+    const k = this.knowledge
+    if (!k?.enabled) return
+    for (const team of this.teams.all()) {
+      try {
+        await k.importLessons(team.name, approvedOnly(await team.learnings('all')))
+        await k.importDecisions(team.name, await team.decisions('all'))
+      } catch {
+        /* this team again at the next sync */
+      }
+    }
   }
 
   list(): Session[] {
