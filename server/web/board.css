@@ -270,7 +270,20 @@ pre.exact { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.
 .list td { padding: 8px; border-top: 1px solid var(--line); }
 .list tbody tr { cursor: pointer; }
 .list tbody tr:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-#help-mine { grid-auto-columns: minmax(250px, 1fr); }
+#view-help { max-width: none; }
+#help-mine { grid-auto-columns: minmax(270px, 1fr); }
+.panel.ticket { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 14px; border-inline-start: 3px solid var(--tone); }
+.ticket-head { display: flex; align-items: center; gap: 8px; }
+.ticket-who { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ticket-who small, .ticket-head time { color: var(--muted); font-size: 11px; }
+.ticket-head time { white-space: nowrap; align-self: flex-start; }
+.ticket pre.exact { font: 13px/1.5 inherit; font-family: inherit; background: none; border: 0; padding: 0; }
+.ticket pre.folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ticket .words { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.ticket button.more { background: none; border: 0; box-shadow: none; padding: 0; color: var(--accent); font-size: 12px; }
+.ticket p { margin: 0; font-size: 12px; }
+.ticket .offer { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
+.offer-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .team-tile { cursor: pointer; text-align: start; }
 .skill { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
 .skill .row { flex: none; }

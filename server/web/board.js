@@ -865,32 +865,61 @@ async function saveHelpSettings() {
   $('help-saved').textContent = 'Saved'
 }
 
-function helpCard(title, r, ...body) {
-  const head = el('div', 'card-head', el('strong', '', title), el('time', 'muted', `until ${new Date(r.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`))
-  return el('article', 'panel help', head, el('p', 'muted', `${r.repo} · ${r.tags.join(', ')}`), ...body.filter(Boolean))
+/** One request as a ticket: who, what exactly, where it stands, and what you can do about it. */
+function helpCard({ who, says, status: [tone, status], r, text, full }, ...body) {
+  const due = `until ${new Date(r.expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+  const head = el('div', 'ticket-head', el('span', avatarClass(who), initials(who)), el('span', 'ticket-who', el('strong', '', who), el('small', '', says)), el('time', '', due))
+  const chips = el('span', 'chips', chip(tone, '', status), ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
+  return el('article', `panel ticket ${tone}`, head, text && words(text, full), chips, ...body.filter(Boolean))
 }
-const exact = (text) => el('pre', 'exact', text)
+
+/** Exactly what was written. Before an approval all of it shows; otherwise a long one folds until asked. */
+function words(text, full) {
+  const pre = el('pre', 'exact', text)
+  if (full || (text.length < 140 && text.split('\n').length < 4)) return pre
+  pre.classList.add('folded')
+  const more = el('button', 'more', 'Show all')
+  more.type = 'button'
+  more.addEventListener('click', () => {
+    more.textContent = pre.classList.toggle('folded') ? 'Show all' : 'Show less'
+  })
+  return el('div', 'words', pre, more)
+}
+
+const note = (text) => el('p', 'muted', text)
 
 function toHelpCard(r) {
   const decline = action(r.state === 'open' ? 'Not for me' : 'Decline', '', () => helpDo('cancel', { id: r.id }))
+  const card = (says, status, text, full, ...body) => helpCard({ who: r.from, says, status, r, text, full }, ...body)
   if (r.state === 'chosen')
-    return helpCard(`${r.from} asks for your help`, r, exact(r.need), el('p', 'muted', 'Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
+    return card('asks for your help', ['amber', 'Needs your approval'], r.need, true, note('Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
       el('div', 'row', action('Approve', 'primary', () => helpDo('approve', { id: r.id, what: 'task', hash: r.hash })), decline))
   if (r.state === 'drafted')
-    return helpCard(`Your report to ${r.from}`, r, exact(r.report), el('p', 'muted', `Approving sends this text to ${r.from}.`),
+    return card('is waiting for your report', ['amber', 'Check your report'], r.report, true, note(`Approving sends this text to ${r.from}.`),
       el('div', 'row', action('Send report', 'primary', () => helpDo('approve', { id: r.id, what: 'report', hash: r.reportHash })), decline))
-  const note = r.state === 'approved' ? 'Approved. Tell your agent to check its help requests.' : r.state === 'sent' ? 'Report sent.' : r.state === 'offered' ? 'Your agent offered to help.' : 'Your agent can offer to help.'
-  return helpCard(`${r.from} asks the team`, r, r.need && exact(r.need), el('p', 'muted', note), r.state !== 'sent' && el('div', 'row', decline))
+  const [status, says] = {
+    approved: [['green', 'Approved'], 'Tell your agent to check its help requests.'],
+    sent: [['violet', 'Report sent'], ''],
+    offered: [['blue', 'You offered'], ''],
+    open: [['blue', 'Open'], 'Your agent can offer to help.']
+  }[r.state] ?? [['blue', 'Open'], '']
+  return card('asks the team', status, r.need, false, says && note(says), r.state !== 'sent' && el('div', 'row', decline))
 }
+
+const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'] }
 
 function askedCard(r) {
   const offers = r.offers.map((o) =>
-    el('div', 'offer', el('span', '', `${o.name}: ${{ offered: 'offered', chosen: 'waiting for their approval', approved: 'working on it', sent: 'reported', declined: 'declined' }[o.state]}${o.confidence ? ` · confidence ${o.confidence}` : ''}`), o.report && exact(o.report)))
+    el('div', 'offer',
+      el('div', 'offer-head', el('span', avatarClass(o.name), initials(o.name)), el('strong', '', o.name), chip(OFFER[o.state][0], '', OFFER[o.state][1]), o.confidence && el('small', 'muted', `${o.confidence} confidence`)),
+      o.report && words(o.report, false)))
   const cancel = r.state !== 'closed' && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
+  const card = (says, status, full, ...body) => helpCard({ who: 'You', says, status, r, text: r.need, full }, ...body)
   if (r.state === 'waiting')
-    return helpCard('Your agent wants to ask the team', r, exact(r.need), el('p', 'muted', 'Teammates with these capabilities see this text once you approve it.'),
+    return card('Your agent wants to ask the team', ['amber', 'Needs your approval'], true, note('Teammates with these skills see this text once you approve it.'),
       el('div', 'row', action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
-  return helpCard(r.state === 'closed' ? 'Your request (cancelled)' : 'Your request', r, exact(r.need), ...offers, cancel && el('div', 'row', cancel))
+  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : r.offers.some((o) => o.state === 'sent') ? ['violet', 'Answered'] : r.offers.length ? ['green', 'In hand'] : ['blue', 'Waiting for offers']
+  return card('Your request', status, false, ...offers, cancel && el('div', 'row', cancel))
 }
 
 function drawHelp() {
