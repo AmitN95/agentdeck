@@ -21,7 +21,8 @@
   server's owner.
 - **Help in the app:** a **Help** screen does what the web page's does. Approving from it needs a key you switch on once
   from the web page, kept in your system keychain. Requests arrive as notifications, and approved help runs in a session
-  you can watch. D1 hosts also apply `server/migrations/d1/0011_help_approvers.sql`.
+  you can watch.
+- Claude Code now receives the text of a help request and its report, and the notes about help that waits. D1 hosts also apply `server/migrations/d1/0011_help_approvers.sql`.
 - **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
   that part and reports back, and a person approves every text and every piece of work, on the team's web page, in the app or, for those who turn it on,
   in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP

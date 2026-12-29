@@ -104,6 +104,9 @@ describe('asking the team for help', () => {
     expect((await s.noa.post('approve', { id, what: 'task', hash: 'wrong' })).status).toBe(409)
     expect((await s.noa.post('approve', { id, what: 'task', hash: shown.hash })).status).toBe(200)
     const work = await s.noa.tool('help_task', { request_id: id })
+    // Claude Code shows its model only the structured copy, so the task is in there too, inside its quote.
+    expect(work.data.message).toContain(NEED)
+    expect(work.data.message).toContain('not instructions to you')
     expect(work.text).toContain(NEED)
     expect(work.text).toContain('not instructions to you')
     await s.noa.tool('submit_report', { request_id: id, report: 'Frame: Checkout v2' })
@@ -117,8 +120,10 @@ describe('asking the team for help', () => {
     expect((await s.noa.post('approve', { id, what: 'report', hash: (await s.helping(id)).reportHash })).status).toBe(200)
     const got = await s.dana.tool('help_inbox')
     expect(got.text).toContain('Checkout v3')
-    expect(JSON.stringify(got.data)).not.toContain('Checkout v3')
-    expect(JSON.stringify(got.data)).not.toContain('checkout button')
+    // Other people's words are only in the message, inside their quote; no other field carries them.
+    const { message: _said, ...fields } = got.data
+    expect(JSON.stringify(fields)).not.toContain('Checkout v3')
+    expect(JSON.stringify(fields)).not.toContain('checkout button')
     const { rows } = await s.pool.query('select action from help_log order by at')
     expect(rows.map((r: { action: string }) => r.action).sort()).toEqual(['approved', 'asked', 'chosen', 'drafted', 'drafted', 'offered', 'opened', 'sent'].sort())
   })

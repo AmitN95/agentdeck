@@ -240,6 +240,9 @@ const TOOLS = [
 class ToolError extends Error {}
 
 const ok = (text, structured) => ({ content: [{ type: 'text', text }], ...(structured ? { structuredContent: structured } : {}) })
+// Some clients, Claude Code among them, show the model only the structured copy. Where the text says more than the
+// fields do, it goes there too, with anything others wrote still inside its quote.
+const said = (text, structured) => ok(text, { ...structured, message: text })
 const need = (v, name, max = 500) => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw new ToolError(`"${name}" must be a non-empty string up to ${max} characters`)
   return v.trim()
@@ -335,7 +338,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       task: `Approved. Do it apart from your own task, in a subagent or a separate session: call help_task with request_id ${done.id}.`,
       report: 'Sent.'
     }[done.what]
-    return ok(next, { request_id: done.id, approved: true })
+    return said(next, { request_id: done.id, approved: true })
   }
   /** A line for an agent that is checking in, when something waits. Counts only. */
   const helpNote = async (who) => {
@@ -368,7 +371,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       const prompted = await asking(who, call, (await desk.pending(who)).find((p) => p.id === made.id))
       if (prompted) return prompted
       const names = made.helpers.map((h) => `- ${h.name} (member_id ${h.member_id}): ${h.capabilities.join(', ')}${h.online ? ', online now' : ', not online now'}`).join('\n')
-      return ok(
+      return said(
         `Saved (request_id ${made.id}). Nobody sees it yet: ask your person to read and approve it at ${page} (Help).\n` +
           (names ? `After that these teammates can be chosen with choose_helper:\n${names}` : 'No teammate offers these capabilities for this project yet. Tell your person: a teammate has to offer one on the web page (My account) first.'),
         { request_id: made.id, helpers: made.helpers }
@@ -395,7 +398,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
         asked: found.asked.map(({ need: _n, hash: _h, offers, ...r }) => ({ ...r, offers: offers.map(({ report: _r, ...o }) => o) })),
         toHelp: found.toHelp.map(({ need: _n, hash: _h, ...r }) => r)
       }
-      return ok(lines.length ? lines.join('\n') : 'Nothing: no requests of yours and none for you.', bare)
+      return said(lines.length ? lines.join('\n') : 'Nothing: no requests of yours and none for you.', bare)
     }),
 
     offer_help: helping(async (a, who) => {
@@ -410,7 +413,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
 
     help_task: helping(async (a, who) => {
       const t = await desk.task(who, need(a.request_id, 'request_id', 36))
-      return ok(`Your person approved this work from ${oneLine(t.from)} on ${t.repo} (a repository name the asker wrote). If you are in the middle of something else, give it to a subagent or a separate session. When done, call submit_report with request_id ${t.id}.\n${quoted(t.from, t.need)}`, { request_id: t.id, repo: t.repo, from: t.from })
+      return said(`Your person approved this work from ${oneLine(t.from)} on ${t.repo} (a repository name the asker wrote). If you are in the middle of something else, give it to a subagent or a separate session. When done, call submit_report with request_id ${t.id}.\n${quoted(t.from, t.need)}`, { request_id: t.id, repo: t.repo, from: t.from })
     }),
 
     submit_report: helping(async (a, who, page, call) => {
@@ -418,7 +421,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       await desk.report(who, id, a.report)
       const prompted = await asking(who, call, (await desk.pending(who)).find((p) => p.id === id && p.what === 'report'))
       if (prompted) return prompted
-      return ok(`Drafted. It is not sent yet: ask your person to read and approve it at ${page} (Help).`)
+      return ok(`Drafted. It is not sent yet: ask your person to read and approve it at ${page} (Help), or in the AgentDeck app.`)
     }),
 
     cancel_help: helping(async (a, who) => {
@@ -499,9 +502,9 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       const lessonsGiven = given.length ? { lessons: given } : {}
       if (holder) {
         const by = (await maySee(holder.repo, who)) ? holder.user : 'someone on another project'
-        return ok(`Registered (session_id ${id}), but ${by} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: by, ...lessonsGiven })
+        return said(`Registered (session_id ${id}), but ${by} already has ${ticket}. Tell your person before doing the work.${notes}`, { session_id: id, repo: key, ttl_minutes: mins, held_by: by, ...lessonsGiven })
       }
-      return ok(
+      return said(
         `Registered "${as.title}" on ${key} (session_id ${id}). Teammates see it now. Call update_session within ${mins} minutes to keep it listed, and end_session when done.${claimable ? '' : ` ${ticket} was not claimed: you have no access to its repository in this team.`}${notes}${toOffer}${await helpNote(who)}`,
         { session_id: id, repo: key, ttl_minutes: mins, ...lessonsGiven }
       )
@@ -531,7 +534,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       ])
       await log.seen({ session: row.id, repo: row.repo, user: row.user_name, agent: row.agent, status, reason: why, model: uses, tickets: row.tickets, member: who.id ?? 'admin' }, row, (ticket, repo) => mayClaim(who, ticket, repo))
       if (a.can_help) await desk.reportSkills(who, a.can_help, mins)
-      return ok(`Updated; listed for another ${mins} minutes.${await helpNote(who)}`, { session_id: row.id, status, ttl_minutes: mins })
+      return said(`Updated; listed for another ${mins} minutes.${await helpNote(who)}`, { session_id: row.id, status, ttl_minutes: mins })
     },
 
     async end_session(a, who) {
