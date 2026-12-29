@@ -61,6 +61,15 @@ describe('a sign-in that only reads', () => {
     expect((await mcp('tools/list', {}, OWNER)).tools.map((t: { name: string }) => t.name)).toContain('save_lesson')
   })
 
+  it('holds no ticket, so it stops nobody else from taking one', async () => {
+    const { send, mcp, count } = await team()
+    const out = await mcp('tools/call', { name: 'start_session', arguments: { repo: REPO, title: 'Look', ticket: 'ENG-2' } })
+    expect(out.content[0].text).toContain('your sign-in can only read')
+    await send('PUT', '/v1/presence', [{ id: 's1', repo: REPO, user: 'Dana', machine: 'mac', title: 'Look', branch: 'x', agent: 'claude', status: 'running', tickets: ['ENG-3'] }])
+    expect((await send('PUT', '/v1/work', [])).status).toBe(403)
+    expect(await count('ticket_claims')).toBe(0)
+  })
+
   it('never takes a wrong answer from the host as leave to save', async () => {
     const { send, count, errors } = await team(() => undefined)
     expect((await send('POST', '/v1/learnings', lesson())).status).toBe(500)

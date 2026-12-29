@@ -231,7 +231,7 @@ const WEB_ROUTES = new Set(['GET /v1/whoami', 'GET /v1/board', 'GET /v1/events',
  * What a sign-in that only reads may still send: signing in and out, saying what it is working on, and being given lessons.
  * Everything else that is not a GET keeps something for the team, so a new route is closed to readers until listed here.
  */
-const READER_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'PUT /v1/work', 'DELETE /v1/work/tokens', 'POST /v1/session', 'DELETE /v1/session', 'POST /v1/agent-token', 'POST /v1/feed-token', 'DELETE /v1/feed-token', 'POST /v1/board/link', 'POST /v1/board/session', 'POST /v1/lessons/give', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove', 'POST /v1/help/cancel', 'POST /v1/help/notify/off', 'POST /v1/help/app/remove'])
+const READER_ROUTES = new Set(['PUT /v1/presence', 'DELETE /v1/presence', 'DELETE /v1/work/tokens', 'POST /v1/session', 'DELETE /v1/session', 'POST /v1/agent-token', 'POST /v1/feed-token', 'DELETE /v1/feed-token', 'POST /v1/board/link', 'POST /v1/board/session', 'POST /v1/lessons/give', 'POST /v1/web/passkeys/options', 'POST /v1/web/passkeys', 'POST /v1/web/passkeys/remove', 'POST /v1/help/cancel', 'POST /v1/help/notify/off', 'POST /v1/help/app/remove'])
 const FEED_ROUTES = new Set(['GET /v1/claims', 'GET /v1/events', 'GET /v1/learnings'])
 
 const PAGE_HEADERS = {
@@ -380,6 +380,8 @@ export function teamServer({
   }
   /** Whether this person may claim a ticket from a session on `repo`: not an issue of a repository they do not see. */
   async function mayClaim(who, ticket, repo) {
+    // Holding a ticket stops others from taking it: not for somebody who only reads.
+    if (who.reader) return false
     const where = ticketRepos(ticket, repo)
     if (!where) return true
     for (const key of where) if (await maySee(key, who)) return true
@@ -528,8 +530,8 @@ export function teamServer({
     return MODES.has(rows[0]?.value) ? rows[0].value : 'warn'
   }
   /** Reads what is about to be kept: a key is always refused; a personal detail as the team chose. */
-  async function screen(data) {
-    const secret = secretIn(data)
+  async function screen(data, how) {
+    const secret = secretIn(data, how)
     if (secret) return { refused: secretMessage(secret) }
     const personal = personalIn(data)
     if (!personal) return {}
@@ -1153,7 +1155,7 @@ export function teamServer({
       const lesson = UUID.test(about) ? (await pool.query('select id, repo from learnings where id = $1', [about])).rows[0] : null
       if (kind === 'lesson' && !lesson) throw new HttpError(404, 'no lesson with that id')
       const repo = lesson?.repo ?? entry.repo
-      await acceptRepo(repo, who)
+      // Also for a repository the team no longer accepts: what was stored about it still has to be removable.
       const note = `Erased by ${who.name} on ${new Date().toISOString().slice(0, 10)}.`
       const entries = lesson ? (await pool.query('select id from decisions where subject = $1', [lesson.id])).rows : [entry]
       const listed = (of) => ['insert into erasures (target, repo, erased_by) values ($1, $2, $3) on conflict (target) do nothing', [String(of), repo, who.name]]
@@ -1190,6 +1192,9 @@ export function teamServer({
       await acceptRepo(line(d.repo, 'repo'), who)
       const kind = oneOf(d.kind, DECISION_KINDS, 'kind')
       if (kind !== 'decision' && who.role !== 'admin') throw new HttpError(403, 'only the team admin can add this kind of entry')
+      // Erased stays erased, also when a backup sends its old entries under new ids.
+      const ids = [d.id, d.subject].filter((v) => typeof v === 'string' && UUID.test(v)).map((v) => v.toLowerCase())
+      for (const id of ids) if ((await pool.query('select 1 from erasures where target = $1', [id])).rows.length) return { ok: true, skipped: 'erased' }
       await record(pool, {
         id: uid(d.id),
         repo: line(d.repo, 'repo'),
@@ -1213,7 +1218,20 @@ export function teamServer({
       if (!Array.isArray(rows) || rows.length > 500) throw new HttpError(400, 'expected an array of sessions')
       for (const p of rows) await acceptRepo(str(p?.repo, 'repo'), who)
       const unlisted = []
-      for (const p of rows) {
+      let warning
+      for (let p of rows) {
+        let checked = await screen(p)
+        if (checked.refused) {
+          // Listed without the words that cannot be kept; one that holds more than that is not listed.
+          warning = checked.refused
+          p = { ...p, title: 'Session', branch: 'HEAD' }
+          checked = await screen(p)
+          if (checked.refused) {
+            unlisted.push(str(p.id, 'id', 64))
+            continue
+          }
+        }
+        warning ??= checked.warning
         const s = {
           session: str(p.id, 'id', 64),
           repo: line(p.repo, 'repo'),
@@ -1250,7 +1268,7 @@ export function teamServer({
       }
       // One that left its ticket is no longer listed.
       if (unlisted.length) await unlist(unlisted, who)
-      return { ok: true }
+      return { ok: true, ...(warning ? { warning } : {}) }
     },
 
     'DELETE /v1/presence': async (req, _url, who) => {
@@ -1296,7 +1314,7 @@ export function teamServer({
     }
   }
 
-  const handleMcp = mcp({ screen,
+  const handleMcp = mcp({ screen: (args) => screen(args, { remotes: true }),
     pool,
     desk,
     maximums: inForce,
@@ -1457,7 +1475,7 @@ export function teamServer({
         who.reader = true
       }
       req.base = base
-      if (!url.pathname.startsWith('/v1/web/passkeys'))
+      if (!url.pathname.startsWith('/v1/web/passkeys') && asked !== 'PUT /v1/presence')
         req.screen = async (data) => {
           const { refused, warning } = await screen(data)
           if (refused) throw new HttpError(400, refused)

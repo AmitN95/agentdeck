@@ -4,6 +4,7 @@ import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicPresence } from '../atomic'
+import { forgetHelpTokens } from './agenthelp'
 import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
@@ -43,7 +44,9 @@ const clean = (s: string) => s.replace(CONTROL, '').replace(/<!--/g, '&lt;!--')
 
 /** A team server's answer when somebody has added lessons faster than it takes them. */
 const PACED = /lessons (in a minute|a day)/
-/** The server will never take it: not this repository, or it holds a key. Sending it again cannot succeed. */
+/** Not this team's repository: it is dropped from the queue, as before. */
+const ELSEWHERE = /accepts only the repositories/
+/** What a person is told at once when they save, rather than having it wait in line. */
 const REFUSED = /accepts only the repositories|looks like it holds|can only read/
 
 export class Team {
@@ -142,6 +145,7 @@ export class Team {
     if (this.backend !== backend) this.backend.close?.()
     this.backend = backend
     this.writeConfig()
+    forgetHelpTokens(this.dir)
     this.lastError = undefined
     if (old.kind !== backend.kind) this.published.clear()
     this.reported.clear()
@@ -492,7 +496,7 @@ export class Team {
         else done.add(l.id)
       } catch (e) {
         // Refused for good (the team does not accept that repository): retrying would never succeed.
-        if (REFUSED.test((e as Error).message)) done.add(l.id)
+        if (ELSEWHERE.test((e as Error).message)) done.add(l.id)
         else why = (e as Error).message
         // The server is pacing us: the rest would be refused too, so they go on a later pass.
         if (PACED.test((e as Error).message)) break
@@ -509,7 +513,7 @@ export class Team {
         await this.attempt(() => this.backend.addDecision(d))
         sent.add(d.id)
       } catch (e) {
-        if (REFUSED.test((e as Error).message)) sent.add(d.id)
+        if (ELSEWHERE.test((e as Error).message)) sent.add(d.id)
       }
     }
     const queued = this.decisionOutbox()

@@ -118,7 +118,7 @@ const readOnly = (who) => !mayWrite(who.id) // true or false; anything else fail
 It is asked like `reposOf`: once a request, about everybody who is not an admin, also for their agent, feed and board
 tokens. Such a sign-in reads lessons, the board and history, and its sessions are still listed (title and branch
 included). It cannot save or suggest lessons or decisions, approve, share skills, tools or context, make work plans or
-review requests, or ask for or give help. Over MCP it is offered only the tools that save nothing. A route added later
+review requests, hold a ticket, or ask for or give help. Over MCP it is offered only the tools that save nothing. A route added later
 is closed to it until listed. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
 
 ## Keys, and erasing

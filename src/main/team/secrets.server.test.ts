@@ -7,6 +7,8 @@ import { teamServer } from '../../../server/core.mjs'
 import { d1 } from '../../../server/d1.mjs'
 import { findSecret, secretIn, secretMessage } from '../../../server/secrets.mjs'
 // @ts-expect-error plain JavaScript module
+import { findPersonal } from '../../../server/personal.mjs'
+// @ts-expect-error plain JavaScript module
 import { openD1 } from '../../../scripts/team-test/d1.mjs'
 
 const OWNER = 'o'.repeat(40)
@@ -67,5 +69,43 @@ describe('keys and passwords', () => {
     expect(secretIn({ repo: 'git@github.com:acme/shop.git', count: 3, on: true, none: null })).toBeNull()
     for (const fine of ['set TOKEN from the vault', 'the refresh_token_rotation_policy_for_every_client setting', 'see https://docs.acme.test/keys', 'password: ${DB_PASSWORD}'])
       expect(findSecret(fine)).toBeNull()
+  })
+
+  it('reads a large hostile text in a moment', () => {
+    const size = 1_000_000
+    for (const piece of ['eyJ-', 'eyJ.', 'sk-', 'a://a:', 'password_', 'secret-a_', 'token=', 'Bearer ', 'rt_', '-----BEGIN ', 'aws_secret_access_key', '0', 'a', '@a.', '+1 ']) {
+      const text = piece.repeat(Math.ceil(size / piece.length))
+      const started = performance.now()
+      findSecret(text)
+      findPersonal(text)
+      expect(performance.now() - started, piece).toBeLessThan(1_500)
+    }
+  })
+
+  it('takes a name, a placeholder or code for what it is, and finds keys under longer names', () => {
+    for (const fine of ['sk-learn-pipeline-for-the-classification', 'sk-add-new-feature-flag-support-now', 'postgres://user:password@localhost:5432/db', 'https://user:${TOKEN}@github.com/a/b', 'const token = getAccessTokenFromHeader2(req)', 'secret: 8c1f6a2e-0b7d-4c3a-9a51-2f0d6e4b9c11', 'token = config.auth2.sessionTokenValue', 'Bearer <token from the vault>'])
+      expect(findSecret(fine), fine).toBeNull()
+    const hex = '0f3a9c1d7b2e4f6a8c0d1e3f5a7b9c2d'
+    for (const secret of [`CLIENT_SECRET=${hex}`, `GITHUB_TOKEN=${hex}`, `DB_PASSWORD: ${hex}`, `SECRET_KEY="${hex}"`, `password: ${hex}.`, `glpat-${'a1B2'.repeat(5)}`, `npm_${'a1B2'.repeat(9)}`, `Authorization: Bearer ${hex}`, `https://hooks.slack.com/services/T0000000000/B0000000000/${'a1B2'.repeat(6)}`])
+      expect(findSecret(secret), secret).not.toBeNull()
+  })
+
+  it('are not stored through a repository’s address, a deep list or what a client calls itself', async () => {
+    const { send, tool, stored } = team()
+    expect((await send('POST', '/v1/learnings', lesson({ repo: `https://${GITHUB}@github.com/acme/shop` }))).status).toBe(400)
+    let deep: unknown = GITHUB
+    for (let i = 0; i < 30; i++) deep = [deep]
+    expect((await send('POST', '/v1/learnings', lesson({ topics: deep }))).body.error).toContain('too deeply')
+    expect(await stored('learnings')).toEqual([])
+    expect((await tool('start_session', { repo: REPO, title: 'Look' })).isError).toBeFalsy()
+  })
+
+  it('keeps the other sessions on the board when one title holds a key', async () => {
+    const { send, stored } = team()
+    const row = (id: string, title: string, repo = REPO) => ({ id, repo, user: 'Dana', machine: 'mac', title, branch: 'main', agent: 'claude', status: 'running' })
+    const out = await send('PUT', '/v1/presence', [row('a', `deploy ${GITHUB}`), row('b', 'Fix login'), row('c', 'x', `https://${GITHUB}@github.com/acme/shop`)])
+    expect(out.status).toBe(200)
+    expect(out.body.warning).toContain('looks like it holds')
+    expect((await stored('presence')).map((p: any) => [p.id, p.title]).sort()).toEqual([['a', 'Session'], ['b', 'Fix login']])
   })
 })

@@ -1,6 +1,6 @@
 // The team server's help tools for an agent AgentDeck started here: the same tools a connected agent gets, called with your
 // token without your rights. The project is the session's own. Nothing reaches a teammate until you approve it.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Team } from './index'
 
@@ -30,6 +30,16 @@ export const HELP_TOOLS = [
   }
 ]
 
+/** Removes the tokens kept for agents' help calls: an old week's, or all of them when the team is connected anew. */
+export function forgetHelpTokens(teamDir: string): void {
+  const dir = join(teamDir, 'team')
+  try {
+    for (const f of readdirSync(dir)) if (f.startsWith('agent-help.')) rmSync(join(dir, f), { force: true })
+  } catch {
+    /* none kept */
+  }
+}
+
 /** Named by the week: the server keeps only a person's newest tokens, so every session here shares one. */
 async function token(team: Team, fresh: boolean): Promise<string | null> {
   const dir = join(team.dir, 'team')
@@ -44,6 +54,7 @@ async function token(team: Team, fresh: boolean): Promise<string | null> {
   const made = await team.agentToken()
   if (!made) return null
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  forgetHelpTokens(team.dir)
   writeFileSync(file, made, { mode: 0o600 })
   return made
 }

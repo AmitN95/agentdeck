@@ -65,6 +65,18 @@ describe('erasing what should never have been stored', () => {
     expect(JSON.stringify(await rows('learnings'))).not.toContain('Levi')
   })
 
+  it('stays erased when old entries come back under new ids, and works for a repository no longer accepted', async () => {
+    const { send, rows } = await team()
+    const l = lesson()
+    await send('POST', '/v1/learnings', l)
+    await send('POST', '/v1/repos', { pattern: 'github.com/other/*' })
+    expect((await send('POST', '/v1/erase', { kind: 'lesson', id: l.id })).status).toBe(200)
+    await send('POST', '/v1/repos/remove', { pattern: 'github.com/other/*' })
+    const again = { id: randomUUID(), repo: REPO, kind: 'saved', subject: l.id, text: l.text, actor: 'Dana', by: 'person', at: new Date().toISOString() }
+    expect((await send('POST', '/v1/decisions', again)).body).toMatchObject({ skipped: 'erased' })
+    expect(JSON.stringify(await rows('decisions'))).not.toContain('Levi')
+  })
+
   it('says when there is nothing there, and leaves the history unchangeable otherwise', async () => {
     const { send, pool, rows } = await team()
     expect((await send('POST', '/v1/erase', { kind: 'lesson', id: randomUUID() })).status).toBe(404)
