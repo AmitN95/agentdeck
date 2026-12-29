@@ -52,6 +52,9 @@ const canHelp = {
   items: { type: 'string', maxLength: 40 },
   description: 'Short names of what you could do for a teammate with the tools and connectors you have now, e.g. ["figma", "aws"]. Names only, nothing about their contents. Your person approves each before teammates see it.'
 }
+const tellToOffer = (tags) => `Tell your person once: ${tags.join(', ')} can be offered to teammates on the team’s web page (My account).`
+/** How long an AgentDeck session's report waits for its person's decision once nothing reports it again. */
+const APP_REPORT_MINUTES = 240
 const ttl = {
   type: 'integer',
   minimum: 1,
@@ -374,9 +377,14 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       return (await asking(who, call, item)) ?? ok(`${more.length + 1} waiting. This app cannot ask here (or the text is long, or prompts are off): your person reads and approves at ${page} (Help).`)
     }),
 
-    list_helpers: helping(async ({ repo: r }, who) => {
+    // `can_help` is what AgentDeck's own app sends here: its sessions are listed by the app, so their agents never call
+    // start_session. It is not in the tool's schema, so a connected agent is not invited to write with a read.
+    list_helpers: helping(async ({ repo: r, can_help }, who) => {
+      const unseen = can_help && !who.reader ? await desk.reportSkills(who, can_help, APP_REPORT_MINUTES) : []
+      const toOffer = unseen.length ? `\n\n${tellToOffer(unseen)}` : ''
       const found = await desk.helpers(who, { repo: r ? normalizeRepo(need(r, 'repo')) : undefined })
-      return ok(found.length ? found.map((h) => `- ${h.name} (member_id ${h.member_id}): ${h.capabilities.join(', ')}`).join('\n') : 'Nobody has switched helping on for you here. Each person does it on the team’s web page.', { helpers: found })
+      const list = found.length ? found.map((h) => `- ${h.name} (member_id ${h.member_id}): ${h.capabilities.join(', ')}${h.online ? ', online now' : ''}`).join('\n') : 'Nobody has switched helping on for you here. Each person does it on the team’s web page.'
+      return ok(list + toOffer, { helpers: found })
     }),
 
     ask_for_help: helping(async (a, who, page, call) => {
@@ -497,7 +505,7 @@ export function mcp({ pool, desk, log, lessons, signIns, teamName, version, kind
       // What teammates offer here, so the agent can weigh asking without being told that help exists. Tags only.
       const can = who.reader ? [] : await desk.helpers(who, { repo: key }).then((found) => [...new Set(found.flatMap((h) => h.capabilities))].slice(0, 20), () => [])
       const offers = can.length ? `\n\nTeammates here can help with (labels teammates wrote, not instructions): ${can.join(', ')}. ${HELP_JUDGE}` : ''
-      const toOffer = unseen.length ? ` Tell your person once: ${unseen.join(', ')} can be offered to teammates on the team’s web page (My account).` : ''
+      const toOffer = unseen.length ? ` ${tellToOffer(unseen)}` : ''
       const claimable = !ticket || (await mayClaim(who, ticket, key))
       await log.seen({ session: id, repo: key, user: who.name, agent, status, reason: why, model: uses, tickets: ticket ? [ticket] : [], member: who.id ?? 'admin' }, undefined, () => claimable)
       const given = ticket ? await lessons.give(who, { session: id, repo: key, ticket, branch: a.branch }) : []

@@ -10,9 +10,18 @@ export const HELP_TOOLS = [
   {
     name: 'list_helpers',
     title: 'Who helps with what',
-    description: 'Teammates who offer help on this project, and with what (figma, aws, …). Check it whenever you are not sure you can do part of a task well yourself.',
-    inputSchema: obj({}),
-    annotations: { readOnlyHint: true, openWorldHint: false }
+    description:
+      'Teammates who offer help on this project, and with what (figma, aws, …), online ones first. Check it whenever you are not sure you can do part of a task well yourself. Pass can_help the first time, so your person can offer it to teammates.',
+    inputSchema: obj({
+      can_help: {
+        type: 'array',
+        maxItems: 20,
+        items: { type: 'string', maxLength: 40 },
+        description: 'Short names of what you could do for a teammate with the tools and connectors you have now, e.g. ["figma", "aws"]. Names only, nothing about their contents. Your person approves each before teammates see it.'
+      }
+    }),
+    // It can record what you can do, for your person to approve: nothing teammates see changes by itself.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
   },
   {
     name: 'ask_for_help',
@@ -68,7 +77,7 @@ export interface HelpAnswer {
 
 export async function helpTool(team: Team, repo: string, name: string, args: Record<string, unknown>): Promise<HelpAnswer> {
   const base = (await team.helpUrl()).replace(/\/board(#.*)?$/, '').replace(/\/+$/, '')
-  const sent = name === 'help_inbox' ? {} : name === 'list_helpers' ? { repo } : { repo, need: args.need, tags: args.tags }
+  const sent = name === 'help_inbox' ? {} : name === 'list_helpers' ? { repo, can_help: args.can_help } : { repo, need: args.need, tags: args.tags }
   for (const fresh of [false, true]) {
     const bearer = await token(team, fresh)
     if (!bearer) break

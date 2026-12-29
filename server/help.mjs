@@ -98,19 +98,17 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   /**
    * What someone can help with: what they listed, and what their agent reported that they approved. It counts whether
-   * or not a session is open: `online` only says whether one has one of them right now.
+   * or not a session is open.
    */
   async function skills(member, settings) {
     const { rows } = await pool.query(`select tag, state, (live_until > now()) as live from help_reported where member = $1 order by tag`, [member])
     const all = new Set(settings.capabilities)
-    let online = false
     for (const r of rows) {
       if (r.state !== 'offered' && !settings.capabilities.includes(r.tag)) continue
       all.add(r.tag)
-      online ||= !!r.live
     }
     // What the person listed themselves is already offered: there is nothing to decide about it.
-    return { all: [...all], online, reported: rows.filter((r) => !settings.capabilities.includes(r.tag)).map((r) => ({ tag: r.tag, state: r.state, live: !!r.live })) }
+    return { all: [...all], reported: rows.filter((r) => !settings.capabilities.includes(r.tag)).map((r) => ({ tag: r.tag, state: r.state, live: !!r.live })) }
   }
 
   /**
@@ -125,21 +123,25 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return await maySee(request.repo, person)
   }
 
-  /** Who could help with these capabilities on this repository: what they declared, never a rating. */
+  /**
+   * Who could help with these capabilities on this repository: what they declared, never a rating. `online` is whether
+   * any session of theirs is listed right now (the same minute the team view shows); those come first.
+   */
   async function helpers(who, { repo, tags }) {
     const team = await people()
+    const { rows } = await pool.query("select distinct owner from presence where updated_at >= now() - interval '1 minutes'")
+    const online = new Set(rows.map((r) => r.owner))
     const out = []
     for (const [id, person] of team) {
       if (id === me(who)) continue
       const s = await settingsOf(id)
       if (s.askers && !s.askers.includes(me(who))) continue
-      const has = await skills(id, s)
-      const mine = has.all
+      const mine = (await skills(id, s)).all
       if (!mine.length || (tags && !mine.some((t) => tags.includes(t)))) continue
       if (repo && !(await maySee(repo, person))) continue
-      out.push({ member_id: id, name: person.name, capabilities: mine, online: has.online })
+      out.push({ member_id: id, name: person.name, capabilities: mine, online: online.has(id) })
     }
-    return out.sort((a, b) => a.name.localeCompare(b.name))
+    return out.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name))
   }
 
   async function find(id) {

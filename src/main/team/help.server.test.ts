@@ -408,6 +408,7 @@ describe('what the reviews found', () => {
     await s.omer.tool('start_session', { repo: REPO, title: 'x', can_help: ['aws'] })
     await s.omer.post('skill', { tag: 'aws', state: 'offered' })
     await s.pool.query("update help_reported set live_until = now() - interval '1 minute'")
+    await s.pool.query('delete from presence')
     const found = (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers
     expect(found.find((h: { name: string }) => h.name === 'Omer')).toMatchObject({ capabilities: ['aws'], online: false })
     const id = await s.ask()
@@ -481,6 +482,46 @@ describe('a skill you listed yourself', () => {
     expect((await s.omer.page()).reported).toEqual([{ tag: 'playwright', state: 'new', live: true }])
     const found = (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers
     expect(found.find((h: { name: string }) => h.name === 'Omer')).toMatchObject({ capabilities: ['code-review'], online: true })
+  })
+})
+
+describe('who is online', () => {
+  const listed = async (s: Awaited<ReturnType<typeof scene>>) => (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers as { name: string; online: boolean }[]
+  /** What AgentDeck publishes for a running session. */
+  const running = (s: Awaited<ReturnType<typeof scene>>, token: string) => s.send('PUT', '/v1/presence', [{ id: randomUUID(), repo: REPO, user: 'x', machine: 'mac', title: 't', branch: 'b', agent: 'claude', status: 'running' }], token)
+
+  it('is anybody with a listed session, with skills typed by hand and no report', async () => {
+    const s = await scene()
+    expect(await listed(s)).toMatchObject([{ name: 'Noa', online: false }])
+    expect((await running(s, s.noa.app)).status).toBe(200)
+    expect(await listed(s)).toMatchObject([{ name: 'Noa', online: true }])
+    await s.pool.query("update presence set updated_at = now() - interval '2 minutes'")
+    expect(await listed(s)).toMatchObject([{ name: 'Noa', online: false }])
+  })
+
+  it('comes first in the list, and those away stay below', async () => {
+    const s = await scene()
+    await s.omer.post('settings', { capabilities: ['figma'] })
+    await running(s, s.omer.app)
+    expect((await listed(s)).map((h) => h.name)).toEqual(['Omer', 'Noa'])
+    expect((await s.dana.tool('list_helpers', { repo: REPO })).text).toMatch(/Omer .*figma, online now\n- Noa .*figma$/)
+    const asked = await s.dana.tool('ask_for_help', { repo: REPO, need: NEED, tags: ['figma'] })
+    expect(asked.data.helpers.map((h: { name: string }) => h.name)).toEqual(['Omer', 'Noa'])
+  })
+})
+
+describe('what the app’s agent can do', () => {
+  it('is recorded from list_helpers, and offered only once its person says so', async () => {
+    const s = await scene()
+    const out = await s.omer.tool('list_helpers', { repo: REPO, can_help: ['AWS', 'bad name!'] })
+    expect(out.text).toContain('Tell your person once: aws can be offered')
+    expect((await s.omer.page()).reported).toEqual([{ tag: 'aws', state: 'new', live: true }])
+    const omer = async () => (await s.dana.tool('list_helpers', { repo: REPO })).data.helpers.find((h: { name: string }) => h.name === 'Omer')
+    expect(await omer()).toBeUndefined()
+    await s.omer.post('skill', { tag: 'aws', state: 'offered' })
+    expect(await omer()).toMatchObject({ capabilities: ['aws'] })
+    // Once decided it is not mentioned again.
+    expect((await s.omer.tool('list_helpers', { repo: REPO, can_help: ['aws'] })).text).not.toContain('can be offered')
   })
 })
 

@@ -88,9 +88,13 @@ and reports back. Self-hosted team servers only, without the app or with it. Eve
 the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in their assistant's app:
 
 1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
-   what it can do from the tools it has (`figma`, `aws`), and each one stays hidden until the person presses **Offer**;
-   it then counts, and the team sees whether a session with it is open now. A person can also type one in, which always counts. Everyone in
-   the team can ask, unless they choose people. Helping is off until they offer or type something.
+   what it can do from the tools it has (`figma`, `aws`; names only), whether it is connected to the server or runs in a
+   session AgentDeck starts, and each one stays hidden until the person presses **Offer**. A person can also type one in,
+   which always counts. Everyone in the team can ask, unless they choose people. Helping is off until they offer or type
+   something.
+
+   Lists of helpers show first who is **online**: anybody with a session listed for the team right now. Those away stay
+   listed below.
 2. An agent calls `ask_for_help`. Nobody has to tell it to: it is given what your teammates offer (when it registers
    its session, and in sessions AgentDeck starts, from the beginning) and judges for itself whether a task has a part
    somebody else would do better. Its person reads the text and accepts it (on the page: **Show the team**).

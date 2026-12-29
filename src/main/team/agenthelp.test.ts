@@ -68,6 +68,15 @@ describe('help tools for a local session', () => {
     expect(again.map((s) => s.token)).toEqual(['Bearer adt_1', 'Bearer adt_2'])
   })
 
+  it('passes on what the agent says it can do, names it up front, and asks for it', async () => {
+    const sent = answers(helpers)
+    const t = team()
+    expect((await rpc(t, 'initialize', {})).instructions).toContain('call list_helpers with can_help')
+    await rpc(t, 'tools/call', { name: 'list_helpers', arguments: { can_help: ['figma'] } })
+    expect(sent.at(-1)!.params.arguments).toEqual({ repo: ctx.repo, can_help: ['figma'] })
+    expect(HELP_TOOLS.find((h) => h.name === 'list_helpers')!.inputSchema.properties).toHaveProperty('can_help')
+  })
+
   it('keeps one token file, and none once the team is connected anew', async () => {
     answers({ body: { result: { content: [] } } })
     const t = team()

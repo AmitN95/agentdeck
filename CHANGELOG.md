@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Team help, who is around:** sessions AgentDeck starts now report what their agent can do (names only, still offered
+  only once you approve), anybody with a live session counts as online, and lists of helpers show online teammates first.
 - **`condense`** removes its temporary output file when it has shown all of it, and names the ones it keeps unpredictably. `TOOLS.md` now says who accepted what.
 - **Erasing a removed member’s data:** in the team’s window, **Erase data…** deletes their sign-in email, their private agent and profile copies, the help they asked for or gave, their passkeys and their activity record. Nothing is deleted on its own; their name stays on lessons and history. Team servers need the update.
 - **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
