@@ -7,6 +7,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 
 ### Before you update
 
+- **The .deb** now installs the audio and graphics libraries a minimal Ubuntu lacks.
 - **Update the app first, then your team server.** For a server the app set up, press **Update server** in the team window. For
   any other: [the steps, by where it was made](docs/hosting.md#updating-a-server).
 - **D1 hosts** apply `server/migrations/d1/` `0006` to `0013`, all of them and in order, before the new server takes requests.
