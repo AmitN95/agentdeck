@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import type { Learning, Session, TeamConfig } from '../../src/shared/types'
 import { normalizeRemote } from '../../src/main/git'
 import { Team } from '../../src/main/team'
+import { authenticator } from '../../src/main/team/test/authenticator'
 import { startStack } from './stacks'
 
 let failed = 0
@@ -400,6 +401,28 @@ if (process.env.SKIP_DOCKER) {
         check(!(await boardOf(people[0].token)).tickets.find((t) => t.ticket === 'BRD-0')?.myTokens, 'board: stopping sharing removes your tokens')
         await req(owner, '/v1/members/revoke', 'POST', { id: people[0].id })
         check((await req(session, '/v1/board')).status === 401, 'board: a removed member is signed out')
+      }
+      // Passkeys: a removed one signs nobody in, and ends what it opened. For the creator and for a member.
+      {
+        // A browser refuses them at an IP address.
+        const site = server.replace('127.0.0.1', 'localhost')
+        const post = async (path: string, body: unknown, token = '') => {
+          const r = await fetch(`${site}${path}`, { method: 'POST', body: JSON.stringify(body), headers: token ? { authorization: `Bearer ${token}` } : {} })
+          return { status: r.status, body: (await r.json()) as Record<string, string> }
+        }
+        const owner = 'test-team-token-0123456789'
+        const { token: code } = (await post('/v1/members', { name: `Key ${Date.now()}` }, owner)).body
+        for (const [who, given] of [['the creator', owner], ['a member', code]]) {
+          const web = (await post('/v1/web/session', { code: given })).body.token
+          const key = authenticator(site, 'localhost')
+          const added = await post('/v1/web/passkeys', key.create((await post('/v1/web/passkeys/options', {}, web)).body.challenge), web)
+          const use = async () => post('/v1/web/passkeys/signin', key.get((await post('/v1/web/passkeys/challenge', {})).body.challenge))
+          const opened = await use()
+          check(added.status === 200 && opened.status === 200, `passkeys: ${who} adds one and signs in with it (${added.status}, ${opened.status})`)
+          const removed = await post('/v1/web/passkeys/remove', { id: key.create('x').id }, web)
+          const after = [(await use()).status, ...(await Promise.all([opened.body.token, web].map(async (t) => (await fetch(`${site}/v1/whoami`, { headers: { authorization: `Bearer ${t}` } })).status)))]
+          check(removed.status === 200 && after.join() === '401,401,200', `passkeys: ${who} removes it, which ends what it opened and not their own sign-in (${removed.status}; ${after.join()})`)
+        }
       }
       // Tickets: one person per ticket, and a history of the work that other tools can read.
       {

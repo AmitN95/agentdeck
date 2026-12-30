@@ -102,6 +102,7 @@ let me = null
 let kind = sessionStorage.getItem(key('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
+/** What somebody typed into a lesson and has not sent, with the lesson's text as it was when they began. */
 const edits = new Map()
 let members = null
 let timer
@@ -763,14 +764,17 @@ function lessonCard(l) {
   box.dataset.id = l.id
   if (l.status === 'suggested' && reviews()) {
     const text = written('textarea', '')
-    text.value = edits.get(l.id) ?? l.text
+    const edit = edits.get(l.id)
+    text.value = edit?.text ?? l.text
     text.rows = 3
     text.maxLength = 4000
     text.setAttribute('aria-label', 'Lesson text')
     text.addEventListener('input', () => {
-      edits.set(l.id, text.value)
+      edits.set(l.id, { text: text.value, read: edits.get(l.id)?.read ?? l.text })
       fit(text)
     })
+    // An edit stays in its box, so what somebody else wrote meanwhile is shown above it: approving replaces their words.
+    if (edit && edit.read !== l.text) box.append(el('p', 'muted', 'Changed since you opened it. It now says:'), written('p', 'now-says', l.text))
     box.append(text, el('div', 'row', action('Approve', 'primary', () => decide(l, 'approve', text.value)), action('Reject', '', () => decide(l, 'reject'))))
   } else {
     box.append(written('p', '', l.text))
@@ -1001,6 +1005,7 @@ function drawServer(keepTyped) {
   const { server } = settings
   $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
   if (!server?.teams) return
+  drawTeamMenu(server)
   const teamRows = () =>
     server.teams.map((t) => {
       const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed }, $('teams'))
@@ -1509,15 +1514,23 @@ async function enterTeam(slug, ticket) {
 
 /** The team menu, and the server's own page: only for its owner, on a server that holds several teams. */
 async function loadTeams() {
-  let list = null
-  if (!SLUG && me.owner) {
-    const server = await api('v1/server').catch(() => null)
-    if (server?.teams) {
-      list = [{ slug: '', name: me.team ?? 'First team' }, ...server.teams.filter((t) => !t.closed).map((t) => ({ slug: t.slug, name: t.name }))]
-      // Names only, so a further team's console can offer the same menu.
-      sessionStorage.setItem('teams', JSON.stringify(list))
-    }
-  } else if (SLUG && me.owner) list = JSON.parse(sessionStorage.getItem('teams') || 'null')
+  if (!SLUG && me.owner) return drawTeamMenu(await api('v1/server').catch(() => null))
+  const list = SLUG && me.owner ? JSON.parse(sessionStorage.getItem('teams') || 'null') : null
+  // A team made since the menu was last read: it is the one on screen, so it is in the menu.
+  if (list && !list.some((t) => t.slug === SLUG)) list.push({ slug: SLUG, name: data.team || SLUG })
+  fillTeamMenu(list)
+}
+
+/** The first team's menu, from what the server says now: also after a team is added, closed or opened again. */
+function drawTeamMenu(server) {
+  if (!server?.teams) return fillTeamMenu(null)
+  const list = [{ slug: '', name: me.team ?? 'First team' }, ...server.teams.filter((t) => !t.closed).map((t) => ({ slug: t.slug, name: t.name }))]
+  // Names only, so a further team's console can offer the same menu.
+  sessionStorage.setItem('teams', JSON.stringify(list))
+  fillTeamMenu(list)
+}
+
+function fillTeamMenu(list) {
   document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = !list
   $('team-switch').hidden = !list || list.length < 2
   fillMenu($('team-switch'), (list ?? []).map((t) => [t.slug, t.name]), SLUG)

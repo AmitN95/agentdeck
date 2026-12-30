@@ -10,6 +10,7 @@
   <script src="theme.js"></script>
 </head>
 <body>
+  <main>
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
@@ -21,6 +22,7 @@
     <button type="button" id="passkey-signin" hidden>Sign in with a passkey</button>
     <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
+  </main>
 
   <div id="app" class="app" hidden>
     <aside class="sidebar glass">
@@ -116,7 +118,7 @@
           <div id="help-chips" class="chips"></div>
           <div class="row"><input id="help-add" autocomplete="off" maxlength="40" placeholder="Type one, e.g. figma, and press Enter"><button type="button" id="help-add-button">Add</button></div>
           <p class="muted">With none listed or offered, nobody can ask you. Changes save as you make them.</p>
-          <div id="help-reported" aria-label="Reported by your agent"></div>
+          <div id="help-reported" role="group" aria-label="Reported by your agent"></div>
           <fieldset class="choice"><legend class="muted">Who can ask you</legend>
             <label><input type="radio" name="help-who" id="help-everyone" value="everyone" checked><span>Everyone in this team</span></label>
             <label><input type="radio" name="help-who" id="help-some" value="some"><span>Only people I choose</span></label>

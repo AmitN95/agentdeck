@@ -41,7 +41,8 @@ sign-in lasts no longer than `OIDC_SESSION_DAYS`.
 - **The team console** at `https://your-server/board`: sign in with your code. It looks like AgentDeck and holds what the
   server does: the board, **Lessons** (approve what assistants suggest; it reaches nobody until then), **People** (invite,
   new codes, remove), **Tokens**, **Settings** (admins: accepted repositories, limits and token savers; the creator also
-  who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons.
+  who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons. If somebody changes a lesson
+  while you edit it, their text is shown above yours before you can approve.
 - **A new code** for someone who already joined: the creator makes it under **People**; an assistant cannot, because the
   code would sign it in as that person. Using a new code on the web page ends that person's other browser sign-ins and,
   if they had passkeys, removes them and disconnects their assistants.

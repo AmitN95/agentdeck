@@ -70,7 +70,7 @@ describe('D1 storage', () => {
   })
 
   it('refuses what only Postgres does, rather than failing on a team', () => {
-    for (const sql of ["select * from t where a ilike 'x'", 'select left(a, 3) from t', "select now() - make_interval(mins => $1)", "select a::numeric from t", "select interval '1 week'"]) expect(() => toSqlite(sql)).toThrow(/not something both databases do/)
+    for (const sql of ["select * from t where a ilike 'x'", 'select left(a, 3) from t', "select now() - make_interval(mins => $1)", "select a::numeric from t", "select interval '1 week'", 'select id from t where $1 is not null', 'select id from t where a = 1 or $2 is null']) expect(() => toSqlite(sql)).toThrow(/not something both databases do/)
   })
 
   it('keeps some tables under other names, for a database that has its own', async () => {

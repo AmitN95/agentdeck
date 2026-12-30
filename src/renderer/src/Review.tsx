@@ -58,22 +58,25 @@ function ScrollList({ children }: { children: ReactNode }) {
 
 /** The details as text boxes hold them: lists are typed with commas between. */
 type Form = Record<'title' | 'source' | 'commit' | 'checkedOn' | 'repos' | 'topics', string>
-/** `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. */
-type Editing = { id: string; text: string; details: Form; read: string; changed?: boolean }
+/** `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. `had`: the details last put in the boxes. */
+type Editing = { id: string; text: string; details: Form; had: Form; read: string; changed?: boolean }
 
-const editingOf = (l: Learning): Editing => ({
-  id: l.id,
-  text: l.text,
-  read: l.text,
-  details: { title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') }
-})
+const formOf = (l: Learning): Form => ({ title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') })
+const editingOf = (l: Learning): Editing => ({ id: l.id, text: l.text, read: l.text, details: formOf(l), had: formOf(l) })
+/** The details to save: a box you left alone follows the lesson, so what somebody else wrote there stays. */
+const merged = (l: Learning, { details, had }: Editing): Form => {
+  const now = formOf(l)
+  for (const [name] of FIELDS) if (details[name] !== had[name]) now[name] = details[name]
+  return now
+}
 
 /** In Tools the page goes away with its tab: an edit you have not finished waits here. */
 let unfinished: Editing | null = null
 
 /** What to save, or nothing when the boxes were left as they were. */
-const detailsFrom = (l: Learning, form: Form): Details | undefined => {
-  if (JSON.stringify(form) === JSON.stringify(editingOf(l).details)) return undefined
+const detailsFrom = (l: Learning, edit: Editing): Details | undefined => {
+  const form = merged(l, edit)
+  if (JSON.stringify(form) === JSON.stringify(formOf(l))) return undefined
   const { repos, topics, ...rest } = form
   return { ...rest, repos: repos.split(','), topics: topics.split(',') }
 }
@@ -206,7 +209,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       for (const l of items) {
         next = await (action === 'reject'
           ? window.api.reviewDecide(l.teamId, l.repo, l.id, action)
-          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit.details), edit?.read ?? l.text))
+          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit), edit?.read ?? l.text))
         waits ||= !!next?.waiting
       }
       setHandedOver(waits)
@@ -226,7 +229,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
         show(now)
         setEditing((was) => {
           const l = was && [...now.suggested, ...now.approved].find((x) => x.id === was.id)
-          return l && l.text !== was.read ? { ...was, read: l.text, changed: true } : was
+          return l && l.text !== was.read ? { ...was, details: merged(l, was), had: formOf(l), read: l.text, changed: true } : was
         })
       }
     } finally {

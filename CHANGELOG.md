@@ -75,7 +75,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Keys left behind:** archiving a session, or leaving a team, removes the files outside the worktree that held keys or server tokens.
 - **Knowledge vault:** an agent saves notes for its own project only and cannot name their author, and folders that link out of the vault are ignored.
 - **Second person:** where one approves lessons, changing or restoring a lesson needs them too, also when it is restored as waiting or rejected.
-- **Approving a lesson** in the app approves the text you read. If somebody changed it meanwhile, the app shows the new text and keeps your edit.
+- **Approving a lesson** in the app approves the text you read. If somebody changed it meanwhile, the app shows the new text and keeps your edit, and details you left alone follow theirs.
 - **Sign-ins:** a single sign-on token works once however it is written, and sign-ins end within `OIDC_SESSION_DAYS`, also after
   an invite code. Removing the creator's passkey ends its sign-ins in every team, or says where it could not.
 - **Invites:** an assistant cannot make a code for somebody who already joined, or for its own person. Using a new code on the
@@ -132,11 +132,14 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - Rejected lessons can be approved after all.
 - Phones and tablets show every column and can filter by repository. Hebrew and Arabic read in the right order.
 - Signing out leaves nothing of the last person in the page, and ends a board link's sign-in.
-- A lesson you changed says that somebody else has to approve it. One changed since you opened the page is shown again, not approved unread.
+- A lesson you changed says that somebody else has to approve it. One changed since you opened the page is shown again, beside your edit, not approved unread.
+- The team menu has a team as soon as you add, close or reopen it.
+- The keyboard's place shows on every button. The sign-in page has a main landmark for screen readers.
 - Signing out ends the sign-in on the server also after the page was asleep for more than an hour.
 
 ### Fixed: team server
 
+- The creator could not remove their own passkey on Postgres: the page showed an error and the key still signed in.
 - Several servers can start at once on one database, and a start leaves tables alone that are already up to date.
 - `restore.sh` restores backups made by older versions, and names the further teams a backup does not have.
 - `setup.sh` keeps a team name with `#` or `$` (run it again to repair one that was cut), and refuses to set up a second server from the first one's folder.

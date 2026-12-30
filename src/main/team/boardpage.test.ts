@@ -1281,6 +1281,94 @@ describe('what a review of the pages found', () => {
     expect(document.querySelector('[data-id="b"] [role="alert"]')!.textContent).toBe('no')
   })
 
+  it('shows what somebody else wrote beside your edit, before a second Approve can replace it', async () => {
+    await signIn()
+    await go('lessons')
+    const box = () => document.querySelector<HTMLTextAreaElement>('[data-id="b"] textarea')!
+    box().value = 'My words'
+    box().dispatchEvent(new Event('input'))
+    expect(document.querySelector('[data-id="b"] .now-says')).toBeNull()
+    server.fail['v1/learnings/decide'] = 409
+    server.more['v1/learnings'] = LESSONS.map((l) => (l.id === 'b' ? { ...l, text: 'Their <b>words</b>' } : l))
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(document.querySelector('[data-id="b"] .now-says')!.textContent).toBe('Their <b>words</b>')
+    expect(box().value).toBe('My words')
+    // Typing on does not put it away.
+    box().value = 'My words, and theirs'
+    box().dispatchEvent(new Event('input'))
+    server.more['v1/learnings'] = LESSONS.map((l) => (l.id === 'b' ? { ...l, text: 'Third words' } : l))
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(document.querySelector('[data-id="b"] .now-says')!.textContent).toBe('Third words')
+    server.fail = {}
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(sent.filter((c) => c.path === 'v1/learnings/decide').map((c) => [c.body!.read, c.body!.text])).toEqual([['Second', 'My words'], ['Their <b>words</b>', 'My words, and theirs'], ['Third words', 'My words, and theirs']])
+  })
+
+  it('has every team in the menu as soon as it is added, closed or opened again', async () => {
+    const first = { teams: [] as object[], defaults: {}, maximums: {}, most: {} }
+    const options = () => [...$<HTMLSelectElement>('team-switch').options].map((o) => o.value)
+    await signIn({}, { 'v1/server': first, 'v1/repos': { rules: [] }, 'v1/savers': { savers: [] }, 'v1/settings/limits': { limits: {}, maximums: {}, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }, 'v1/server/teams': { ok: true }, 'v1/server/teams/close': { ok: true } })
+    await go('server')
+    expect($('team-switch').hidden).toBe(true)
+    const add = async (...teams: object[]) => {
+      server.more['v1/server'] = { ...first, teams }
+      $<HTMLInputElement>('team-name').value = 'x'
+      $<HTMLInputElement>('team-slug').value = 'xx'
+      submit('add-team')
+      await long()
+    }
+    const mobile = { slug: 'mobile', name: 'Mobile', closed: false, path: 't/mobile' }
+    const web = { slug: 'web', name: 'Web', closed: false, path: 't/web' }
+    await add(mobile)
+    expect($('team-switch').hidden).toBe(false)
+    expect(options()).toEqual(['', 'mobile'])
+    await add(mobile, web)
+    expect(options()).toEqual(['', 'mobile', 'web'])
+    // What a further team's console offers.
+    expect(JSON.parse(sessionStorage.getItem('teams')!).map((t: { slug: string }) => t.slug)).toEqual(['', 'mobile', 'web'])
+    await add(mobile, { ...web, closed: true })
+    expect(options()).toEqual(['', 'mobile'])
+  })
+
+  it('names the team on screen in its menu, also one the menu did not have yet', async () => {
+    sessionStorage.setItem('teams', JSON.stringify([{ slug: '', name: 'First' }, { slug: 'mobile', name: 'Mobile' }]))
+    sessionStorage.setItem('web:board', 'at_1')
+    sessionStorage.setItem('web:refresh', 'rt_1')
+    server.more = { 'v1/whoami': { role: 'admin', owner: true, name: 'Dana', features: [] }, 'v1/learnings': [] }
+    history.replaceState(null, '', '/t/web/board')
+    new Function(web('board.js'))()
+    await long()
+    const menu = $<HTMLSelectElement>('team-switch')
+    expect([menu.value, menu.selectedOptions[0].textContent]).toEqual(['web', 'Acme'])
+  })
+
+  it('shows where the keyboard is on every kind of button', () => {
+    const style = document.createElement('style')
+    style.textContent = web('board.css')
+    document.head.append(style)
+    $('app').hidden = false
+    $('people-filter').innerHTML = '<div class="faces"><button aria-pressed="false">D</button></div>'
+    $('repos').innerHTML = '<button class="repo" aria-pressed="false">app</button>'
+    // jsdom has no :focus-visible of its own for a script's focus, so the rule is read as written: nothing may take it off.
+    const rules = [...style.sheet!.cssRules].filter((r): r is CSSStyleRule => 'selectorText' in r)
+    const ring = rules.find((r) => r.selectorText === ':focus-visible')!
+    expect(ring.style.outline).toMatch(/2px solid/)
+    for (const b of all('.nav .repo, #mine, #repos .repo, .tabs button, .faces button')) {
+      const against = rules.filter((r) => r !== ring && b.matches(r.selectorText.replaceAll(':focus-visible', '')) && (r.style.outline || r.style.outlineStyle || r.style.outlineWidth))
+      expect(against.map((r) => r.selectorText)).toEqual([])
+    }
+    style.remove()
+  })
+
+  it('has a main landmark on the sign-in page, and names only what has a role', () => {
+    expect($('signin').closest('main')).not.toBeNull()
+    expect(web('board.css')).toContain('main:has(> .signin[hidden]) { display: none; }')
+    expect(all('div[aria-label]:not([role]), span[aria-label]:not([role])').map((e) => e.id)).toEqual([])
+  })
+
   it('ends a sign-in whose hour ran out when it signs out, in every team', async () => {
     await signIn()
     sessionStorage.setItem('beta:board', 'at_beta')

@@ -141,8 +141,8 @@ export function passkeys({ pool, HttpError, adminHashes, elsewhere = false, owne
       // Every other browser and assistant sign-in of this person. Holders of any of the server's tokens share one set of
       // passkeys, so for them every token's sign-ins.
       [
-        `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id = $1' : 'admin_hash is not null and $1 is not null'} and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
-        [who.id ?? who.adminHash, new Date().toISOString(), who.session]
+        `update sessions set ends_at = $1, expires_at = $1, access_expires_at = $1 where ${who.id ? 'member_id = $3' : 'admin_hash is not null'} and id <> $2 and id in (select session_id from session_scopes where session_id is not null)`,
+        [new Date().toISOString(), who.session, ...(who.id ? [who.id] : [])]
       ],
       ...(who.id ? [['delete from passkeys where id = $1 and member = $2', mine]] : [])
     ])

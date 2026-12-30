@@ -217,6 +217,21 @@ describe('Review lessons', () => {
     expect(reviewDecide.mock.calls.map((c) => c[6])).toEqual(['Lesson a', 'Their words'])
   })
 
+  it('keeps details somebody else changed under your edit, in the boxes you left alone', async () => {
+    const theirs = item('a', { status: 'suggested', text: 'Their words', title: 'Their title', topics: ['billing'] })
+    const reviewDecide = vi.fn().mockRejectedValueOnce(new Error('This lesson was changed after you opened it. Read it again.')).mockResolvedValue(view({ suggested: [] }))
+    const reviewList = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(view({ suggested: [theirs] }))
+    open(view(), { reviewDecide, reviewList })
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])
+    await userEvent.type(screen.getByRole('textbox', { name: 'Commit' }), 'abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
+    await screen.findByText(/It now says:/)
+    expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Their title')
+    expect((screen.getByRole('textbox', { name: 'Commit' }) as HTMLInputElement).value).toBe('abc')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
+    expect(reviewDecide.mock.calls[1][5]).toMatchObject({ title: 'Their title', topics: ['billing'], commit: 'abc' })
+  })
+
   it('shows the new text of a lesson that changed before you approved it', async () => {
     const reviewDecide = vi.fn().mockRejectedValue(new Error('This lesson was changed after you opened it. Read it again.'))
     const reviewList = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(view({ suggested: [item('a', { status: 'suggested', text: 'Their words' })] }))
