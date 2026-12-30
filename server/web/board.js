@@ -157,10 +157,26 @@ async function api(path, method = 'GET', body) {
         if (!hostSignsIn()) throw over
         return send('v1/web/session', 'POST')
       })
-      .then((pair) => keep(current(pair)))
+      .then((pair) => {
+        // Signed out while this was on its way: what it opened ends too.
+        if (at !== epoch) void send('v1/session', 'DELETE', pair.token).catch(() => {})
+        keep(current(pair))
+      })
       .finally(() => (renewing = null))
     await renewing
     return current(await send(path, method, token, body))
+  }
+}
+
+/** Ends a sign-in on the server, also one whose hour-long token ran out: it is renewed once, to be ended. `at`: the team's address. */
+async function endSignIn(bearer, refreshToken, at = '') {
+  try {
+    await send(`${at}v1/session`, 'DELETE', bearer)
+  } catch (e) {
+    if (e.status !== 401 || !refreshToken) return
+    await send(`${at}v1/session/refresh`, 'POST', null, { refreshToken })
+      .then((pair) => send(`${at}v1/session`, 'DELETE', pair.token))
+      .catch(() => {})
   }
 }
 
@@ -248,19 +264,23 @@ function fail(message) {
   $('live').lastElementChild.textContent = message ? 'Not updating' : 'Live'
 }
 
-/** Why an action was refused: beside what it was about, until the next action. */
+/** Why an action was refused, or what it left to do: beside what it was about, until the next action. */
 let said
 function clearSaid() {
   said?.line.remove()
   said = undefined
 }
 function refuse(control, message) {
+  // Read now: the list may be drawn again, and the control with it.
+  sayBeside(message, control?.closest('[data-id]')?.dataset.id, control)
+}
+/** `control`: what was pressed, when it was refused. Without one it is news, not a problem. */
+function sayBeside(message, id, control) {
   if (!data) return
   clearSaid()
-  const line = el('p', 'error said', message)
-  line.setAttribute('role', 'alert')
-  // Read now: the list may be drawn again, and the control with it.
-  said = { line, control, id: control?.closest('[data-id]')?.dataset.id }
+  const line = el('p', control === undefined ? 'said' : 'error said', message)
+  line.setAttribute('role', control === undefined ? 'status' : 'alert')
+  said = { line, control, id }
   placeSaid()
   line.scrollIntoView?.({ block: 'nearest' })
 }
@@ -713,10 +733,21 @@ async function erase(lesson) {
 }
 
 async function decide(lesson, decision, text) {
-  await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(text !== undefined && { text }) })
+  let done
+  try {
+    // With the text as it was read here, so that one changed meanwhile is not approved unseen.
+    done = await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(decision === 'approve' && { read: lesson.text }), ...(text !== undefined && { text }) })
+  } catch (e) {
+    // It may have changed: shown as it is now, beside why. What was typed stays.
+    if (e.status === 409) await loadLessons().then(() => draw(), () => {})
+    throw e
+  }
   edits.delete(lesson.id)
   await loadLessons()
   draw()
+  if (!done.waiting) return
+  sayBeside('Your change is saved. Somebody else has to approve it.', lesson.id)
+  return NOT_DONE
 }
 
 /** As tall as its text, so nobody approves what they have not seen. */
@@ -1450,7 +1481,7 @@ function endOtherTeams() {
     if (slug === SLUG) continue
     const at = slug ? `${slug}:` : ''
     const held = sessionStorage.getItem(`${at}board`)
-    if (held) void send(`${ROOT}${slug ? `t/${slug}/` : ''}v1/session`, 'DELETE', held).catch(() => {})
+    if (held) void endSignIn(held, sessionStorage.getItem(`${at}refresh`), `${ROOT}${slug ? `t/${slug}/` : ''}`)
     for (const name of ['board', 'refresh', 'kind']) sessionStorage.removeItem(at + name)
     sessionStorage.setItem(`${at}signed-out`, '1')
   }
@@ -1920,7 +1951,7 @@ $('signin').addEventListener('submit', (e) => {
   })
 })
 $('out').addEventListener('click', () => {
-  if (token) void api('v1/session', 'DELETE').catch(() => {})
+  if (token) void endSignIn(token, refreshToken)
   endOtherTeams()
   // Otherwise a browser the host knows would sign straight back in.
   sessionStorage.setItem(key('signed-out'), '1')

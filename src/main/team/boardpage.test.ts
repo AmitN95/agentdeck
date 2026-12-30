@@ -390,7 +390,7 @@ describe('the console, signed in with a code', () => {
     text.value = 'Run the seed, then test'
     text.dispatchEvent(new Event('input'))
     await click(button('#lessons', 'Approve'))
-    expect(sent.find((x) => x.path === 'v1/learnings/decide')!.body).toEqual({ id: 'a', action: 'approve', text: 'Run the seed, then test' })
+    expect(sent.find((x) => x.path === 'v1/learnings/decide')!.body).toEqual({ id: 'a', action: 'approve', read: expect.any(String), text: 'Run the seed, then test' })
     await click(document.querySelector<HTMLElement>('[data-kind="approved"]')!)
     expect($('lessons').textContent).toContain('<img src=x onerror=alert(1)>')
     expect(all('#lessons img')).toEqual([])
@@ -1257,7 +1257,65 @@ describe('what a review of the pages found', () => {
     press('[data-kind="rejected"]')
     button('#lessons', 'Approve after all').click()
     await long()
-    expect(sent.find((c) => c.path === 'v1/learnings/decide')!.body).toEqual({ id: 'r', action: 'approve' })
+    expect(sent.find((c) => c.path === 'v1/learnings/decide')!.body).toEqual({ id: 'r', action: 'approve', read: LESSONS.find((l) => l.id === 'r')!.text })
+  })
+
+  it('says that a lesson you changed waits for somebody else', async () => {
+    await signIn({ secondPerson: true })
+    await go('lessons')
+    server.more['v1/learnings/decide'] = { ok: true, waiting: true }
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(document.querySelector('[data-id="b"] [role="status"]')!.textContent).toBe('Your change is saved. Somebody else has to approve it.')
+    expect($('announce').textContent).not.toContain('done')
+  })
+
+  it('shows a lesson as it is now when it changed before the approval', async () => {
+    await signIn()
+    await go('lessons')
+    server.fail['v1/learnings/decide'] = 409
+    server.more['v1/learnings'] = LESSONS.map((l) => (l.id === 'b' ? { ...l, text: 'Other words' } : l))
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(document.querySelector<HTMLTextAreaElement>('[data-id="b"] textarea')!.value).toBe('Other words')
+    expect(document.querySelector('[data-id="b"] [role="alert"]')!.textContent).toBe('no')
+  })
+
+  it('ends a sign-in whose hour ran out when it signs out, in every team', async () => {
+    await signIn()
+    sessionStorage.setItem('beta:board', 'at_beta')
+    sessionStorage.setItem('beta:refresh', 'rt_beta')
+    const was = fetch as unknown as (path: string, init: object) => Promise<unknown>
+    const ended: string[] = []
+    vi.stubGlobal('fetch', async (path: string, init: { method?: string; headers: { authorization?: string }; body?: string }) => {
+      if (path.endsWith('v1/session/refresh')) return { ok: true, status: 200, json: async () => ({ token: `new_${JSON.parse(init.body!).refreshToken}` }) }
+      if (!path.endsWith('v1/session')) return was(path, init)
+      if (!init.headers.authorization!.startsWith('Bearer new_')) return { ok: false, status: 401, json: async () => ({}) }
+      ended.push(`${path} ${init.headers.authorization}`)
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    })
+    $('out').click()
+    await long()
+    expect(ended).toEqual(['v1/session Bearer new_rt_1', expect.stringMatching(/t\/beta\/v1\/session Bearer new_rt_beta$/)])
+  })
+
+  it('ends a sign-in that was being renewed at the moment of signing out', async () => {
+    await signIn()
+    const was = fetch as unknown as (path: string, init: object) => Promise<unknown>
+    let renew = () => {}
+    const ended: string[] = []
+    vi.stubGlobal('fetch', async (path: string, init: { method?: string; headers: { authorization?: string } }) => {
+      if (path === 'v1/board') return { ok: false, status: 401, json: async () => ({}) }
+      if (path === 'v1/session/refresh') return new Promise((done) => (renew = () => done({ ok: true, status: 200, json: async () => ({ token: 'at_late', refreshToken: 'rt_late' }) })))
+      if (path === 'v1/session') ended.push(init.headers.authorization!)
+      return was(path, init)
+    })
+    await tick()
+    $('out').click()
+    renew()
+    await long()
+    expect(ended).toContain('Bearer at_late')
+    expect(sessionStorage.getItem('board')).toBeNull()
   })
 
   it('stops waiting for a second press after a while', async () => {
