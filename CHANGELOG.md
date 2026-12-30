@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **CI security testing:** OWASP ZAP runs against a throwaway team server (passive on pull requests that touch the server,
+  with attacks every week), Semgrep reads the JavaScript and TypeScript, and a HIGH or CRITICAL Terraform or Dockerfile
+  misconfiguration now fails the build. CONTRIBUTING.md says how to run them.
+
 ## 0.18.0
 
 Teammates' agents can help each other, passkeys sign you in to the team's web page, one server can hold several teams, and a
