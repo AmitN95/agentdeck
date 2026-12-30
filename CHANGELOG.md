@@ -13,7 +13,8 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Supabase teams** run `supabase/schema.sql` again. Without it, approving a lesson with its details is refused.
 - **`DATABASE_SSL`** is `require`, `verify` or empty. Any other word now stops the server; before, it meant an unencrypted connection.
 - **Railway deploys** need a Railway CLI that has `variable set --stdin`.
-- **Forks:** an older app working from a fork has its review requests refused by a new server.
+- **Hidden characters:** skills, tools and initial context approved before this version are not checked again. One that holds
+  characters nobody can see stays in use: share it again to have it checked, or remove it.
 - **Redirects:** AgentDeck no longer follows them from a team server. If yours redirects, join it at its final address.
 
 ### New
@@ -71,7 +72,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
   An unreadable `.agentdeck.json` shares nothing.
 - **Keys left behind:** archiving a session, or leaving a team, removes the files outside the worktree that held keys or server tokens.
 - **Knowledge vault:** an agent saves notes for its own project only and cannot name their author, and folders that link out of the vault are ignored.
-- **Second person:** where one approves lessons, changing or restoring a lesson needs them too.
+- **Second person:** where one approves lessons, changing or restoring a lesson needs them too, also when it is restored as waiting or rejected.
 - **Sign-ins:** a single sign-on token works once however it is written, and sign-ins end within `OIDC_SESSION_DAYS`, also after
   an invite code. Removing the creator's passkey ends its sign-ins in every team, or says where it could not.
 - **Invites:** an assistant cannot make a code for somebody who already joined, or for its own person. Using a new code on the
@@ -120,6 +121,8 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - Rejected lessons can be approved after all.
 - Phones and tablets show every column and can filter by repository. Hebrew and Arabic read in the right order.
 - Signing out leaves nothing of the last person in the page, and ends a board link's sign-in.
+- A lesson you changed says that somebody else has to approve it. One changed since you opened the page is shown again, not approved unread.
+- Signing out ends the sign-in on the server also after the page was asleep for more than an hour.
 
 ### Fixed: team server
 
@@ -134,11 +137,12 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - Removing a member also ends their listed sessions, ticket claims, review requests, waiting invite and shared plans.
 - Work plans refuse tasks over 4,000 characters instead of cutting them, and two tasks with one id.
 - The Slack digest counts the newest events on a busy day.
-- A session's work on the board is reported only by the person listing it. A review request carries only a pull or merge request of its own repository.
+- A session's work on the board is reported only by the person listing it. A review request goes by the repository its pull or merge request is in, also when an older app names a fork.
 - Where people see only some repositories, a GitHub issue of a hidden one is not claimed for them, and capitals in a repository's name no longer hide its lessons.
 - Large shared lists reach the app a page at a time, and the messages of an MCP batch run one at a time.
 - A lesson an admin writes over is in the decision history.
 - The help notifier for Claude Code did nothing when run through a linked folder.
+- A request that is too large is told so, also when it says its length.
 
 ## 0.17.2
 
