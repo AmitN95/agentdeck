@@ -95,6 +95,15 @@ jobs:
         with:
           sarif_file: trivy-config.sarif
           category: trivy-config
+      # After the report is uploaded, so a failure still reaches the Security tab. An accepted finding gets
+      # `#trivy:ignore:<ID>` on the line above it, with the reason.
+      - name: Misconfigurations (fails on HIGH/CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          format: table
+          severity: HIGH,CRITICAL
+          exit-code: '1'
       - name: Build the server image
         run: docker build -t agentdeck-server:scan server
       - name: Vulnerabilities in the server image (fails on fixable HIGH/CRITICAL)

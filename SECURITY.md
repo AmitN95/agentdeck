@@ -40,7 +40,7 @@ Security fixes go into the latest release on `main`.
 | Stored tokens | On the server only as SHA-256 hashes. On your computer in the team's config file with mode `600`, not in the system keychain, because the hooks agents run must read it. |
 | Server | Bearer auth on every route except `/health`, input length and type checks, parameterized SQL, non-root container, TLS to managed databases (`DATABASE_SSL`). Cloud deploys keep secrets in Secret Manager / Secrets Manager. |
 | Desktop app | Electron with `contextIsolation`, `sandbox`, no `nodeIntegration`, a strict Content-Security-Policy, no new windows, no navigation away from the app. The packaged app has Electron's fuses set: no running as plain Node, no `NODE_OPTIONS` or `--inspect`, ASAR integrity checked, the app loaded only from its archive. Notifications never show lesson text (they can appear on a locked screen). |
-| Supply chain | Exact dependency pins and lockfiles, Dependabot, CodeQL, Trivy (dependencies, IaC, container image), gitleaks over the full history, npm audit, zizmor for workflows, OpenSSF Scorecard. GitHub Actions are pinned to commit SHAs with least-privilege permissions. |
+| Supply chain | Exact dependency pins and lockfiles, Dependabot, CodeQL, Semgrep, OWASP ZAP against a running team server, Trivy (dependencies, IaC, container image), gitleaks over the full history, npm audit, zizmor for workflows, OpenSSF Scorecard. GitHub Actions are pinned to commit SHAs with least-privilege permissions. |
 
 ## Things to know
 

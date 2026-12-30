@@ -33,6 +33,19 @@ npm run test:team:d1 # the same tests on Cloudflare D1's storage (no Docker)
 - No telemetry, no new network calls outside the team backends the user adds.
 - UI text: short, plain, specific. Say what will happen, not what the code does.
 
+## Security scans
+
+CI fails on High findings. Its logs and artifacts are public, so they give only counts: run the same scan on your own
+computer to see what was found. Report a real weakness as [SECURITY.md](SECURITY.md) says, not in an issue or pull request.
+
+| Scan | Run it | Excusing a finding (always with the reason) |
+| --- | --- | --- |
+| OWASP ZAP on a throwaway team server (needs Docker) | `(cd server && npm ci)` then `scripts/security/zap.sh pr` or `full` | `scripts/security/zap-ignore.json`: `{ "rule": "10038", "url": "optional pattern", "reason": "…" }` |
+| Semgrep, ERROR rules (needs Docker) | `scripts/security/semgrep.sh` | `// nosemgrep: rule-id -- reason` on the line; whole paths in `.semgrepignore` |
+| Trivy, Terraform and Dockerfile misconfigurations | `trivy config --severity HIGH,CRITICAL .` | `#trivy:ignore:<ID>` above the line, with the reason |
+
+The images and Semgrep's rules are pinned in the two scripts. Dependabot does not update those pins: move them by hand.
+
 ## Where things are
 
 See "Under the hood" in the [README](README.md#under-the-hood). [AGENTS.md](AGENTS.md) is the short guide for coding agents.
