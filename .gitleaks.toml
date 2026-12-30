@@ -19,3 +19,10 @@ description = "Made-up key in the test of the knowledge vault's secret check (it
 paths = ['''(^|/)src/main/knowledge/note\.test\.ts$''']
 regexes = ['''abcd1234efgh5678ijkl''']
 condition = "AND"
+
+[[allowlists]]
+description = "Made-up token in the test of a deploy script run again (it tests an old settings file; not real)"
+paths = ['''(^|/)scripts/release\.test\.mjs$''']
+regexes = ['''TEAM_TOKEN=0123456789abcdef''']
+regexTarget = "match"
+condition = "AND"
