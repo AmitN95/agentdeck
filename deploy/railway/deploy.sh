@@ -16,9 +16,16 @@ need node "brew install node"
 need openssl "brew install openssl"
 need curl "brew install curl"
 command -v railway >/dev/null && signed_in "railway whoami" "railway login"
-if command -v railway >/dev/null && ! railway variable set --help 2>/dev/null | grep -q -- --stdin; then
-  echo "✗ This Railway CLI is too old. Update it with:  brew upgrade railway" >&2
-  MISSING=1
+if command -v railway >/dev/null; then
+  # Read whole: grep -q would close the pipe early, which pipefail takes for a failure.
+  help="$(railway variable set --help 2>/dev/null || true)"
+  case "$help" in
+    *--stdin*) ;;
+    *)
+      echo "✗ This Railway CLI is too old. Update it with:  brew upgrade railway" >&2
+      MISSING=1
+      ;;
+  esac
 fi
 done_preflight
 

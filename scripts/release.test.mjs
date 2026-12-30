@@ -86,7 +86,7 @@ test('an earlier deploy is read from its Terraform state', () => {
 })
 
 /** Runs a copy of a deploy script with stand-ins for every tool that would reach a cloud. Returns what they were given. */
-function deploy(cloud, args, { state, files = {} } = {}) {
+function deploy(cloud, args, { state, files = {}, tools = {} } = {}) {
   const dir = mkdtempSync(join(temp, `${cloud}-`))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -101,7 +101,8 @@ function deploy(cloud, args, { state, files = {} } = {}) {
     terraform: 'case "$*" in *registry*) echo 1.dkr.ecr.x.amazonaws.com/s ;; *url*) echo https://team.example ;; *team_token*) echo the-admin-token-0123 ;; esac',
     railway: `case "$*" in "variable set --help") echo --stdin ;; *--stdin*) printf 'stdin %s\\n' "$(cat)" >> "$CALLS" ;; domain*) echo https://x.up.railway.app ;; esac`,
     docker: 'case "$1" in login) cat >/dev/null ;; esac',
-    aws: ':', gcloud: ':', curl: ':'
+    aws: ':', gcloud: ':', curl: ':',
+    ...tools
   }
   for (const [name, body] of Object.entries(answers)) {
     writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$CALLS"\n${body}\n`)
@@ -156,6 +157,15 @@ test('a second Railway deploy keeps the team name, and the admin token is never 
   const old = deploy('railway', [], { files: { '.railway-team': 'TEAM_TOKEN=0123456789abcdef\n' } })
   assert.equal(old.status, 0, old.stderr)
   assert.doesNotMatch(old.calls, /TEAM_NAME/)
+})
+
+test('a Railway CLI whose long help names --stdin first is not called too old, and one without it is', posix, () => {
+  const help = (first) => ({ tools: { railway: `case "$*" in "variable set --help") echo "${first}"; i=0; while [ $i -lt 20000 ]; do echo "more help text"; i=$((i+1)); done ;; *--stdin*) cat >/dev/null ;; domain*) echo https://x.up.railway.app ;; esac` } })
+  const now = deploy('railway', [], help('--stdin'))
+  assert.equal(now.status, 0, now.stderr)
+  const old = deploy('railway', [], help('--set'))
+  assert.equal(old.status, 1)
+  assert.match(old.stderr, /too old/)
 })
 
 test('upgrade.sh leaves a repository around it alone, and says when nothing got newer', posix, () => {
