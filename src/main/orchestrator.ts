@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { userEnv } from './safe-path'
 import { readSaved, writeOwnFile, writeWhole } from './safe-write'
 import { join } from 'node:path'
@@ -54,11 +54,19 @@ export async function changedFiles(worktree: string, base: string): Promise<stri
 
 /** What an untracked file holds; for a very large one, its size and time. */
 function fileMark(path: string): string {
+  // Opened once, then asked and read through that handle, so it cannot change in between. A link is not followed, and a
+  // pipe does not make this wait.
+  let fd: number | undefined
   try {
-    const st = lstatSync(path)
-    return st.isFile() && st.size < 5_000_000 ? createHash('sha256').update(readFileSync(path)).digest('hex') : `${st.size}:${st.mtimeMs}`
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    const st = fstatSync(fd)
+    return st.isFile() && st.size < 5_000_000 ? createHash('sha256').update(readFileSync(fd)).digest('hex') : `${st.size}:${st.mtimeMs}`
   } catch {
-    return 'gone'
+    // Not to be opened (a link, say): its own size and time.
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    return st ? `${st.size}:${st.mtimeMs}` : 'gone'
+  } finally {
+    if (fd !== undefined) closeSync(fd)
   }
 }
 

@@ -312,7 +312,7 @@ describe('what is kept when things go wrong', () => {
     const pairs: string[] = []
     const team = 'https://team.test'
     vi.stubGlobal('fetch', async (at: string, init: RequestInit) => {
-      if (!String(at).startsWith(team)) return real(at, init)
+      if (new URL(String(at)).origin !== team) return real(at, init)
       if (at.endsWith('/v1/session/refresh')) {
         const used = (JSON.parse(String(init.body)) as { refreshToken: string }).refreshToken
         if (pairs.includes(used)) return Response.json({ error: 'this sign-in has ended' }, { status: 401 })

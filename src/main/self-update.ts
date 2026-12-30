@@ -90,7 +90,7 @@ export async function stillWhole(bundle: string, exec: typeof run = run): Promis
  * Waits for the app to quit, puts the new one in its place (the old one back if that fails), and opens it. When it gives
  * up it removes the new app and leaves a line in the note file, which the next start shows (see updateNote).
  */
-export const SWAP_SCRIPT = `pid=$1; new=$2; app=$3; note=$4; old="$app.previous"
+export const SWAP_SCRIPT = `pid=$ADK_PID; new=$ADK_NEW; app=$ADK_APP; note=$ADK_NOTE; old="$app.previous"
 clean() { case "$(dirname "$new")" in */agentdeck-update-*) rm -rf "$(dirname "$new")";; esac; }
 fail() { [ -n "$note" ] && printf '%s' "$1" > "$note"; clean; }
 i=0
@@ -102,7 +102,9 @@ if mv "$new" "$app"; then rm -rf "$old"; clean; else rm -rf "$app"; mv "$old" "$
 `
 
 export function swapAfterQuit(newBundle: string, bundle: string, note = '', pid = process.pid): void {
-  spawn('/bin/sh', ['-c', SWAP_SCRIPT, 'agentdeck-update', String(pid), newBundle, bundle, note], { detached: true, stdio: 'ignore' }).unref()
+  // The paths travel in the environment: nothing of this computer's is part of the command itself.
+  const env = { ...process.env, ADK_PID: String(pid), ADK_NEW: newBundle, ADK_APP: bundle, ADK_NOTE: note }
+  spawn('/bin/sh', ['-c', SWAP_SCRIPT], { env, detached: true, stdio: 'ignore' }).unref()
 }
 
 /** Why the last update was not installed, once; null when it was, or there was none. */

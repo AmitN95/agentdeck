@@ -9,6 +9,8 @@ import { APP_ID, downloadFile, pickFile, replaceableBundle, stillWhole, SWAP_SCR
 const temp = () => mkdtempSync(join(tmpdir(), 'agentdeck-su-'))
 const files = ['AgentDeck-mac-arm64.zip', 'AgentDeck-mac-x64.zip', 'AgentDeck-mac-arm64.dmg', 'AgentDeck-linux-amd64.deb'].map((url) => ({ url, sha512: 'x' }))
 const unix = process.platform !== 'win32'
+// How swapAfterQuit hands the script its paths.
+const paths = (pid: string, next: string, app: string, note: string, more: NodeJS.ProcessEnv) => ({ ...process.env, ADK_PID: pid, ADK_NEW: next, ADK_APP: app, ADK_NOTE: note, ...more })
 
 describe('choosing and fetching the file', () => {
   it('takes this chip’s zip or the deb, and never a path', () => {
@@ -64,7 +66,7 @@ describe.skipIf(!unix)('replacing the app', () => {
   })
 
   it('swaps after the old process is gone, and keeps the old one if the new is missing', () => {
-    const run = (next: string, current: string) => spawnSync('/bin/sh', ['-c', SWAP_SCRIPT, 'x', '999999', next, current], { env: { ...process.env, OPEN: 'true' } })
+    const run = (next: string, current: string) => spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths('999999', next, current, '', { OPEN: 'true' }) })
     const current = app('AgentDeck.app', 'old')
     run(app('AgentDeck.app', 'new'), current)
     expect(readFileSync(join(current, 'Contents/MacOS/AgentDeck'), 'utf8')).toBe('new')
@@ -75,12 +77,12 @@ describe.skipIf(!unix)('replacing the app', () => {
     const note = join(temp(), 'update-failed')
     const next = join(mkdtempSync(join(tmpdir(), 'agentdeck-update-')), 'AgentDeck.app')
     mkdirSync(next)
-    const stuck = spawnSync('/bin/sh', ['-c', SWAP_SCRIPT, 'x', String(process.pid), next, current, note], { env: { ...process.env, OPEN: 'true', TRIES: '1' } })
+    const stuck = spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths(String(process.pid), next, current, note, { OPEN: 'true', TRIES: '1' }) })
     expect(stuck.status).toBe(1)
     expect(existsSync(next)).toBe(false)
     expect(updateNote(note)).toContain('took too long to quit')
     expect(updateNote(note)).toBeNull()
-    spawnSync('/bin/sh', ['-c', SWAP_SCRIPT, 'x', '999999', join(temp(), 'missing.app'), current, note], { env: { ...process.env, OPEN: 'true' } })
+    spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths('999999', join(temp(), 'missing.app'), current, note, { OPEN: 'true' }) })
     expect(updateNote(note)).toContain('still have the old one')
     // Detached: it outlives the app that started it.
     expect(() => swapAfterQuit('/nonexistent', '/nonexistent', '', 999999)).not.toThrow()
