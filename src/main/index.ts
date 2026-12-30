@@ -63,7 +63,8 @@ import type { Reference } from './knowledge/lessons'
 import { LessonsService } from './team/lessons'
 import { HOME, WORKTREES } from './store'
 import { InitialContext } from './initialcontext'
-import { HelpApprovals, helpDo, helpMcp, helpNotes, helpPrompt, helpTeams } from './team/help'
+import { HelpApprovals, helpDo, helpMcp, helpNotes, helpPrompt, helpTeams, type HelpSource } from './team/help'
+import type { HelpTeam } from '../shared/help'
 import type { HelpAction } from '../shared/help'
 import { hostname } from 'node:os'
 import { createHash } from 'node:crypto'
@@ -1316,7 +1317,17 @@ const helpSource = (id: string) => {
   const t = teams.get(String(id))
   return { id: t.id, name: t.name, helpInApp: () => t.helpInApp(), helpUrl: () => t.helpUrl(), helpServer: () => t.helpServer(), helpCall: <T,>(path: string, approval: string | undefined, body?: unknown) => t.helpCall<T>(path, approval, body) }
 }
-ipcMain.handle('help:list', () => helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals))
+// Which teams had help at their server's last answer, kept so a restart while one is out of reach still says so.
+const helpHadFile = join(HOME, 'help-teams.json')
+const helpHad = new Set(readSaved<string[]>(helpHadFile, []))
+async function listHelp(sources: HelpSource[]): Promise<HelpTeam[]> {
+  const before = JSON.stringify([...helpHad])
+  const found = await helpTeams(sources, helpApprovals, helpHad)
+  if (JSON.stringify([...helpHad]) !== before) writeWhole(helpHadFile, JSON.stringify([...helpHad]), 0o600)
+  return found
+}
+const allHelp = () => listHelp(teams.all().map((t) => helpSource(t.id)))
+ipcMain.handle('help:list', () => allHelp())
 ipcMain.handle('help:do', (_e, teamId: string, action: HelpAction, body: unknown) => helpDo(helpSource(teamId), helpApprovals, action, body))
 /** Opens the web page to switch approvals on, and returns the code it has to show. */
 ipcMain.handle('help:allow', async (_e, teamId: string) => {
@@ -1333,7 +1344,7 @@ async function tellAboutHelp(): Promise<void> {
   // A helping session that was deleted leaves its token file behind.
   const dir = join(HOME, 'help-sessions')
   if (existsSync(dir)) for (const f of readdirSync(dir)) if (!sessions.list().some((s) => f.startsWith(`${s.id}.`) && !s.resolved)) rmSync(join(dir, f), { force: true })
-  const notes = helpNotes(await helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals), helpSeen)
+  const notes = helpNotes(await allHelp(), helpSeen)
   if (!notes.length) return
   for (const note of notes) notify(note)
   writeWhole(helpSeenFile, JSON.stringify([...helpSeen].slice(-500)), 0o600)
@@ -1370,7 +1381,7 @@ async function startHelp(teamId: string, requestId: string, folder?: string): Pr
   const team = helpSource(teamId)
   const running = sessions.list().find((s) => s.help?.request === requestId)
   if (running) return { session: running.id }
-  const data = (await helpTeams([team], helpApprovals))[0]?.data
+  const data = (await listHelp([team]))[0]?.data
   const item = data?.toHelp.find((r) => r.id === requestId)
   if (item?.state !== 'approved') throw new Error('Approve it first: only approved help is started.')
   let repo = ''

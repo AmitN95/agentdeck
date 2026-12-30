@@ -111,7 +111,8 @@ answers on the team's web page, on AgentDeck's **Help** screen or, if they turn 
 ### Help in the AgentDeck app
 
 **Help** in the sidebar shows the same requests, offers, skills, settings and notification token as the web page, for
-each team whose server has help. To approve from it, press **Allow approvals** once on each computer: the web page opens
+each team whose server has help on. The app only follows the server: installing or connecting it turns nothing on, and
+there is no switch for help in the app. To approve from it, press **Allow approvals** once on each computer: the web page opens
 and shows a code, and you allow it only if it is the code the app shows. Without that, the app only reads, and shows no
 more than your agent sees.
 

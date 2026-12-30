@@ -593,7 +593,7 @@ export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = ()
           <button type="button" onClick={() => void reload()}>Try again</button>
         </div>
       ) : (
-        <p className="muted" role="status">{loaded ? 'Help needs a team on an AgentDeck team server that is up to date.' : 'Loading…'}</p>
+        <p className="muted" role="status">{loaded ? 'Help needs a team on an AgentDeck team server that is up to date, with help turned on by its owner.' : 'Loading…'}</p>
       )}
     </div>
   )

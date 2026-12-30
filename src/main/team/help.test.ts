@@ -92,6 +92,17 @@ describe('help through the app', () => {
     ])
   })
 
+  it('follows the server’s switch, and remembers it for when the server is out of reach', async () => {
+    const keys = new HelpApprovals(file(), vault())
+    const had = new Set<string>()
+    const away = source({ helpInApp: async () => { throw new Error('no answer') } })
+    expect(await helpTeams([away], keys, had)).toEqual([])
+    await helpTeams([source()], keys, had)
+    expect(await helpTeams([away], keys, had)).toEqual([{ id: 't', name: 'Acme', error: 'no answer' }])
+    expect(await helpTeams([source({ helpInApp: async () => false })], keys, had)).toEqual([])
+    expect(await helpTeams([away], keys, had)).toEqual([])
+  })
+
   it('sends only the actions it knows, with the key', async () => {
     const keys = new HelpApprovals(file(), vault())
     keys.offer('t', AT)

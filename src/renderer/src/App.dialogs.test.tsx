@@ -156,9 +156,13 @@ it('changing the session scrolls to it, also where scrolling returns a promise',
   } finally { delete (Element.prototype as any).scrollIntoView }
 })
 it('Help stays when its team is out of reach, and says so', async () => {
-  setup({ helpTeams: vi.fn(async () => []), teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 'personal', name: 'Personal', ok: true, pending: 0 }, { id: 't', name: 'Acme', backend: 'selfhosted', ok: false, pending: 0 }] })) }); render(<App />)
+  setup({ helpTeams: vi.fn(async () => [{ id: 't', name: 'Acme', error: 'fetch failed' }]), teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 'personal', name: 'Personal', ok: true, pending: 0 }, { id: 't', name: 'Acme', backend: 'selfhosted', ok: false, pending: 0 }] })) }); render(<App />)
   await userEvent.click(await screen.findByRole('button', { name: 'Help' }))
   expect(await screen.findByText(/reach.*Acme|Acme.*reach/i)).toBeTruthy()
+})
+it('a team that is out of reach and never had help does not bring Help', async () => {
+  setup({ helpTeams: vi.fn(async () => []), teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 't', name: 'Acme', backend: 'selfhosted', ok: false, pending: 0 }] })) }); render(<App />)
+  await screen.findAllByText('Acme'); expect(screen.queryByRole('button', { name: 'Help' })).toBeNull()
 })
 it('a team of another kind that is out of reach does not bring Help', async () => {
   setup({ teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 't', name: 'Acme', backend: 'supabase', ok: false, pending: 0 }] })) }); render(<App />)
