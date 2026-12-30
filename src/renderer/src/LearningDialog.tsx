@@ -1,5 +1,6 @@
 import { useDialog } from './dialog'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Icon } from './Icon'
 import { backdrop } from './backdrop'
 import { cleanError } from './errors'
@@ -25,7 +26,8 @@ export function LearningDialog({ session, onClose: closed }: { session: Session;
   }
   const { close: onClose, ask } = useDiscard(!waiting && !!text.trim(), closed)
   const dialog = useDialog(onClose)
-  return (
+  // On the page itself: inside the session it would be cut off, and lie under the Overview.
+  return createPortal(
     <div className="modal-bg" {...backdrop(onClose, !waiting && !!text.trim())}>
       <form
         ref={dialog}
@@ -70,6 +72,7 @@ export function LearningDialog({ session, onClose: closed }: { session: Session;
         )}
       </form>
       {ask}
-    </div>
+    </div>,
+    document.body
   )
 }

@@ -16,6 +16,12 @@ const open = (api: Record<string, unknown> = {}) => {
 }
 
 describe('Save learning dialog', () => {
+  it('is drawn on the page itself, so the session or the Overview does not cover it', () => {
+    stubApi()
+    const v = render(<LearningDialog session={session} onClose={vi.fn()} />)
+    expect(v.container.contains(screen.getByRole('textbox'))).toBe(false)
+  })
+
   it('has its own text box (Electron has no window.prompt) and starts focused', () => {
     const { box } = open()
     expect(screen.getByRole('dialog', { name: 'Save a learning' })).toBeTruthy()
@@ -79,7 +85,7 @@ describe('Save learning dialog', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onClose).toHaveBeenCalledTimes(1)
-    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     await userEvent.clear(box())
     await userEvent.click(document.querySelector('.modal-bg')!)
     expect(onClose).toHaveBeenCalledTimes(2)

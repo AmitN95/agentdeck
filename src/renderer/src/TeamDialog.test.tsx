@@ -251,6 +251,18 @@ describe('inviting', () => {
     expect(screen.getByText(/plain HTTP/)).toBeTruthy()
   })
 
+  it('Escape asks before it takes away a code that is shown once', async () => {
+    const { onClose } = open({ info: info('admin', true), api: { inviteMember: vi.fn(() => Promise.resolve('adk1_once')) } })
+    await userEvent.type(await screen.findByPlaceholderText('Their name'), 'Dana')
+    await userEvent.click(screen.getByRole('button', { name: 'Create invite' }))
+    await screen.findByText('adk1_once')
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByText(/shown only once/, { selector: '.confirm p' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect(screen.getByText('adk1_once')).toBeTruthy()
+  })
+
   it('does not create an invite for a blank name', async () => {
     const { calls } = open({ info: info('admin', true) })
     await screen.findByText('Invite someone')
@@ -324,6 +336,11 @@ describe('joining by invite code', () => {
     await user.clear(box)
     await user.type(box, code('http://127.0.0.1:8787', 'studio.local'))
     expect(screen.getByText('Connects over SSH to studio.local.')).toBeTruthy()
+    // Discarding on the way back leaves the question behind, not on top of the step before.
+    await user.click(screen.getByRole('button', { name: /Back/ }))
+    await user.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(await screen.findByRole('button', { name: /Join a team/ })).toBeTruthy()
   })
 })
 

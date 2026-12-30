@@ -13,7 +13,7 @@ export function useDiscard(typed: boolean | (() => boolean), onClose: () => void
     close: () => leave(onClose),
     leave,
     ask: asking && (
-      <ConfirmDialog title="Discard your changes?" confirmLabel="Discard" cancelLabel="Keep editing" danger onCancel={() => setAsking(null)} onConfirm={asking.go}>
+      <ConfirmDialog title="Discard your changes?" confirmLabel="Discard" cancelLabel="Keep editing" danger onCancel={() => setAsking(null)} onConfirm={() => (setAsking(null), asking.go())}>
         <p>{about}</p>
       </ConfirmDialog>
     )

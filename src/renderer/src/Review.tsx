@@ -68,6 +68,9 @@ const editingOf = (l: Learning): Editing => ({
   details: { title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') }
 })
 
+/** In Tools the page goes away with its tab: an edit you have not finished waits here. */
+let unfinished: Editing | null = null
+
 /** What to save, or nothing when the boxes were left as they were. */
 const detailsFrom = (l: Learning, form: Form): Details | undefined => {
   if (JSON.stringify(form) === JSON.stringify(editingOf(l).details)) return undefined
@@ -141,7 +144,10 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [erasing, setErasing] = useState('')
-  const [editing, setEditing] = useState<Editing | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(inline ? unfinished : null)
+  useEffect(() => {
+    if (inline) unfinished = editing
+  }, [editing])
   const [removing, setRemoving] = useState('')
   const [handedOver, setHandedOver] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -317,7 +323,8 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     ) : removing === l.id ? (
                       <>
                         <span className="muted">Reject it? No session will read it.</span>
-                        <button onClick={() => setRemoving('')}>Keep</button>
+                        {/* The key makes it a new button, which takes the focus of the one pressed. */}
+                        <button key="keep" autoFocus onClick={() => setRemoving('')}>Keep</button>
                         <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
                           Reject lesson
                         </button>
@@ -392,7 +399,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     {l.canReview && removing === l.id && (
                       <>
                         <span className="muted">Remove it from every future session?</span>
-                        <button onClick={() => setRemoving('')}>Keep</button>
+                        <button autoFocus onClick={() => setRemoving('')}>Keep</button>
                         <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
                           Remove lesson
                         </button>

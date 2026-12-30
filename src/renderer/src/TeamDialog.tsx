@@ -24,9 +24,9 @@ export function TeamDialog({ onClose: closed, onHelp, initial }: { onClose: () =
   // The fields you typed in. A field that was saved is empty again, or gone, and no longer counts.
   const fields = useRef(new Set<HTMLInputElement | HTMLTextAreaElement>())
   const typed = () => [...fields.current].some((f) => f.isConnected && f.value.trim())
-  const { close: onClose, leave, ask } = useDiscard(typed, closed)
-  // A code or token is shown once: a click outside does not take it away.
+  // A code or token is shown once: neither a click outside nor Escape takes it away unasked.
   const [holding, setHolding] = useState(false)
+  const { close: onClose, leave, ask } = useDiscard(() => holding || typed(), closed, holding ? 'The invite code is shown only once. Copy it first, or you will need to make a new one.' : undefined)
   // Escape goes back a step first; on the window itself (or with no team yet) it closes.
   const dialog = useDialog(() => {
     const outermost = screen.name === 'home' || screen.name === 'team' || (screen.name === 'add' && !view?.teams.some((t) => t.id !== 'personal'))
