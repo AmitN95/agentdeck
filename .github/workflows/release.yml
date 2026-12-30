@@ -145,7 +145,7 @@ jobs:
           merge-multiple: true
       - name: Linux and Windows are always there
         working-directory: dist
-        run: ls *.AppImage *.deb *.exe latest.yml latest-linux.yml
+        run: ls -- *.AppImage *.deb *.exe latest.yml latest-linux.yml
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
