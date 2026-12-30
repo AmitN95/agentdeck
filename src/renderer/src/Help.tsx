@@ -398,11 +398,11 @@ function AllowApprovals({ code, allow }: { code: string; allow: () => Promise<vo
     <section className="help-allow">
       <strong>Approvals are off on this computer</strong>
       <p>
-        Turn them on once, on the team’s web page. The app keeps a key in your system keychain, so an agent reading its sign-in still cannot approve for you.
+        Turn them on once, on the team’s web page. Sign in there with your own code: the admin code if you run the server, otherwise a new invite code from your admin, or your passkey. The app keeps a key in your system keychain, so an agent reading its sign-in still cannot approve for you.
       </p>
       {code ? (
         <p>
-          Allow it in the browser, only if it shows <code className="help-pair">{code}</code>
+          This is not a sign-in code. Once signed in, allow it only if the page shows <code className="help-pair">{code}</code>
         </p>
       ) : null}
       <button type="button" className="primary" onClick={() => void allow()}>{code ? 'Open the page again' : 'Allow approvals'}</button>
