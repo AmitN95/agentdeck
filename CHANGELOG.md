@@ -35,7 +35,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Activity history for a set time:** `HISTORY_DAYS` deletes older activity, never lessons or decisions. Off unless you set it. [What it deletes](docs/hosting.md#activity-history)
 - **Erase the words** of a lesson or a history entry for good, as an admin. Who did it and when stays.
 - **Erase a removed member's data:** their sign-in email, private agents and profiles, help, passkeys, activity, work plans and reports. Their name stays on lessons and history.
-- **Update server** in the team window updates a server this app set up, on this computer or over SSH. It backs it up first and keeps its settings.
+- **Update server** in the team window updates a server this app set up, on this computer or over SSH. It backs it up first and keeps its settings. When it fails, the message has the command to go back; when it takes over 15 minutes, it says that it may still be going on.
 - **The knowledge vault holds your whole history:** choosing a folder, or **Sync now**, writes every approved lesson and
   recorded decision of your teams, not only those of open sessions.
 - **For services that host the server themselves:** sign-in from a browser they already know, read-only sign-ins (`readOnly(who)`), and MCP 2026-07-28. [docs/hosting.md](docs/hosting.md)
@@ -65,7 +65,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Atomic Chat** sessions ask before they run a command or change a file outside their worktree.
 - **Profiles** you restore or import hold only known MCP server settings, and the list you approve shows all of them.
 - **Lesson backups** are not pushed to a repository around the backup folder, nor to a public GitHub repository under any
-  address or SSH alias. When AgentDeck cannot tell, it does not push.
+  address or SSH alias. When AgentDeck cannot tell, as with a gist, it does not push.
 - **Keys and passwords** in a recognised form are refused in everything kept for a team, from the app and over MCP. Characters
   nobody can see are taken out of lessons, and refused in skills, tools and initial context.
 - **Text from other people** is quoted and labelled as information in the files agents read, and cannot close its own quoting.
@@ -88,6 +88,8 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 ### Fixed: app
 
 - **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
+  When git cannot read the worktree (its project was moved, say), the folder is moved to `~/.agentdeck/set-aside` instead of
+  removed. Nothing can start in a session while it is archived.
 - **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh or Escape.
 - **Pressing twice** no longer resumes, commits, invites, accepts or sends twice. Two agents could start in one worktree.
 - **Sign-in:** a team added by address and token was signed out after its first renewal and a restart.
@@ -97,7 +99,10 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Sessions:** a first message that starts with `-` ended the agent, handoffs in long sessions waited the full time-out, and
   replayed output could type into the agent.
 - **Updates:** a downloaded update was forgotten at the next check, and a Mac update that could not be put in place now says
-  so. The update notification and menu open Settings → Updates.
+  so. A Mac update is checked again right before it is put in place. The update notification and menu open Settings → Updates.
+- **Very large changes** no longer make the Changes tab slow or empty: every file is listed, and text over 1 MB in a file, or 10 MB in all, is left out.
+- **Starting from a branch on origin** that is then refused no longer leaves a local copy of the branch.
+- **Notes from agents** that the knowledge vault can never take are set aside with the reason, not tried again for ever.
 - **Damaged files** are set aside and the last good copy is used, also for tools, notices, queues and initial context. An import skips damaged records.
 - **Lessons a server never takes** (a key, too long, a repository it does not accept) no longer wait for ever: you see why and keep
   the text. Importing a backup goes on past them.
