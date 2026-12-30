@@ -53,7 +53,8 @@ export function remote(t: SshTarget, script: string, input?: string | NodeJS.Rea
     const p = spawn('ssh', [...sshArgs(t), script], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     let out = ''
     let err = ''
-    const timer = setTimeout(() => p.kill(), timeoutMs)
+    let late = false
+    const timer = setTimeout(() => ((late = true), p.kill()), timeoutMs)
     p.stdout.on('data', (d) => (out += d))
     p.stderr.on('data', (d) => (err += d))
     p.on('error', (e) => {
@@ -63,7 +64,8 @@ export function remote(t: SshTarget, script: string, input?: string | NodeJS.Rea
     p.on('close', (code) => {
       clearTimeout(timer)
       if (code === 0) return resolve(out)
-      reject(new Error(explain(err, code)))
+      // Only the wait ends: what was started there may go on.
+      reject(new Error(late ? 'The other computer did not finish in time and may still be working on it. Look again later, before you try once more.' : explain(err, code)))
     })
     if (typeof input === 'string') p.stdin.end(input)
     else if (input) input.pipe(p.stdin)

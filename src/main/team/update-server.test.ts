@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { copyServer } from './ssh'
+import { copyServer, remote } from './ssh'
 import { updatable, updateServer } from './update-server'
 
 const dir = (env = 'PORT=8787\nBIND=0.0.0.0\n') => {
@@ -42,6 +42,27 @@ describe('updating a team server from the app', () => {
     const bare = mkdtempSync(join(tmpdir(), 'adk-upd-'))
     writeFileSync(join(bare, '.env'), 'PORT=8787\n')
     await expect(updateServer(local, bare, undefined, undefined, 'linux')).rejects.toThrow('not found')
+  })
+
+  it('names the folder in the way back, on this computer and on another', async () => {
+    const said = 'one\ntwo\n\nThe new server did not come up. Your data is safe in /b.sql\nGo back:  docker tag agentdeck-server:before-upgrade "$(docker compose config --images server)"\n'
+    const at = dir()
+    const back = (folder: string) => `Your data is safe in /b.sql Go back:  cd ${folder} && docker tag agentdeck-server:before-upgrade agentdeck-server && docker compose -p agentdeck up -d --no-build server`
+    await expect(updateServer(local, at, async () => Promise.reject({ stderr: said }), undefined, 'linux')).rejects.toThrow(back(`"${at}"`))
+    const remote = { ...local, ssh: { host: 'studio' } }
+    await expect(updateServer(remote, at, undefined, async () => Promise.reject(new Error(said)))).rejects.toThrow(back('~/agentdeck-server'))
+    await expect(updateServer(remote, at, undefined, async () => Promise.reject(new Error('SSH refused the login.')))).rejects.toThrow(/^SSH refused the login\.$/)
+  })
+
+  it('says that an update it stopped waiting for may still be going on', async () => {
+    await expect(updateServer(local, dir(), async () => Promise.reject({ killed: true, stderr: 'x' }), undefined, 'linux')).rejects.toThrow('may still be going on')
+  })
+
+  it.skipIf(process.platform === 'win32')('says the same of a command on another computer', async () => {
+    const bin = mkdtempSync(join(tmpdir(), 'adk-bin-'))
+    writeFileSync(join(bin, 'ssh'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 })
+    vi.stubEnv('PATH', `${bin}${delimiter}${process.env.PATH}`)
+    await expect(remote({ host: 'studio' }, 'true', undefined, 200).finally(() => vi.unstubAllEnvs())).rejects.toThrow('may still be working on it')
   })
 
   // The stand-in for ssh keeps what it is sent.

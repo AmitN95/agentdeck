@@ -317,7 +317,8 @@ Update the app first. Then:
 
 Both **Update server** and `upgrade.sh` back up the database first (to `~/.agentdeck/server-backups` on the computer that runs
 the server), then restart and check it. The team is offline for a few minutes. `.env`, with the tokens and who can reach the
-server, stays as it is. `upgrade.sh` also prints how to go back, and says so when the files were not newer.
+server, stays as it is. `upgrade.sh` also prints how to go back, and says so when the files were not newer. The button stops waiting after 15 minutes; the update may still be going on then, so
+look again before you repeat it.
 
 `upgrade.sh` fetches newer files only in a clone of AgentDeck. Anywhere else, put the new `server/` files over the old ones
 (keep `.env`) and run `./upgrade.sh --no-pull`.
