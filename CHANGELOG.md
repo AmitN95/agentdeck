@@ -93,6 +93,14 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
   When git cannot read the worktree, or its project was moved or removed, the folder is moved to `~/.agentdeck/set-aside` instead of
   removed. Nothing can start in a session while it is archived.
+- **Archiving a worktree with another repository, worktree or submodule in it** lost what was only there, also in an ignored folder, or
+  failed when that repository had no commits. The whole folder is now moved to `~/.agentdeck/set-aside`, and the question says so. The
+  same goes for one with files that cannot be read, or changes git put away during a rebase or merge.
+- **The archive copy** left out new files when the repository has `status.showUntrackedFiles=no`, ignored files added with `git add -f`,
+  edits to files marked "assume unchanged" or "skip worktree", and staged files deleted since.
+- **Archiving again** after it failed never replaces the earlier copy, and sessions archived at the same time are all listed.
+- **Archiving** no longer makes git forget another worktree whose disk is not connected.
+- **New files** are seen in repositories with `status.showUntrackedFiles=no`: by the task queue, pull requests, lesson hooks and git backups.
 - **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh, another tab or Escape.
 - **Review comments** follow their line when the agent moves it, and are sent with the line it is on now. One whose line is gone stays in view.
 - **Pressing twice** no longer resumes, commits, invites, accepts or sends twice. Two agents could start in one worktree.
@@ -116,6 +124,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Reading:** clearer text in the light theme, Hebrew and English mixed in the right order, more room in small windows. In a split view every button can be
   reached, and the Overview no longer covers **Save learning**. `⌘1` to
   `⌘9` follow the order of the sidebar.
+- **Vault:** merging a second duplicate, or refusing a second inbox note, of the same name replaced the first one kept.
 - **Vault:** choosing a different folder left out what the previous one had been given.
 - **Review agents** with `$` or a backtick in their name reach Claude Code and Ollama as plain text.
 - **`condense`** removes its temporary output file once it has shown all of it.

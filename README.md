@@ -159,7 +159,7 @@ files, then run the deploy script again from the same folder.
 
 **Old activity.** The server keeps everything. To delete activity history after a while (never lessons or the decision history), set `HISTORY_DAYS`: [what it deletes](docs/hosting.md#activity-history).
 
-**Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it). When git could not read a worktree, Archive moved its folder to `~/.agentdeck/set-aside`.
+**Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it). When a copy in git cannot hold all of a worktree (another repository, worktree or submodule is in it, or git or AgentDeck cannot read it), Archive says so and moves the whole folder to `~/.agentdeck/set-aside`. It stays a working checkout, off its branch; delete it when you no longer need it.
 
 Run `server/setup.sh` from a second clone (or for a second team) without touching the first server: `AGENTDECK_PROJECT=other PORT=8788 server/setup.sh`. Without `--lan` the server listens on this computer only, so its invite codes work on this computer; add `--lan` for teammates.
 

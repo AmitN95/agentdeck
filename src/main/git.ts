@@ -12,6 +12,9 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return stdout
 }
 
+/** Uncommitted files, new ones too: `status.showUntrackedFiles=no` in the repository would leave those out. */
+export const STATUS = ['status', '--porcelain', '--untracked-files=normal']
+
 export async function repoRoot(path: string): Promise<string> {
   return (await git(path, ['rev-parse', '--show-toplevel'])).trim()
 }
@@ -77,8 +80,11 @@ export async function removeWorktree(repo: string, path: string, branch: string,
     if (!failure || !existsSync(path)) break
     await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
   }
-  if (existsSync(path)) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
-  await git(repo, ['worktree', 'prune']).catch(() => undefined)
+  if (existsSync(path)) {
+    rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+    // This one only, not `prune`: another worktree may be on a disk that is not connected now.
+    await git(repo, ['worktree', 'remove', '--force', path]).catch(() => undefined)
+  }
   if (deleteBranch) await git(repo, ['branch', '-D', branch]).catch(() => undefined)
 }
 
@@ -273,7 +279,7 @@ export async function changeStats(worktree: string, base: string) {
   const [count, short, status, untracked] = await Promise.all([
     git(worktree, ['rev-list', '--count', `${mergeBase}..HEAD`]),
     git(worktree, ['diff', '--numstat', mergeBase]),
-    git(worktree, ['status', '--porcelain']),
+    git(worktree, STATUS),
     git(worktree, ['ls-files', '--others', '--exclude-standard'])
   ])
   let added = 0

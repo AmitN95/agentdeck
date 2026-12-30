@@ -1,5 +1,5 @@
 import { copyFileSync, closeSync, constants, lstatSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, extname, join, relative, sep } from 'node:path'
 
 /**
  * Writing inside a worktree. What is there first is decided by the repository, so a link it committed where AgentDeck
@@ -95,6 +95,14 @@ export function readSaved<T>(file: string, fallback: T, valid: (value: T) => boo
     damaged.push({ file, kept, restored: !!last })
     return last ? last.value : fallback
   }
+}
+
+/** `path`, or the first of `name-2`, `name-3`… when something has that name: a move must not replace what was put there before. */
+export function unusedPath(path: string): string {
+  const ext = extname(path)
+  let free = path
+  for (let i = 2; lstatSync(free, { throwIfNoEntry: false }); i++) free = `${path.slice(0, path.length - ext.length)}-${i}${ext}`
+  return free
 }
 
 /** Writes a whole file or nothing: a crash part-way leaves the old one. The last readable version is kept as `<file>.bak`. */

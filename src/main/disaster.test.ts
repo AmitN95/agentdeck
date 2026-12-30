@@ -105,8 +105,8 @@ describe('disaster: work removed by Archive', () => {
     // Both ends are kept when the branch goes too, and both can be brought back.
     writeFileSync(join(worktree, 'new.txt'), 'n\n')
     await keepWork(home, session, true)
-    expect(archived(home).map((a) => a.id)).toEqual([session.id, `${session.id}-folder`])
-    expect(sh(repo, 'log', '-1', '--format=%s', await restoreArchived(home, session.id)).trim()).toBe('on the branch')
+    expect(archived(home).map((a) => a.id)).toEqual([`${session.id}-2`, `${session.id}-folder`, session.id])
+    expect(sh(repo, 'log', '-1', '--format=%s', await restoreArchived(home, `${session.id}-2`)).trim()).toBe('on the branch')
     expect(sh(repo, 'show', `${await restoreArchived(home, `${session.id}-folder`)}:new.txt`)).toBe('n\n')
   })
 
@@ -243,15 +243,14 @@ it('a folder that is no longer a git checkout still gives up its branch’s comm
 
 it('says that a folder git cannot read is moved, and moves it beside an earlier one', async () => {
   const { home, repo, worktree, session } = setup()
-  expect(await setAside(home, repo, worktree)).toBeNull()
   rmSync(repo, { recursive: true, force: true })
   const risk = await atRisk(session, false)
-  expect(risk).toMatchObject({ unread: true, known: false })
+  expect(risk).toMatchObject({ aside: 'unread', known: false })
   const text = archiveDetail('agent/x', risk, null)
   expect(text).toContain('moved to set-aside')
   expect(text).not.toContain('is removed')
   mkdirSync(join(home, 'set-aside', 'fix-login-0a1b2c3d'), { recursive: true })
-  expect(await setAside(home, repo, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
+  expect(await setAside(home, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
   expect(existsSync(worktree)).toBe(false)
-  expect(await setAside(home, repo, worktree)).toBeNull()
+  expect(await setAside(home, worktree)).toBeNull()
 })

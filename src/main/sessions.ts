@@ -16,7 +16,7 @@ import { HANDOFF_PHASE, onlyDecoration, quietReason, stopAgent, type HandoffPhas
 import { readSubagents } from './subagents'
 import { claudeFiles } from './tools/reader'
 import { INSTALL_HINT, resolveAgent } from './agents'
-import { keepWork, lostSessions, noteSession, setAside, type LostSession } from './recovery'
+import { lostSessions, noteSession, takeAway, type LostSession } from './recovery'
 import { CONTEXT, HOME, WORKTREES, loadSessions, saveSessions } from './store'
 import { LINK, TRACKED_CONTEXT, contextFolder, linkContext, tracksContext } from './contextlink'
 import { Starts } from './starts'
@@ -998,7 +998,7 @@ export class SessionManager extends EventEmitter {
       .git(s.worktree, ['diff', '--name-only', `${s.baseBranch}...HEAD`])
       .then((o) => o.split('\n').filter(Boolean))
       .catch(() => [] as string[])
-    const status = await g.git(s.worktree, ['status', '--porcelain']).catch(() => '')
+    const status = await g.git(s.worktree, g.STATUS).catch(() => '')
     for (const l of status.split('\n').filter(Boolean)) {
       const f = l.slice(3).replace(/^.* -> /, '')
       if (!files.includes(f) && !f.startsWith('.agentdeck')) files.push(f)
@@ -1340,14 +1340,9 @@ export class SessionManager extends EventEmitter {
     const started = this.starts.stop(id, 10_000)
     await this.stop(id)
     await started
-    // A copy of what is about to go, first: it can be brought back from Settings.
-    await keepWork(HOME, s, deleteBranch && !s.borrowed)
-    // Remove the link to the shared context first, so deleting the worktree can never reach into it.
-    unlinkDir(join(s.worktree, LINK))
-    // What could not be copied: the folder itself is kept.
-    await setAside(HOME, s.repo, s.worktree)
-    // A branch that was here before the session is never deleted with it.
-    await g.removeWorktree(s.repo, s.worktree, s.branch, deleteBranch && !s.borrowed)
+    // A copy of what is about to go, first: it can be brought back from Settings. The link to the shared context goes
+    // before the folder does, so deleting it can never reach into it. A branch that was here before the session stays.
+    await takeAway(HOME, s, deleteBranch && !s.borrowed, () => unlinkDir(join(s.worktree, LINK)))
     removeSessionFiles(HOME, s.id, s.worktree)
     this.profiles?.hub.forget(id)
     this.sessions = this.sessions.filter((x) => x.id !== id)

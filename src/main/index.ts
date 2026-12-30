@@ -3,7 +3,7 @@ import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
 import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
-import { archived, archiveDetail, atRisk, restoreArchived } from './recovery'
+import { archived, archiveDetail, atRisk, contents, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
 import { sharedTitle, AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
 import type { AgentHubView, AgentInput } from '../shared/agents'
@@ -1460,9 +1460,10 @@ ipcMain.handle('sessions:metrics', (_e, id: string) => {
 async function askArchive(id: string): Promise<boolean> {
   const s = sessions.list().find((x) => x.id === id)
   if (!s) return false
-  const kept = await atRisk(s, false)
-  const gone = s.borrowed ? null : await atRisk(s, true)
-  const careful = kept.files > 0 || kept.commits > 0 || !(gone ?? kept).known
+  const seen = await contents(s.repo, s.worktree)
+  const kept = await atRisk(s, false, seen)
+  const gone = s.borrowed ? null : await atRisk(s, true, seen)
+  const careful = !!kept.aside || kept.files > 0 || kept.commits > 0 || !(gone ?? kept).known
   const buttons = ['Archive, keep the branch', ...(s.borrowed ? [] : ['Archive and delete the branch']), 'Cancel']
   const r = await dialog.showMessageBox(win!, {
     type: careful ? 'warning' : 'question',
