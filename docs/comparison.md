@@ -48,7 +48,7 @@ different trade-offs in platform, supported agents and price. Where AgentDeck is
 - **Your data stays yours**: no account, no telemetry; team storage is a server you run (this computer, a remote machine over SSH,
   Railway, Google Cloud, AWS), and the code never leaves git.
 - **Every major platform and several agents**, including local models, in one app.
-- **Open and checkable**: MIT licensed, with signed release checksums, build provenance and a published test and security process
+- **Open and checkable**: MIT licensed, with signed release checksums, build provenance for what the Release workflow builds, and a published test and security process
   ([how to verify a download](RELEASING.md#verifying-a-download), [how it is tested](testing-and-fresh-install.md)).
 
 If you only ever run one kind of agent on one Mac and want the simplest runner, a single-purpose app may be enough.

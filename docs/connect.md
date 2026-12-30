@@ -28,7 +28,8 @@ Claude Code: `claude mcp add --transport http agentdeck https://your-server/mcp`
 Type the code only on your server's page, never into a chat.
 
 **Who can connect:** only someone an admin gave a code to. The server's address alone opens nothing. A code is for one
-person, works once and runs out after an hour; the sign-in it makes rotates on every renewal and ends when the person is
+person, works once and runs out after an hour, so signing in to the web console uses it up too: ask for a new one, or add a
+[passkey](#passkeys); the sign-in it makes rotates on every renewal and ends when the person is
 removed. The admin code is the exception: it does not expire, so keep it to yourself and change `TEAM_TOKEN` if it leaks.
 Teams with single sign-on: the page above does not use it, so assistants need a code from the team's creator, and such a
 sign-in lasts no longer than `OIDC_SESSION_DAYS`.

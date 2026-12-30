@@ -2,7 +2,7 @@
 #   ./setup.sh "Team name"   (creates .env with fresh secrets, starts it, prints the invite code)
 services:
   db:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_DB: agentdeck
@@ -44,6 +44,9 @@ services:
       OIDC_DOMAINS: ${OIDC_DOMAINS:-}
       OIDC_SESSION_DAYS: ${OIDC_SESSION_DAYS:-}
       OIDC_TRUST_EMAIL: ${OIDC_TRUST_EMAIL:-}
+      # How many proxies in front add to X-Forwarded-For (docs/hosting.md, "Behind a proxy").
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      DATABASE_POOL: ${DATABASE_POOL:-10}
       PORT: 8787
     ports:
       # BIND=127.0.0.1 (default): this computer only. BIND=0.0.0.0: teammates on the network too, over plain HTTP,

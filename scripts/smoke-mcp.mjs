@@ -15,10 +15,14 @@ try {
     if (!out.includes('"serverInfo"')) throw new Error(`${name} did not answer: ${out}`)
     console.log(`smoke: ${name} starts`)
   }
-  // The hook every agent runs: in a repository it answers with the lessons and the rule.
+  // The hook every agent runs: in a repository it answers with the lessons and the rule. A repository of its own, so
+  // the build also works from GitHub's "Source code" zip, which is not one.
+  const repo = join(dir, 'repo')
+  execFileSync('git', ['init', '--quiet', repo])
   cpSync('out/main/lessons-hook.js', join(dir, 'lessons-hook.js'))
   const started = execFileSync(process.execPath, [join(dir, 'lessons-hook.js'), 'claude', 'start', '--home', join(dir, 'home')], {
-    input: JSON.stringify({ session_id: 'smoke', cwd: process.cwd() }),
+    input: JSON.stringify({ session_id: 'smoke', cwd: repo }),
+    cwd: repo,
     env: { ...process.env, AGENTDECK_LESSONS: '', AGENTDECK_SESSION: '' },
     encoding: 'utf8',
     timeout: 20_000

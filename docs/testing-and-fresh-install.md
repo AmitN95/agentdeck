@@ -2,25 +2,22 @@
 
 ## Coverage (`npm run test:coverage`)
 
-Scope is what the unit tests are meant to reach: `src/main/**`, `src/shared/**` and the four dialogs
-(`Confirm`, `LearningDialog`, `Review`, `SettingsDialog`, `TeamDialog`). Entry points and thin glue are covered by
+Scope is what the unit tests are meant to reach: `src/main/**`, `src/shared/**` and six screens
+(`Confirm`, `LearningDialog`, `Review`, `Savers`, `SettingsDialog`, `TeamDialog`). Entry points and thin glue are covered by
 `npm run smoke`, `npm run smoke:app` and `npm run test:team` instead and are excluded
-(`main/index.ts`, `menu.ts`, `tray.ts`, `sessions.ts`, `kit.ts`, `agents.ts`, `team/ssh.ts`, `team/setup.ts`, `knowledge/mcp-main.ts`).
+(`main/index.ts`, `menu.ts`, `tray.ts`, `sessions.ts`, `kit.ts`, `agents.ts`, `team/ssh.ts`, `team/setup.ts`, `team/mcp-main.ts`, `team/hook-main.ts`,
+`knowledge/mcp-main.ts`).
 
-| | Now (0.18.0) |
-|---|---|
-| Tests | 1123 |
-| Lines | 99.3% |
-| Statements | 98.1% |
-| Functions | 98.1% |
-| Branches | 90.7% |
-
-Thresholds in `vitest.config.mts` now fail the run below 98% lines, statements and functions and 88% branches.
+The run prints today's numbers, and the README's badge shows the statements figure from the last `npm run coverage:badge`.
+Thresholds in `vitest.config.mts` fail the run below 98% lines, statements and functions and 88% branches.
 
 Not covered by unit tests, only by the smoke and Docker suites: `main/index.ts`, `sessions.ts`, `App.tsx`,
 `team/ssh.ts`, `team/setup.ts`.
 
-New suites: settings (the `look` setting, hostile files), Confirm (type-to-confirm), Save learning dialog,
+`npm run test:release` checks what is released and deployed: which server files the app packs, that Docker Compose passes on
+every server setting, and that running a deploy script again updates the same server (against stand-ins, never a cloud).
+
+Suites include: settings (the `look` setting, hostile files), Confirm (type-to-confirm), Save learning dialog,
 Settings tabs, Team dialog (creator, admin, member), team backends and the offline outbox (300 sessions, huge and
 hostile lessons, bad tokens and invite codes), a fake team server for every route, and the Electron launch check
 `scripts/e2e-app.mjs`. `npm run test:team` went from 140 to 195 checks: an upgrade check (an old database without the roles column keeps its members), role rules (`POST /v1/members/role`: creator

@@ -1,0 +1,42 @@
+name: Server image latest
+
+# Points ghcr.io/…-server:latest at a release's image once a person has published the release. Until then nobody who
+# pulls "latest" gets it. The image itself is built and attested by release.yml; this copies the same digest.
+
+on:
+  release:
+    types: [released] # published as a full release, or a pre-release turned into one
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-latest
+  cancel-in-progress: false
+
+jobs:
+  latest:
+    name: Point latest at the published release
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # An older version published later (a fix for an old line) does not take "latest" back.
+          newest="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          if [ "$TAG" != "$newest" ]; then echo "$TAG is not the latest release ($newest): nothing to do"; exit 0; fi
+          image="ghcr.io/${REPO,,}-server"
+          docker buildx imagetools create --tag "$image:latest" "$image:$TAG"

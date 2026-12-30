@@ -10,13 +10,13 @@ Base URL for links below: `https://github.com/AmitNakash95/agentdeck`.
 
 | Criterion | Answer | Evidence |
 |---|---|---|
-| Project description | Met | README: "Why AgentDeck?" |
-| How to obtain, give feedback, contribute | Met | README (Quick start), `CONTRIBUTING.md`, issue templates in `.github/ISSUE_TEMPLATE/` |
+| Project description | Met | README: "Why you might want it" |
+| How to obtain, give feedback, contribute | Met | README (Get started), `CONTRIBUTING.md`, issue templates in `.github/ISSUE_TEMPLATE/` |
 | Contribution requirements | Met | `CONTRIBUTING.md`: "Before you open a pull request", pinned dependencies, a test with every bug fix |
 | FLOSS license | Met | MIT, `LICENSE` |
 | License in a standard location | Met | `LICENSE` at the repository root |
-| Documentation of basic functionality and interface | Met | README (Features, Quick start, Play as a team) |
-| External interface reference | Met | README (Connect remote agents over MCP, Under the hood), `docs/testing-and-fresh-install.md` |
+| Documentation of basic functionality and interface | Met | README (Get started, What you can do, Working with a team), `docs/features.md` |
+| External interface reference | Met | README (Connect remote agents over MCP, Under the hood), `docs/events.md`, `docs/hosting.md` |
 | Project site uses HTTPS | Met | The GitHub repository page |
 | Discussion mechanism | Met | GitHub Issues (searchable, URL-addressable, no proprietary client needed) |
 | Documentation in English | Met | All docs are English |
@@ -28,9 +28,9 @@ Base URL for links below: `https://github.com/AmitNakash95/agentdeck`.
 | Public version-controlled source | Met | `https://github.com/AmitNakash95/agentdeck` (git) |
 | Tracks interim versions | Met | Every change is a commit on a pull request |
 | Unique version numbering | Met | Semantic versions in `package.json`; a release workflow refuses a tag that does not match |
-| Git tag for each release | Met | Tags `v0.1.0-rc.N`, `v0.1.0` on the release commit |
+| Git tag for each release | Met | A `vX.Y.Z` tag on each release commit; the release workflow refuses one that is not on `main` |
 | Release notes | Met | `CHANGELOG.md` and the GitHub release page |
-| Release notes identify fixed vulnerabilities | N/A | No CVE-assigned vulnerability has been fixed yet; `SECURITY.md` says advisories are published and credited |
+| Release notes identify fixed vulnerabilities | Met | No fixed vulnerability has had a CVE. `CHANGELOG.md` says which releases fix weaknesses, and in which versions (0.18.0) |
 
 ## Reporting
 

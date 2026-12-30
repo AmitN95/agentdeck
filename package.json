@@ -18,6 +18,7 @@
     "e2e:queue": "node scripts/e2e-queue.mjs",
     "e2e:recovery": "node scripts/e2e-recovery.mjs",
     "e2e:profiles": "node scripts/e2e-profiles.mjs",
+    "test:release": "node --test scripts/release.test.mjs",
     "test:team": "node scripts/team-test/run.mjs",
     "test:team:d1": "node scripts/team-test/run.mjs d1",
     "simulate:team": "node scripts/simulate-team.mjs",
@@ -119,9 +120,20 @@
         "from": "server",
         "to": "kit/server",
         "filter": [
-          "**/*",
-          "!node_modules/**",
-          "!.env"
+          "*.mjs",
+          "*.d.mts",
+          "*.sh",
+          "schema.sql",
+          "migrations/**",
+          "web/**",
+          "package.json",
+          "package-lock.json",
+          "Dockerfile",
+          "docker-compose.yml",
+          ".dockerignore",
+          ".env.example",
+          ".gitignore",
+          ".npmrc"
         ]
       },
       {
