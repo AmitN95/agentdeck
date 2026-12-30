@@ -324,3 +324,44 @@ describe('several teams on one server', () => {
     expect((await s.add('platform')).status).toBe(200)
   })
 })
+
+describe('the owner’s switch for asking the team for help', () => {
+  it('is off until the owner turns it on, for every team', async () => {
+    const s = server()
+    await s.add('platform')
+    const features = async (place: string) => (await s.call(`${place}/v1/whoami`)).body.features as string[]
+    const tools = async (place: string) => {
+      const { body } = await s.call(`${place}/mcp`, OWNER, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      return (body.result.tools as { name: string }[]).map((t) => t.name)
+    }
+    for (const place of ['', '/t/platform']) {
+      expect(await features(place)).not.toContain('help')
+      expect(await tools(place)).not.toContain('ask_for_help')
+      const call = await s.call(`${place}/mcp`, OWNER, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_for_help', arguments: {} } })
+      expect(call.body.error.message).toContain('Unknown tool')
+      expect((await s.call(`${place}/v1/help`)).status).toBe(403)
+    }
+    expect((await s.call('/v1/server/settings', OWNER, { help: 'yes' })).status).toBe(400)
+    expect((await s.call('/v1/server/settings', OWNER, { help: true })).body.help).toBe(true)
+    for (const place of ['', '/t/platform']) {
+      expect(await features(place)).toContain('help')
+      expect(await tools(place)).toContain('ask_for_help')
+    }
+    expect((await s.call('/v1/server/settings', OWNER, { help: false })).body.help).toBe(false)
+    expect(await features('')).not.toContain('help')
+  })
+
+  it('has Claude Code ask the person before an agent takes a step of its own', async () => {
+    const s = server()
+    await s.call('/v1/server/settings', OWNER, { help: true })
+    const { body } = await s.call('/mcp', OWNER, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const marked = (body.result.tools as { name: string; _meta?: Record<string, unknown> }[]).filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
+    expect(marked.map((t) => t.name).sort()).toEqual(['choose_helper', 'help_task', 'offer_help'])
+  })
+
+  it('is the owner’s alone', async () => {
+    const s = server()
+    const admin = await s.member('', 'Ada', 'admin')
+    expect((await s.call('/v1/server/settings', admin.token, { help: true })).status).toBe(403)
+  })
+})

@@ -854,7 +854,7 @@ export class Team {
   }
 
   async helpUrl(): Promise<string> {
-    if (!this.backend.helpLink || !(await this.info())?.features?.includes('help')) throw new Error('Team help needs a team server that is up to date: re-run its setup or deploy script.')
+    if (!this.backend.helpLink || !(await this.info())?.features?.includes('help')) throw new Error('Team help needs a team server that is up to date, with help turned on by its owner.')
     return this.backend.helpLink()
   }
 

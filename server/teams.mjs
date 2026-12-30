@@ -49,7 +49,7 @@ export const serverRoutes = (server, body, HttpError) => {
       if (typeof closed !== 'boolean' || !(await server.close(String(slug), closed))) throw new HttpError(404, 'no such team')
       return server.describe()
     },
-    // { defaults, maximums }, each by name. null goes back to what the server has without it.
+    // { defaults, maximums }, each by name, and help: true or false. null goes back to what the server has without it.
     'POST /v1/server/settings': async (req, _url, who) => {
       ownerOnly(who)
       const given = await body(req)
@@ -62,12 +62,16 @@ export const serverRoutes = (server, body, HttpError) => {
           changes.push([`${kind}.${name}`, value])
         }
       }
+      if (given.help !== undefined) {
+        if (typeof given.help !== 'boolean') throw new HttpError(400, 'help is true or false')
+        changes.push(['help', given.help ? 'on' : 'off'])
+      }
       if (!changes.length) throw new HttpError(400, 'nothing to change')
       const now = await server.describe()
       const after = { defaults: { ...now.defaults }, maximums: { ...now.maximums } }
       for (const [key, value] of changes) {
         const [kind, name] = key.split('.')
-        after[kind][name] = value
+        if (name) after[kind][name] = value
       }
       for (const [name, standard] of Object.entries(after.defaults)) {
         if (standard && after.maximums[name] && standard > after.maximums[name]) throw new HttpError(400, `${LABELS[name]}: the standard cannot be above the maximum`)
@@ -88,10 +92,12 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
   const row = async (slug) => (await pool.query('select slug, name, closed from server_teams where slug = $1', [slug])).rows[0]
 
   async function settings() {
-    const set = { defaults: {}, maximums: {} }
+    // Asking the team for help stays off until the owner turns it on.
+    const set = { defaults: {}, maximums: {}, help: false }
     for (const { key, value } of (await pool.query('select key, value from server_settings')).rows) {
+      if (key === 'help') set.help = value === 'on'
       const [kind, name] = key.split('.')
-      if (set[kind]) set[kind][name] = Number(value)
+      if (set[kind] && name) set[kind][name] = Number(value)
     }
     return set
   }

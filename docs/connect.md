@@ -86,8 +86,9 @@ teams from there; removing one also ends their sign-ins in every team.
 ## Ask the team for help
 
 An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
-and reports back. Self-hosted team servers only, without the app or with it. Everything waits on a person, who answers on
-the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in their assistant's app:
+and reports back. Self-hosted team servers only, without the app or with it. It is off until the server's owner turns it
+on for every team: on the web page, under **Teams & server**, in **For every team**. Everything waits on a person, who
+answers on the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in their assistant's app:
 
 1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
    what it can do from the tools it has (`figma`, `aws`; names only), whether it is connected to the server or runs in a
@@ -135,6 +136,11 @@ computer could read the assistant's sign-in: it could answer for you.
 
 What to expect:
 
+- **Always your yes, auto mode too.** What leaves your computer (the request, the report) and the work you take on wait
+  for your approval on the server. In Claude Code, `offer_help`, `choose_helper` and `help_task` also show a permission
+  prompt on every call, in auto and bypass-permissions mode and despite allow rules; a `claude -p` or scheduled run is
+  refused. Other agents and apps may not do this. Once approved work has started, the session's own permission mode
+  decides about the tools it uses: a session opened by **Approve and start** asks in default mode.
 - **The server cannot reach into a session.** An agent hears of a request when it next checks in (`start_session`,
   `update_session`, `help_inbox`) or through [notifications](#notifications-in-claude-code), and a person when they open
   the page. A request expires after 72 hours; a report sent late stays readable for 72 hours more.

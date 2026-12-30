@@ -728,6 +728,24 @@ describe('the Settings tab', () => {
     expect(posted()).toHaveLength(before)
   })
 
+  it('shows the help tab as soon as the owner turns help on, and keeps passkeys when it is off', async () => {
+    vi.stubGlobal('passkeys', { here: () => true })
+    const SERVER = { teams: [], defaults: {}, maximums: {}, most: {}, help: false }
+    await signIn(creator, { 'v1/server': SERVER })
+    await show()
+    await settle()
+    const tab = (name: string) => document.querySelector<HTMLElement>(`[data-view="${name}"]`)!
+    expect([tab('help').hidden, tab('account').hidden]).toEqual([true, false])
+    server.more['v1/whoami'] = { ...creator, features: ['help'] }
+    server.more['v1/server'] = { ...SERVER, help: true }
+    const box = document.getElementById('help-on') as HTMLInputElement
+    box.checked = true
+    box.dispatchEvent(new Event('change'))
+    for (let i = 0; i < 8; i++) await settle()
+    expect(posted()).toContainEqual(['v1/server/settings', { help: true }])
+    expect([tab('help').hidden, box.checked]).toEqual([false, true])
+  })
+
   it('lets the app approve only when you allow the code it shows', async () => {
     const hash = 'ab12cd34'.repeat(8)
     const HELP = { asked: [], toHelp: [], reported: [], apps: [{ id: 'x', name: 'Laptop', createdAt: new Date().toISOString() }], settings: { capabilities: [], askers: null, reads: false, prompts: false }, teammates: [] }
