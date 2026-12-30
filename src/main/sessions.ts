@@ -344,9 +344,10 @@ export class SessionManager extends EventEmitter {
           const t = (s.timing ??= { working: 0, waiting: 0, waits: 0 })
           const spent = Math.max(0, Date.now() - s.statusSince)
           if (was === 'running') t.working += spent
-          if (was === 'waiting') t.waiting += spent
+          // Ready is not waiting for you: nothing was asked of it yet.
+          if (was === 'waiting' && !s.idle) t.waiting += spent
         }
-        if (was && s.status === 'waiting') (s.timing ??= { working: 0, waiting: 0, waits: 0 }).waits++
+        if (was && s.status === 'waiting' && !s.idle) (s.timing ??= { working: 0, waiting: 0, waits: 0 }).waits++
         if (this.lastStatus.has(s.id) || !s.statusSince) s.statusSince = Date.now()
         this.lastStatus.set(s.id, s.status)
       }
@@ -840,8 +841,10 @@ export class SessionManager extends EventEmitter {
       if (this.live.get(session.id)?.proc !== proc) return
       this.live.delete(session.id)
       session.status = 'exited'
-      session.exitCode = exitCode
       if (session.agent === 'atomic') this.releaseEngine()
+      // Quitting ended it: that is neither done nor an error.
+      if (this.disposed) return this.changed()
+      session.exitCode = exitCode
       const note = `\r\n\x1b[2m[process exited with code ${exitCode}]\x1b[0m\r\n`
       live.backlog += note
       this.emit('data', session.id, note)
