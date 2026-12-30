@@ -21,12 +21,15 @@ const RULES = [
 ]
 const POSTGRES_ONLY = /::|\$\d|\bnow\(|\bany\(|\bi?like\b|\binterval\b|\bjsonb?_(?!each)|\bunnest\b|\bgen_random|\bmake_|\bleft\(|\bgreatest\(|\bilike\b|'\{\}'|~/
 
+// Postgres cannot tell the type of such a parameter, and refuses the query; SQLite does not mind.
+const UNTYPED = /\$\d+\s+is\s+(?:not\s+)?null\b/i
+
 const translated = new Map()
 export function toSqlite(sql) {
   let out = translated.get(sql)
   if (out === undefined) {
     out = RULES.reduce((s, [from, to]) => s.replace(from, to), sql.trim())
-    const odd = POSTGRES_ONLY.exec(out)
+    const odd = UNTYPED.exec(sql) ?? POSTGRES_ONLY.exec(out)
     if (odd) throw new Error(`"${odd[0]}" is not something both databases do (server/d1.mjs): ${sql.slice(0, 120)}`)
     if (translated.size < 1000) translated.set(sql, out)
   }

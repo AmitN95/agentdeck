@@ -33,8 +33,8 @@ describe('session states', () => {
 
   it('words the notification by state', () => {
     const s = { id: 'a', title: 'Fix cart', repoKey: 'github.com/acme/shop', status: 'waiting' } as Session
-    expect(sessionNote({ ...s, attention: 'done' }, 'waiting').body).toMatch(/^Done/)
-    expect(sessionNote({ ...s, attention: 'input' }, 'waiting').body).toMatch(/^Needs you/)
+    expect(sessionNote({ ...s, attention: 'done' }, 'waiting')?.body).toMatch(/^Done/)
+    expect(sessionNote({ ...s, attention: 'input' }, 'waiting')?.body).toMatch(/^Needs you/)
   })
 })
 

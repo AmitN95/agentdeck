@@ -40,6 +40,9 @@ jobs:
       - name: Coverage (thresholds in vitest.config.mts)
         if: matrix.os == 'ubuntu-latest'
         run: npm run test:coverage
+      - name: Release files and deploy scripts
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run test:release
       - name: Build
         run: npm run build
       - name: Smoke test (real git worktrees and terminals)
@@ -91,7 +94,7 @@ jobs:
             terraform -chdir="$d" validate
           done
       - name: ShellCheck
-        run: shellcheck -x -P SCRIPTDIR server/setup.sh deploy/preflight.sh deploy/*/deploy.sh
+        run: shellcheck -x -P SCRIPTDIR server/*.sh deploy/preflight.sh deploy/*/deploy.sh
       - name: Server syntax
         run: for f in server/*.mjs; do node --check "$f"; done
       - name: Server image builds

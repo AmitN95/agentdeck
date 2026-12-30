@@ -1,0 +1,6 @@
+# Kept out of the image build, and out of what deploy/gcp uploads to Cloud Build: secrets and database backups.
+node_modules
+.env
+.env.*
+*.sql*
+!schema.sql

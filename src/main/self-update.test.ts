@@ -1,14 +1,16 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { APP_ID, downloadFile, pickFile, replaceableBundle, SWAP_SCRIPT, swapAfterQuit, unpackMac } from './self-update'
+import { APP_ID, downloadFile, pickFile, replaceableBundle, stillWhole, SWAP_SCRIPT, swapAfterQuit, unpackMac, updateNote } from './self-update'
 
 const temp = () => mkdtempSync(join(tmpdir(), 'agentdeck-su-'))
 const files = ['AgentDeck-mac-arm64.zip', 'AgentDeck-mac-x64.zip', 'AgentDeck-mac-arm64.dmg', 'AgentDeck-linux-amd64.deb'].map((url) => ({ url, sha512: 'x' }))
 const unix = process.platform !== 'win32'
+// How swapAfterQuit hands the script its paths.
+const paths = (pid: string, next: string, app: string, note: string, more: NodeJS.ProcessEnv) => ({ ...process.env, ADK_PID: pid, ADK_NEW: next, ADK_APP: app, ADK_NOTE: note, ...more })
 
 describe('choosing and fetching the file', () => {
   it('takes this chip’s zip or the deb, and never a path', () => {
@@ -37,6 +39,14 @@ describe('choosing and fetching the file', () => {
     expect(await unpackMac('/z.zip', exec(APP_ID))).toMatch(/AgentDeck\.app$/)
     await expect(unpackMac('/z.zip', exec('com.other'))).rejects.toThrow('not AgentDeck')
   })
+
+  it('leaves nothing behind when unpacking or a check fails', async () => {
+    const left = () => readdirSync(tmpdir()).filter((n) => n.startsWith('agentdeck-update-')).length
+    const before = left()
+    const failing = (tool: string) => vi.fn(async (cmd: string) => (cmd === tool ? Promise.reject(new Error(`${tool} failed`)) : { stdout: APP_ID, stderr: '' })) as never
+    for (const tool of ['ditto', 'codesign', 'plutil']) await expect(unpackMac('/z.zip', failing(tool))).rejects.toThrow(`${tool} failed`)
+    expect(left()).toBe(before)
+  })
 })
 
 describe.skipIf(!unix)('replacing the app', () => {
@@ -56,14 +66,32 @@ describe.skipIf(!unix)('replacing the app', () => {
   })
 
   it('swaps after the old process is gone, and keeps the old one if the new is missing', () => {
-    const run = (next: string, current: string) => spawnSync('/bin/sh', ['-c', SWAP_SCRIPT, 'x', '999999', next, current], { env: { ...process.env, OPEN: 'true' } })
+    const run = (next: string, current: string) => spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths('999999', next, current, '', { OPEN: 'true' }) })
     const current = app('AgentDeck.app', 'old')
     run(app('AgentDeck.app', 'new'), current)
     expect(readFileSync(join(current, 'Contents/MacOS/AgentDeck'), 'utf8')).toBe('new')
     run(join(temp(), 'missing.app'), current)
     expect(readFileSync(join(current, 'Contents/MacOS/AgentDeck'), 'utf8')).toBe('new')
     expect(existsSync(`${current}.previous`)).toBe(false)
+    // The person hears about it at the next start, once.
+    const note = join(temp(), 'update-failed')
+    const next = join(mkdtempSync(join(tmpdir(), 'agentdeck-update-')), 'AgentDeck.app')
+    mkdirSync(next)
+    const stuck = spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths(String(process.pid), next, current, note, { OPEN: 'true', TRIES: '1' }) })
+    expect(stuck.status).toBe(1)
+    expect(existsSync(next)).toBe(false)
+    expect(updateNote(note)).toContain('took too long to quit')
+    expect(updateNote(note)).toBeNull()
+    spawnSync('/bin/sh', ['-c', SWAP_SCRIPT], { env: paths('999999', join(temp(), 'missing.app'), current, note, { OPEN: 'true' }) })
+    expect(updateNote(note)).toContain('still have the old one')
     // Detached: it outlives the app that started it.
-    expect(() => swapAfterQuit('/nonexistent', '/nonexistent', 999999)).not.toThrow()
+    expect(() => swapAfterQuit('/nonexistent', '/nonexistent', '', 999999)).not.toThrow()
   })
+})
+
+it('looks at an unpacked update again before it is used', async () => {
+  const seen: string[][] = []
+  expect(await stillWhole('/x.app', (async (...a: [string, string[]]) => (seen.push([a[0], ...a[1]]), {})) as never)).toBe(true)
+  expect(seen).toEqual([['codesign', '--verify', '--deep', '--strict', '/x.app']])
+  expect(await stillWhole('/x.app', (async () => Promise.reject(new Error('a sealed resource is missing'))) as never)).toBe(false)
 })

@@ -2,7 +2,8 @@ import { useState } from 'react'
 
 /** Text to paste elsewhere, with a button that copies it. */
 export function Copy({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false)
+  // The text that was copied: a new one in its place is not copied yet.
+  const [copied, setCopied] = useState('')
   return (
     <div className="copy">
       <code>{text}</code>
@@ -10,11 +11,11 @@ export function Copy({ text }: { text: string }) {
         type="button"
         onClick={() => {
           void window.api.copy(text)
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1500)
+          setCopied(text)
+          setTimeout(() => setCopied(''), 1500)
         }}
       >
-        {copied ? 'Copied' : 'Copy'}
+        {copied && copied === text ? 'Copied' : 'Copy'}
       </button>
     </div>
   )

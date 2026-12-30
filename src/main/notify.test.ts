@@ -34,7 +34,18 @@ const teamOf = (s: Session) => s.teamId ?? 'personal'
 describe('sessionNote', () => {
   it('opens the session on click', () => {
     expect(sessionNote(session(), 'waiting')).toMatchObject({ kind: 'waiting', body: 'Needs you · shop', command: { type: 'open-session', id: 's1' } })
-    expect(sessionNote(session(), 'exited').kind).toBe('done')
+    expect(sessionNote(session(), 'exited')?.kind).toBe('done')
+  })
+
+  it('does not call a failed session finished', () => {
+    expect(sessionNote(session({ exitCode: 1 }), 'exited')).toMatchObject({ kind: 'failed', body: 'Stopped with an error (code 1) · shop. Its terminal says why.' })
+    expect(sessionNote(session({ exitCode: 0 }), 'exited')).toMatchObject({ kind: 'done' })
+  })
+
+  it('says nothing about a session nobody has asked anything', () => {
+    expect(sessionNote(session({ attention: 'done', idle: true }), 'waiting')).toBeNull()
+    expect(sessionNote(session({ attention: 'done' }), 'waiting')?.body).toContain('Done')
+    expect(sessionNote(session({ attention: 'input', idle: true }), 'waiting')?.body).toContain('Needs you')
   })
 })
 
@@ -45,6 +56,14 @@ describe('TeamWatch', () => {
     expect(w.diff([session()], [peer()], [lesson()], me, teamOf)).toEqual([])
     const notes = w.diff([session()], [peer(), peer({ id: 'p2', user: 'Nightly CI', machine: 'remote · claude-code' })], [lesson(), lesson({ id: 'l2' })], me, teamOf)
     expect(notes.map((n) => n.title)).toEqual(['Nightly CI (remote agent) started on shop', 'New lesson on shop'])
+  })
+
+  it('says nothing about who was there already when the app opened offline', () => {
+    const w = new TeamWatch()
+    expect(w.diff([session()], [], [], me, teamOf, ['t1'])).toEqual([])
+    expect(w.diff([session()], [], [], me, teamOf, ['t1'])).toEqual([])
+    expect(w.diff([session()], [peer()], [], me, teamOf)).toEqual([])
+    expect(w.diff([session()], [peer(), peer({ id: 'p2' })], [], me, teamOf)).toHaveLength(1)
   })
 
   it('ignores other projects, other teams, ended sessions and your own lessons', () => {

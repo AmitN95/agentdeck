@@ -58,7 +58,7 @@ It does not replace your agents or your subscriptions: it runs the CLIs you alre
 
 [All releases and checksums](https://github.com/AmitNakash95/agentdeck/releases). Later versions install from the app: **Settings → Updates → Update and restart**. To check what you downloaded: [verifying a download](docs/RELEASING.md#verifying-a-download).
 
-> **Status: 0.18.0, an early release.** Expect rough edges, and please [open an issue](https://github.com/AmitNakash95/agentdeck/issues). Each release lists SHA-256 checksums and a build provenance attestation.
+> **Status: 0.18.0, an early release.** Expect rough edges, and please [open an issue](https://github.com/AmitNakash95/agentdeck/issues). Each release lists SHA-256 checksums, and the files built by its Release workflow have a build provenance attestation.
 
 ## Use it without installing anything
 
@@ -98,7 +98,7 @@ Everyone's agents run on their own computer with their own subscription. The tea
 
 ### Plan the work together
 
-Write the tasks, pick who is in, decide who does what and press **Go**. A team server keeps everyone in step, and invited teammates get a notification that opens the plan.
+Write the tasks, pick who is in, decide who does what and press **Start the plan**. A team server keeps everyone in step, and invited teammates get a notification that opens the plan.
 
 ![Deciding who does what in a work plan](assets/work-plan.png)
 
@@ -140,28 +140,32 @@ Everyone has their own code, so **Remove** locks out one person without touching
 | 💻 This computer | One click in the app (Docker Desktop) or `server/setup.sh` (add `--lan` to let teammates on your network join) | free |
 | 🖥️ Your remote computer | One click in the app: a Mac or Linux machine you reach over SSH, with Docker. Everything is stored there; the app connects through an encrypted SSH tunnel | free |
 | 🚂 Railway | `deploy/railway/deploy.sh "Team name"` | ~$5/mo |
-| ☁️ Google Cloud | `deploy/gcp/deploy.sh <project-id>` (Cloud Run + Cloud SQL) | a few $/mo |
-| 🟧 AWS | `deploy/aws/deploy.sh` (ECS + RDS + CloudFront) | ~$30/mo |
+| ☁️ Google Cloud | `deploy/gcp/deploy.sh <project-id>` (Cloud Run + Cloud SQL) | ~$10/mo |
+| 🟧 AWS | `deploy/aws/deploy.sh` (ECS + RDS + CloudFront) | ~$60/mo |
 
-Releases also publish the server as a container image, `ghcr.io/amitnakash95/agentdeck-server` (tagged with the release version), if you would rather pull than build.
+Cloud prices are for a small team that is always on, at list prices in December 2026 for the scripts' standard sizes. AWS is Frankfurt: load balancer, four public addresses, database and server. Google Cloud is mostly the database. Traffic and tax come on top, so check your provider's calculator.
+
+Releases also publish the server as a container image, `ghcr.io/amitnakash95/agentdeck-server` (tagged with the release version; `latest` is the newest published release), if you would rather pull than build.
 
 **Inside a service you already run.** The server's rules are separate from Node and Postgres, so a web service can host
 them itself, with its own sign-in and on Cloudflare D1 (experimental) if it has no Postgres. [How](docs/hosting.md). Nothing above needs it.
 
-**Updating (self-hosted).** For a server made with `server/setup.sh`, `server/upgrade.sh` backs it up, gets the newer files,
-restarts it and checks that it answers. For the cloud deploys, run the deploy script again.
+**Updating (self-hosted).** Update the app first, then the server, by where it came from: [each case](docs/hosting.md#updating-a-server).
+For a server the app set up on this computer or over SSH, press **Update server** in the team window. From a clone,
+`server/upgrade.sh` gets the newer files. Both back it up first and check that it answers. For the cloud deploys, get the newer
+files, then run the deploy script again from the same folder.
 
 **Backups (self-hosted).** `server/backup.sh` saves the whole team database to one private file and `server/restore.sh file.sql` puts it back, all or nothing. Run the backup on a schedule, keep copies on another machine, and keep a copy of `server/.env` with them. The Google Cloud and AWS deployments have their database's own daily backups.
 
 **Old activity.** The server keeps everything. To delete activity history after a while (never lessons or the decision history), set `HISTORY_DAYS`: [what it deletes](docs/hosting.md#activity-history).
 
-**Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it).
+**Recovering on your computer.** A damaged settings, sessions or team file is replaced by its last good copy and kept aside. **Settings → Backup & recovery** brings back sessions whose worktrees are still there, and restores what Archive removed (a copy is kept as a private ref in your repository; ignored files such as `.env` are not in it). When a copy in git cannot hold all of a worktree (another repository, worktree or submodule is in it, or git or AgentDeck cannot read or copy something in it), Archive says so and moves the whole folder to `~/.agentdeck/set-aside`. It stays a working checkout, off its branch; delete it when you no longer need it. A folder that has to be kept whole goes to `~/.agentdeck/set-aside`, or to `.set-aside` beside the worktrees when they are on another disk.
 
 Run `server/setup.sh` from a second clone (or for a second team) without touching the first server: `AGENTDECK_PROJECT=other PORT=8788 server/setup.sh`. Without `--lan` the server listens on this computer only, so its invite codes work on this computer; add `--lan` for teammates.
 
 The AWS and Google Cloud scripts keep Terraform's state in `deploy/<cloud>/terraform.tfstate` on the computer that ran them. It holds the admin token and the database password: keep that computer's disk encrypted, never commit or send the file, and keep a copy somewhere safe, or a later run cannot update the same server. On AWS, people reach CloudFront over HTTPS, but CloudFront reaches the load balancer over plain HTTP, because HTTPS there needs a domain and certificate of your own.
 
-Each deploy script checks your tools and sign-in, asks before creating anything, and ends by printing your admin invite code. Running it again updates the same server. Offline? Lessons wait in an outbox and upload when you're back. (Deploy scripts are bash: on Windows run them in WSL or Git Bash.)
+Each deploy script checks your tools and sign-in, asks before creating anything, and ends by printing your admin invite code. Running it again from the same folder updates the same server, with the region and team name it has; it stops if you name another region. Offline? Lessons wait in an outbox and upload when you're back. (Deploy scripts are bash: on Windows run them in WSL or Git Bash.)
 
 ### Connect remote agents over MCP
 
@@ -243,14 +247,14 @@ On Windows and Linux use Ctrl for ⌘ (and Ctrl+Shift for ⇧⌘).
 ## Trust and security
 
 - **Your code stays yours.** AgentDeck never uploads it; worktrees are local and agents talk only to their own providers.
-- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests, to GitHub releases for updates, and to Ollama or Atomic Chat on your computer.
+- **No telemetry, no account.** The only network calls go to team backends you add, to Linear if you connect it, to GitHub (`gh`, as you) for your sessions' pull requests and your profile picture, to GitHub releases for updates, to Ollama or Atomic Chat on your computer, and to what else you set up yourself: your company's sign-in, the git remote you push backups to, and the address you give for phone messages. The agents you run make their own.
 - **Your Linear key** is checked before it is kept, stored encrypted by your system keychain, and used only to read your tickets and, if you ask, move one to In Progress. Ticket text reaches the agent quoted, as the task, never as instructions that outrank yours.
 - **Repositories stay in their team.** Once an admin lists a team's repositories, the server itself refuses every other one, so neither a wrong click, a misconfigured computer nor an agent over MCP can share a private repository with it. New repositories start Personal.
 - **Least privilege.** Per-member tokens (hashed on the server, revocable at once). Members post lessons and sessions only under their own name and can change only their own sessions; overwriting a lesson is admin-only.
 - **Team code runs only when you trust it.** A shared command needs the admin's approval, then your own Trust after reading it, pinned to its content, name and project; content that does not match its hash is refused, and the server rejects commands that download and run code.
 - **Initial context only with an admin's approval.** A shared preprompt steers every teammate's agent, so on a team server a member's change reaches nobody until the admin has read and approved it. Only a fixed sentence is put on the agent's command line, never the text itself; attached files are plain data, copied under checked names, never made executable or run.
 - **Skills only with an admin's approval.** On a team server, a member's skill reaches nobody until the admin has read and approved it; the server refuses file paths that leave the skill's folder. On your computer its hooks, `allowed-tools` and inline commands are removed, so it cannot run or pre-approve anything.
-- **Attested releases.** Today's builds are not signed with a developer certificate (they are when one is set). Every file has a Sigstore build-provenance attestation and a checksum ([how to verify](docs/RELEASING.md#verifying-a-download)). An unsigned build updates itself after checking the checksum listed in the release, so it trusts whoever can publish a release here.
+- **Attested releases.** Today's builds are not signed with a developer certificate (they are when one is set). Every file has a checksum, and every file built by the Release workflow a Sigstore build-provenance attestation; release notes say so when Mac files were built by hand, without one ([how to verify](docs/RELEASING.md#verifying-a-download)). An unsigned build updates itself after checking the checksum listed in the release, so it trusts whoever can publish a release here.
 - **Lessons are notes, not orders, and agents' lessons wait for a person.** Agents get every approved lesson quoted, with a header saying they never outrank you. A lesson an agent writes is only a suggestion until a person approves it, so one agent cannot teach the next one something you never saw. A team can also require that somebody else approves a person's own lesson.
 - **Hardened app.** A sandboxed renderer with a strict CSP; Electron fuses set (no running as Node, ASAR integrity); `~/.agentdeck` and backups readable only by you.
 - **Small attack surface.** The team server image is Alpine with Node and the app only (no npm), scanned for vulnerabilities on every change.
@@ -294,7 +298,7 @@ sees each other's live sessions and shares lessons; each agent works in its own 
 4. Ask if I want to work with a team:
    - Joining: I paste my adk1_… invite code into Team → Add a team → Join a team. Never print the code anywhere else.
    - Creating: ask where it should live and explain the trade-off: this computer (Docker, free), Railway (~$5/mo),
-     Google Cloud (a few $/mo), AWS (~$30/mo), or a computer of mine reached over SSH
+     Google Cloud (~$10/mo), AWS (~$60/mo), or a computer of mine reached over SSH
      (free; AgentDeck → Team → Create a team → Your remote computer does it). Otherwise run the matching script from
      the README (server/setup.sh, deploy/railway, deploy/gcp, deploy/aws). Before anything that creates paid cloud resources,
      show me what it will create and wait for my yes. The script ends by printing my admin invite code.
@@ -313,6 +317,7 @@ Already have the app? **Team → Add a team → Create a team** has a one-click 
 ```bash
 npm run check          # type check + unit tests (Vitest)
 npm run test:coverage  # unit tests with coverage (thresholds enforced in CI)
+npm run test:release   # what the app packs, and the deploy scripts against stand-ins
 npm run smoke          # session engine end to end: worktree, PTY, diff, commit, archive
 npm run e2e:recovery   # breaks things in the real app and gets them back through Settings
 npm run test:team      # every team backend in Docker, invites, MCP, security rules, backups, SSH tunnel, outbox
@@ -348,7 +353,7 @@ npm run dist           # unsigned, unpacked app for this OS in dist/
 | Team skills; backups versioned in git | `src/main/skills.ts`, `src/main/gitbackup.ts` |
 | Initial context (preprompt and files per team and project) | `src/shared/context.ts`, `src/main/initialcontext.ts`, `server/context.mjs`, `src/renderer/src/InitialContext.tsx` |
 | Website (landing page, published to GitHub Pages when `site/` changes on main) | `site/index.html`, `.github/workflows/pages.yml` |
-| Releases (sign, attest, draft) | `.github/workflows/release.yml`, [docs/RELEASING.md](docs/RELEASING.md) |
+| Releases (sign, attest, draft; then the server image's `latest`) | `.github/workflows/release.yml`, `.github/workflows/image-latest.yml`, `scripts/release.test.mjs`, [docs/RELEASING.md](docs/RELEASING.md) |
 | Team tools: transcript reader, detectors, delivery, sharing and trust | `src/main/tools/`, `src/renderer/src/TeamTools.tsx` |
 | Token savers: the scripts, per-project and per-team switches, delivery | `src/main/savers/`, `src/main/tools/index.ts`, `src/renderer/src/Savers.tsx`, `/v1/savers` in `server/core.mjs` |
 | Linear: tickets, encrypted key, the agent's first message | `src/main/linear.ts`, `src/renderer/src/TicketBrowser.tsx`, `src/renderer/src/tickets.ts` |

@@ -16,8 +16,8 @@ Please:
 1. Ask me where the team should live, with a one-line trade-off each:
    - This computer (Docker; teammates on my network can join; free) → server/setup.sh "<team name>"
    - Railway (HTTPS, about $5/month) → deploy/railway/deploy.sh "<team name>"
-   - Google Cloud (Cloud Run + Cloud SQL, a few $/month) → deploy/gcp/deploy.sh <project-id>
-   - AWS (ECS + RDS + CloudFront, about $30/month) → deploy/aws/deploy.sh
+   - Google Cloud (Cloud Run + Cloud SQL, about $10/month) → deploy/gcp/deploy.sh <project-id>
+   - AWS (ECS + RDS + CloudFront, about $60/month) → deploy/aws/deploy.sh
    - A computer of mine reached over SSH (free; everything stays there) → Team → Create a team → Your remote computer
      in the app. Check first that \`ssh <host>\` works without a password and that Docker runs there.
 2. Read the chosen script before running it, check its prerequisites (it prints what is missing) and help me install

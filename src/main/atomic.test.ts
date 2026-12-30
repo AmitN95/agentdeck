@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { atomicDown, atomicModels, atomicServer, AtomicChoices, atomicChats, atomicConversation, atomicDataDir, atomicPresence, AtomicThreads, LIVE_MS, type AtomicProject } from './atomic'
+import { atomicDown, atomicModels, atomicServer, AtomicChoices, atomicChats, atomicConversation, atomicDataDir, atomicPresence, atomicProject, AtomicThreads, LIVE_MS, type AtomicProject } from './atomic'
 
 let dir: string
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'atomic-'))))
@@ -120,4 +120,14 @@ describe('Atomic Chat conversations', () => {
     expect(atomicDataDir({}, 'darwin', dir)).toBe(chosen)
     expect(atomicDataDir({ AGENTDECK_ATOMIC_DIR: '/x' }, 'darwin', dir)).toBe('/x')
   })
+})
+
+it('a conversation in a repository inside another one belongs to the inner one', () => {
+  const p = (path: string): AtomicProject => ({ path, worktrees: join(dir, 'trees', path) }) as AtomicProject
+  const outer = p(join(dir, 'mono'))
+  const inner = p(join(dir, 'mono', 'packages', 'shop'))
+  const thread = { id: 't', cwd: join(dir, 'mono', 'packages', 'shop', 'src') } as Parameters<typeof atomicProject>[0]
+  expect(atomicProject(thread, [outer, inner], {})).toEqual({ project: inner, auto: true, ignored: false })
+  // Your own choice wins over the folder.
+  expect(atomicProject(thread, [outer, inner], { t: outer.path })).toEqual({ project: outer, auto: false, ignored: false })
 })

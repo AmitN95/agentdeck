@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { holderOf } from '../shared/sharedqueue'
 import { BOARD_FILE } from './orchestrator'
+import { readSaved, writeWhole } from './safe-write'
 import { cleanSupervisor, type Supervisor } from './supervisor'
 import type { Consent, Person, QueueReply, SharedQueue, SharedQueueDraft, SharedTask, SupervisorConfig, TeamQueues } from '../shared/sharedqueue'
 import { MODEL_NAME, type AgentId, type QueueTask } from '../shared/types'
@@ -85,15 +86,11 @@ export class SharedQueues {
   ) {}
 
   private read(): Record<string, Entry> {
-    try {
-      return JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, Entry>
-    } catch {
-      return {}
-    }
+    return Object.fromEntries(Object.entries(readSaved<Record<string, Entry>>(this.file, {})).filter(([, e]) => typeof e?.hash === 'string' && Array.isArray(e.taken)))
   }
 
   private write(entries: Record<string, Entry>): void {
-    writeFileSync(this.file, JSON.stringify(entries), { mode: 0o600 })
+    writeWhole(this.file, JSON.stringify(entries), 0o600)
   }
 
   private put(key: string, entry: Entry | null): void {
@@ -221,6 +218,11 @@ export class SharedQueues {
   private async syncOne(team: QueueTeam, me: string, key: string, q: SharedQueue | undefined): Promise<void> {
     const entry = this.read()[key]
     if (!entry) return
+    /** You may answer while this waits for the server: what you said last counts, and only then is anything written or started. */
+    const same = () => {
+      const now = this.read()[key]
+      return !!now && now.hash === entry.hash && now.folder === entry.folder && !!now.claim === !!entry.claim
+    }
     const queueId = key.slice(team.id.length + 1)
     const local = () => this.deps.tasks().filter((t) => t.shared?.queueId === queueId && t.shared.teamId === team.id)
     const valid = !!q && q.started && !!entry.hash && entry.hash === hashFor(q, me, !!entry.claim) && existsSync(entry.folder)
@@ -231,7 +233,7 @@ export class SharedQueues {
       const dropped = new Set(waiting.map((t) => t.shared!.taskId))
       entry.taken = entry.taken.filter((h) => !dropped.has(h.split(':')[0]))
       this.put(key, q ? entry : null)
-    } else if ((await this.deps.repoKey(entry.folder)) === q.repo) {
+    } else if ((await this.deps.repoKey(entry.folder)) === q.repo && same()) {
       const isNew = (t: SharedTask) => runnable(t) && !entry.taken.includes(`${t.id}:${sha(content(t))}`)
       // A claimed task counts only if you let your agents claim: the approval then covers its text. A server's word that
       // you claimed something is not enough.
@@ -241,6 +243,7 @@ export class SharedQueues {
       if (entry.claim && !busy) {
         for (const t of unassigned(q).filter((x) => !q.claims?.[x.id] && isNew(x))) {
           if (!(await team.api.claimTask(q.id, t.id).catch(() => false))) continue
+          if (!same()) return
           q.claims = { ...q.claims, [t.id]: me }
           fresh.push(t)
           break
@@ -249,7 +252,7 @@ export class SharedQueues {
       if (fresh.length) {
         // Marked before adding: a crash loses a task rather than running it twice.
         entry.taken.push(...fresh.map((t) => `${t.id}:${sha(content(t))}`))
-        this.put(key, entry)
+        this.put(key, { ...this.read()[key], taken: entry.taken })
         this.deps.add(
           fresh.map((t) => ({
             repo: entry.folder,
@@ -265,6 +268,7 @@ export class SharedQueues {
       }
     }
     if (q && entry.hash) await this.postBoard(q, me, local())
+    if (!same()) return
     // Only what teammates reported for the tasks as they are.
     if (q && entry.hash && entry.supervisor) this.deps.supervisor?.check(key, entry.supervisor, { ...q, replies: q.replies.filter((r) => r.answer === 'declined' || current(q, r.member, r.hash)) }, me, local(), this.people)
     // Reported only while your approval is for the tasks as they are.
@@ -273,7 +277,7 @@ export class SharedQueues {
     const reports = q.share && entry.send ? Object.fromEntries(local().filter((t) => t.report).map((t) => [t.shared!.taskId, t.report!])) : {}
     if (q.share && entry.receive) await this.handOver(q, me, local())
     const mark = JSON.stringify([statuses, reports])
-    if (mark === '[{},{}]' || this.sent.get(key) === mark) return
+    if (mark === '[{},{}]' || this.sent.get(key) === mark || !same()) return
     await team.api.replyQueue(q.id, 'approved', entry.hash, statuses, reports).then(() => this.sent.set(key, mark), () => undefined)
   }
 

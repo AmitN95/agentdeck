@@ -25,6 +25,14 @@ updates:
       # The server runs on Node LTS (even majors); odd majors such as 25 are short-lived. Move LTS lines by hand.
       - dependency-name: node
         update-types: [version-update:semver-major]
+  - package-ecosystem: docker-compose
+    directory: /server
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 } # let new releases settle (and bad ones get pulled) before adopting them
+    ignore:
+      # A new Postgres major cannot read an older one's data folder: that move needs a dump and restore, by hand.
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
   - package-ecosystem: terraform
     directories: [/deploy/gcp, /deploy/aws]
     schedule: { interval: weekly }

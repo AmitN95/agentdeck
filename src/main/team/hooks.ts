@@ -1,8 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { AgentId } from '../../shared/types'
-import { writeWhole } from '../safe-write'
 import { isWindows, quoteArg } from '../platform'
 
 /**
@@ -105,7 +104,10 @@ export function editHooks(file: string, add?: Groups): boolean {
   // Your file, not ours: a link (dotfiles) is written through, and who may read it stays as it was. It can hold keys.
   const target = had ? realpathSync(file) : file
   const mode = had ? statSync(target).mode & 0o777 : undefined
-  writeWhole(target, `${JSON.stringify(cfg, null, 2)}\n`, mode)
+  // Not writeWhole: its copy is `<file>.bak`, which here may be one you made.
+  const tmp = `${target}.agentdeck.tmp`
+  writeFileSync(tmp, `${JSON.stringify(cfg, null, 2)}\n`, mode === undefined ? {} : { mode })
+  renameSync(tmp, target)
   if (mode !== undefined) chmodSync(target, mode)
   return true
 }

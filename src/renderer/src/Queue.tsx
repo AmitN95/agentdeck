@@ -6,6 +6,7 @@ import { sessionState, STATE_LABEL, type Project, type QueueState, type Session,
 import { ConfirmDialog } from './Confirm'
 import { AddTasks, type Prefill } from './AddTasks'
 import { useClosing } from './useClosing'
+import { cleanError } from './errors'
 import { Icon } from './Icon'
 import { SharedQueues, waitingForYou } from './SharedQueues'
 import { shortTitle, Swarm } from './Swarm'
@@ -54,11 +55,12 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [deleting, setDeleting] = useState<{ name: string; ids: string[] } | null>(null)
   const toggle = (key: string) => setExpanded((was) => new Set(was.has(key) ? [...was].filter((k) => k !== key) : [...was, key]))
-  const load = () => void window.api.queue().then(setQueue)
-  const loadSwarms = () => void window.api.swarms?.().then((v) => setSwarms(v ?? []))
-  const loadSettings = () => void window.api.settings().then((r) => setSettings(r.settings))
-  const loadProjects = () => void window.api.projects().then((p) => setProjects(p ?? []))
-  const loadShared = () => void window.api.sharedQueues().then((t) => setTeams(t ?? []))
+  const [problem, setProblem] = useState('')
+  const load = () => void window.api.queue().then(setQueue, () => {})
+  const loadSwarms = () => void window.api.swarms?.().then((v) => setSwarms(v ?? []), () => {})
+  const loadSettings = () => void window.api.settings().then((r) => setSettings(r.settings), () => {})
+  const loadProjects = () => void window.api.projects().then((p) => setProjects(p ?? []), () => {})
+  const loadShared = () => void window.api.sharedQueues().then((t) => setTeams(t ?? []), () => {})
   useEffect(() => {
     load()
     loadSwarms()
@@ -93,7 +95,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
     document.addEventListener('pointerdown', away)
     return () => document.removeEventListener('pointerdown', away)
   }, [compact, shown])
-  const then = (p: Promise<unknown>) => void p.then(load)
+  const then = (p: Promise<unknown>) => (setProblem(''), void p.catch((e) => setProblem(cleanError(e))).then(load))
   const open = (next: NonNullable<typeof adding>) => (loadSettings(), loadShared(), setAdding(next))
   const invited = waitingForYou(teams)
   const hasShared = teams.some((t) => t.queues.length)
@@ -122,9 +124,9 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
       <div className="queue-row">
         <QueueDot task={t} session={sessions.find((s) => s.id === t.sessionId)} />
         {t.sessionId && sessions.some((s) => s.id === t.sessionId) ? (
-          <button className="queue-title" title={t.title} onClick={() => go(t.sessionId!)}>{t.title}</button>
+          <button className="queue-title" dir="auto" title={t.title} onClick={() => go(t.sessionId!)}>{t.title}</button>
         ) : (
-          <span className="queue-title" title={t.title}>{t.title}</span>
+          <span className="queue-title" dir="auto" title={t.title}>{t.title}</span>
         )}
         {where && <span className="queue-meta queue-where" title={where}>{where}</span>}
         {t.status === 'failed' && <button className="queue-act" onClick={() => then(window.api.queueApprove(t.id))}>Retry</button>}
@@ -133,11 +135,11 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
             <Icon name="check" size={12} />
           </button>
         )}
-        <button className={t.status === 'proposed' ? 'queue-icon danger' : 'queue-remove'} aria-label={`${t.status === 'proposed' ? 'Reject' : 'Remove'} ${t.title}`} title={t.status === 'proposed' ? 'Reject: take it off the queue' : 'Take it off the queue'} onClick={() => then(window.api.queueRemove(t.id))}>
+        <button className={t.status === 'proposed' ? 'queue-icon danger' : 'queue-remove'} aria-label={`${t.status === 'proposed' ? 'Reject' : 'Remove'} ${t.title}`} title={t.status === 'proposed' ? 'Reject: take it off the queue' : 'Take it off the queue'} onClick={() => (t.status === 'queued' ? setDeleting({ name: shortTitle(t.title), ids: [t.id] }) : then(window.api.queueRemove(t.id)))}>
           <Icon name="close" size={11} />
         </button>
       </div>
-      {t.status === 'proposed' && <pre className={expanded.has(t.id) ? '' : 'clamp'} title="Click to read all of it" onClick={() => toggle(t.id)}>{t.prompt}</pre>}
+      {t.status === 'proposed' && <pre className={expanded.has(t.id) ? '' : 'clamp'} dir="auto" title="Click to read all of it" onClick={() => toggle(t.id)}>{t.prompt}</pre>}
       {t.error && <p className="warn">{t.error}</p>}
     </li>
   )
@@ -200,6 +202,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
   )
   const body = (
     <>
+      {problem && <p className="warn" role="alert">{problem}</p>}
       {overBudget && <p className="warn">Token limit reached. Resume to count again from zero.</p>}
       {queue.paused && !overBudget && <p className="queue-meta">Paused</p>}
       {!queue.tasks.length && !hasShared && (
@@ -225,7 +228,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
                 <li className="swarm-group" key={g.leadId}>
                   <div className="queue-row">
                     <button className="queue-chev" aria-expanded={isOpen} aria-label={`Workers of ${shortTitle(g.title)}`} onClick={() => toggle(g.leadId)}>›</button>
-                    <button className="queue-title" title={g.title} onClick={() => go(g.leadId)}>{shortTitle(g.title)}</button>
+                    <button className="queue-title" dir="auto" title={g.title} onClick={() => go(g.leadId)}>{shortTitle(g.title)}</button>
                     {g.view && <button className="queue-act" onClick={() => setViewing(g.leadId)}>Open swarm</button>}
                     {controlsFor(shortTitle(g.title), g.tasks, g.leadId)}
                   </div>
@@ -256,7 +259,7 @@ export function Queue({ sessions, onOpen, compact, prefill, onPrefilled, openPla
                 <li className="swarm-group" key={b.key}>
                   <div className="queue-row">
                     <button className="queue-chev" aria-expanded={isOpen} aria-label={`Tasks of ${name}`} onClick={() => toggle(b.key)}>›</button>
-                    <button className="queue-title" title={b.tasks.map((t) => t.title).join('\n')} onClick={() => toggle(b.key)}>{name}</button>
+                    <button className="queue-title" dir="auto" title={b.tasks.map((t) => t.title).join('\n')} onClick={() => toggle(b.key)}>{name}</button>
                     {controlsFor(name, b.tasks)}
                   </div>
                   <p className="swarm-sub queue-meta">

@@ -160,6 +160,35 @@ describe('Team: reviewing', () => {
     expect((await team.decisions(repo)).map((d) => d.kind)).toEqual(['suggested', 'approved'])
   })
 
+  it('approves only the text that was read', async () => {
+    const { team } = fresh()
+    const r = await team.suggestLesson(input('Agent note'))
+    if (!('learning' in r)) throw new Error('expected a suggestion')
+    for (const text of [undefined, 'mine']) await expect(team.decide(repo, r.learning.id, 'approve', text, undefined, 'An older note')).rejects.toThrow('changed after you opened it')
+    expect((await team.learnings(repo))[0]).toMatchObject({ text: 'Agent note', status: 'suggested' })
+    // Changed between the look here and the server's own: its answer reads the same.
+    const inner = team.backend
+    const late = vi.fn(async (..._a: unknown[]) => Promise.reject(Object.assign(new Error('this lesson was changed after you opened it: read it again'), { status: 409 })))
+    team.backend = { kind: 'local', listLearnings: (x: string) => inner.listLearnings(x), decideLearning: late } as unknown as TeamBackend
+    await expect(team.decide(repo, r.learning.id, 'approve', undefined, undefined, 'Agent note')).rejects.toThrow('This lesson was changed after you opened it. Read it again.')
+    expect(late.mock.calls[0][4]).toBe('Agent note')
+    team.backend = inner
+    await team.decide(repo, r.learning.id, 'approve', undefined, undefined, 'Agent note')
+    expect((await team.learnings(repo))[0].status).toBeUndefined()
+  })
+
+  it('approves only the details that were read', async () => {
+    const { team } = fresh()
+    const r = await team.suggestLesson(input('Agent note'))
+    if (!('learning' in r)) throw new Error('expected a suggestion')
+    const id = r.learning.id
+    await team.decide(repo, id, 'approve', undefined, { title: 'Theirs' }, 'Agent note', {})
+    await expect(team.decide(repo, id, 'approve', undefined, { title: 'Mine' }, 'Agent note', {})).rejects.toThrow('changed after you opened it')
+    expect((await team.learnings(repo))[0].title).toBe('Theirs')
+    await team.decide(repo, id, 'approve', undefined, { title: 'Mine' }, 'Agent note', { title: 'Theirs' })
+    expect((await team.learnings(repo))[0].title).toBe('Mine')
+  })
+
   it('edits then approves, keeping the text before', async () => {
     const { team } = fresh()
     const r = await team.suggestLesson(input('Agent wrote this'))

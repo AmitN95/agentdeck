@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: the server is plain JavaScript
+import { openD1 } from '../../../scripts/team-test/d1.mjs'
+// @ts-expect-error: the server is plain JavaScript
+import { d1 } from '../../../server/d1.mjs'
+// @ts-expect-error: the server is plain JavaScript
 import { digestText, sendDigest, slackSettings } from '../../../server/slack.mjs'
 
 const quiet = { teamName: 'Acme', events: [], waiting: [], lessons: 0 }
@@ -75,4 +79,19 @@ describe('Slack digest', () => {
     expect(() => slackSettings({ SLACK_WEBHOOK_URL: 'http://x' })).toThrow('https://')
     expect(() => slackSettings({ SLACK_WEBHOOK_URL: 'https://x', SLACK_DIGEST_HOUR: '24' })).toThrow('0 to 23')
   })
+})
+
+it('reads the newest events of a day with more than it can take, oldest first', async () => {
+  const store = d1(openD1())
+  for (const [type, ticket] of [['session.started', 'ENG-1'], ['pr.updated', 'ENG-2'], ['pr.updated', 'ENG-2']])
+    await store.query('insert into work_events (type, repo, user_name, session, agent, tickets) values ($1, $2, $3, $4, $5, $6)', [type, 'r', 'u', 's', 'claude', [ticket]])
+  await store.query('update work_events set pr = $1 where seq = 2', [JSON.stringify({ number: 4, state: 'open' })])
+  await store.query('update work_events set pr = $1 where seq = 3', [JSON.stringify({ number: 4, state: 'merged' })])
+  // Two at a time stand in for the five thousand.
+  const two = { ...store, query: (sql: string, args: unknown[]) => store.query(sql.replace('limit 5000', 'limit 2'), args) }
+  const send = ok()
+  await sendDigest({ pool: two, url: 'https://hooks.test/x', hour: 0, now: new Date(), send })
+  const { text } = JSON.parse(send.mock.calls[0][1].body)
+  expect(text).toContain('1 merged')
+  expect(text).toContain('Worked on 1 ticket')
 })

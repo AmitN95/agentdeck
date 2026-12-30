@@ -1,15 +1,13 @@
 // Suggested lessons and the decision history, shared by the REST routes (core.mjs) and the MCP tools (mcp.mjs).
 // Same rules as src/shared/review.ts: keep the two in step.
 import { randomUUID } from 'node:crypto'
+import { visible } from './input.mjs'
 
 const wordsOf = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => !['a', 'an', 'the'].includes(w))
 const CHANGES_MEANING = /\d|^(not|no|never|without|only|except|dont|don|doesn|isn|cannot|can|t|לא|אל|בלי|רק)$/
 export const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
 
-// The app's rule too (src/shared/lessons.ts).
-
-/** Text with nothing a person approving it could not see: characters with no shape go, odd line breaks become ones. */
-export const visible = (s) => String(s).replace(/[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u2028\u2029]/g, '\n')
+export { visible }
 
 /** Whether a new lesson says nothing an existing one does not (src/shared/review.ts has the same rule and explains it). */
 export function sameLesson(candidate, existing) {
@@ -27,7 +25,7 @@ export function sameLesson(candidate, existing) {
 }
 
 /** The details of a lesson in one order: a database may hand an object back with its keys in another. */
-const details = (meta) => JSON.stringify(Object.entries(meta ?? {}).sort(([a], [b]) => a.localeCompare(b)))
+export const details = (meta) => JSON.stringify(Object.entries(meta ?? {}).sort(([a], [b]) => a.localeCompare(b)))
 
 /** What the history says of a lesson written over (`before`: as it was, if it was there), or null when nothing changed. */
 export function replacedAs(before, now) {
@@ -77,6 +75,14 @@ export const LIMITS = {
   lessonsPerMinute: { key: 'lessons_per_minute', standard: LESSONS_A_MINUTE, most: 1000 },
   lessonsPerDay: { key: 'lessons_per_day', standard: DAILY_LESSONS, most: 100_000 },
   suggestionsWaiting: { key: 'suggestions_waiting', standard: MAX_WAITING, most: 5000 }
+}
+
+/** What the web page calls each of these settings: a refusal names it so. */
+export const LABELS = {
+  lessonsPerMinute: 'Lessons a person can add a minute',
+  lessonsPerDay: 'Lessons a person can add a day',
+  suggestionsWaiting: 'Suggestions a person can have waiting for review',
+  historyDays: 'Days of activity history to keep'
 }
 
 export const wholeIn = (value, least, most) => Number.isInteger(value) && value >= least && value <= most

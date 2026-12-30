@@ -70,7 +70,7 @@ describe('D1 storage', () => {
   })
 
   it('refuses what only Postgres does, rather than failing on a team', () => {
-    for (const sql of ["select * from t where a ilike 'x'", 'select left(a, 3) from t', "select now() - make_interval(mins => $1)", "select a::numeric from t", "select interval '1 week'"]) expect(() => toSqlite(sql)).toThrow(/not something both databases do/)
+    for (const sql of ["select * from t where a ilike 'x'", 'select left(a, 3) from t', "select now() - make_interval(mins => $1)", "select a::numeric from t", "select interval '1 week'", 'select id from t where $1 is not null', 'select id from t where a = 1 or $2 is null']) expect(() => toSqlite(sql)).toThrow(/not something both databases do/)
   })
 
   it('keeps some tables under other names, for a database that has its own', async () => {
@@ -371,4 +371,11 @@ describe('hosting the team server', () => {
     await server.cleanUp()
     expect((await db.prepare('select id from presence').all()).results).toEqual([{ id: 'new' }])
   })
+})
+
+it('lets the app change on Supabase what it sends when a lesson is approved', () => {
+  const sql = readFileSync('supabase/schema.sql', 'utf8')
+  const granted = [...sql.matchAll(/grant update \(([^)]*)\) on learnings/g)].flatMap((m) => m[1].split(',').map((c) => c.trim()))
+  expect(granted).toEqual(expect.arrayContaining(['status', 'text', 'meta']))
+  expect(sql.indexOf('grant update (meta)')).toBeGreaterThan(sql.indexOf('add column if not exists meta'))
 })

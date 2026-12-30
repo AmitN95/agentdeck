@@ -3,13 +3,14 @@ import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
 import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
-import { archived, restoreArchived } from './recovery'
+import { archived, archiveDetail, atRisk, branchLeft, contents, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
 import { sharedTitle, AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
 import type { AgentHubView, AgentInput } from '../shared/agents'
 import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
-import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, shell, nativeTheme, screen } from 'electron'
+import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, session as electronSession, shell, nativeTheme, screen } from 'electron'
+import { mayUse, windowPatch } from './permissions'
 import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
@@ -31,7 +32,7 @@ import { logError } from './log'
 import { Orchestrator } from './orchestrator'
 import { loadWindowState, saveWindowState } from './window-state'
 import { which } from './platform'
-import { ActivityLog, diffActivity, type Snapshot } from './activity'
+import { ActivityLog, diffActivity, settled, type Snapshot } from './activity'
 import { openPr } from './pr'
 import { searchSessions } from './search'
 import { AgentHub } from './agent-hub'
@@ -40,7 +41,7 @@ import { profileCommands } from '../shared/profiles'
 import type { ProfilesView } from '../shared/types'
 import { cleanSkill, linkSkills, localSkills, readSkillDir, skillsIndex, writeTeamSkills } from './skills'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { damaged, writeOwnFile } from './safe-write'
+import { damaged, readSaved, writeOwnFile, writeWhole } from './safe-write'
 import { devEnv } from './dev-env'
 import { LinearClient, LinearKeys, status as linearStatus, ticketsPrompt } from './linear'
 import { ZOOM, linuxAutostart, loadSettings, sanitize, saveSettings } from './settings'
@@ -55,7 +56,7 @@ import { ToolFinder } from './tools'
 import { SAVERS } from './savers'
 import { saversView, setTeamSaver, syncTeamSavers } from './savers/teams'
 import { agentAvailability } from './agents'
-import { listBranches, repoKey, repoRoot, diffSinceBase, unsaved } from './git'
+import { listBranches, repoKey, repoRoot, diffSinceBase } from './git'
 import { SessionManager, slug } from './sessions'
 import { KnowledgeService } from './knowledge/service'
 import type { Reference } from './knowledge/lessons'
@@ -67,7 +68,9 @@ import type { HelpAction } from '../shared/help'
 import { hostname } from 'node:os'
 import { createHash } from 'node:crypto'
 import { PERSONAL, Teams } from './team/registry'
-import { iconPath, kitDir } from './kit'
+import { iconPath, kitDir, renewKit } from './kit'
+import { updatable, updateServer } from './team/update-server'
+import { updateNote } from './self-update'
 import { prerequisites, startLocalServer } from './team/setup'
 import { setupRemoteServer } from './team/ssh'
 
@@ -108,7 +111,7 @@ sessions.lessons = lessons
 // Initial context (preprompt and files) of each team and project, given to every new agent session.
 const initialContext = new InitialContext(join(HOME, 'initial'))
 sessions.initial = initialContext
-const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)), stop: (id) => sessions.pause(id), swarmPaused: (lead, limit) => notify({ kind: 'waiting', title: `Swarm paused: ${lead.title}`, body: `It reached its ${limit === 'time' ? 'time' : 'token'} limit. Allow more in the Task queue.`, command: sessionNote(lead, 'waiting').command }) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
+const orchestrator = new Orchestrator({ ...sessions.host(), create: (input, from) => (input.ticket ? createSession(input) : sessions.create(input, from)), stop: (id) => sessions.pause(id), swarmPaused: (lead, limit) => notify({ kind: 'waiting', title: `Swarm paused: ${lead.title}`, body: `It reached its ${limit === 'time' ? 'time' : 'token'} limit. Allow more in the Task queue.`, command: { type: 'open-session', id: lead.id } }) }, () => settings, { queue: join(HOME, 'queue.json'), history: join(HOME, 'history.json') })
 setInterval(() => void orchestrator.tick().catch((e) => logError(LOGS, 'orchestrator', e)), 5000).unref()
 ipcMain.handle('queue:get', () => orchestrator.queue())
 const projects = new Projects(join(HOME, 'projects.json'))
@@ -117,10 +120,11 @@ const TICKET_ID = /^([A-Za-z][A-Za-z0-9_]*-\d+|[\w.-]+\/[\w.-]+#\d+)$/
 ipcMain.handle('queue:add', (_e, tasks: unknown) => {
   // Only repositories you picked, created or already work in: the window does not name folders.
   const known = new Set([...projects.saved(), ...sessionRepos()])
+  const sent = Array.isArray(tasks) ? tasks : []
+  const ok = sent.filter((t) => known.has(t?.repo) && Object.hasOwn(AGENTS, t.agent) && (!t.model || MODEL_NAME.test(t.model)))
+  if (ok.length < sent.length) throw new Error('Nothing was queued: a task names a project, agent or model AgentDeck does not know.')
   orchestrator.add(
-    (Array.isArray(tasks) ? tasks : [])
-      .filter((t) => known.has(t?.repo) && t.agent in AGENTS && (!t.model || MODEL_NAME.test(t.model)))
-      .map((t) => ({ repo: String(t.repo), agent: t.agent, model: t.model ? String(t.model) : undefined, ...(typeof t.profile === 'string' && profileHub.find(t.profile) && { profile: t.profile }), title: String(t.title).slice(0, 120), prompt: String(t.prompt).slice(0, 4000), ...(typeof t.ticket === 'string' && TICKET_ID.test(t.ticket) && { ticket: t.ticket, startTicket: t.startTicket === true, ...(Array.isArray(t.moreTickets) && { moreTickets: t.moreTickets.filter((x: unknown): x is string => typeof x === 'string' && TICKET_ID.test(x)).slice(0, 9) }) }) }))
+    ok.map((t) => ({ repo: String(t.repo), agent: t.agent, model: t.model ? String(t.model) : undefined, ...(typeof t.profile === 'string' && profileHub.find(t.profile) && { profile: t.profile }), title: String(t.title).slice(0, 120), prompt: String(t.prompt).slice(0, 4000), ...(typeof t.ticket === 'string' && TICKET_ID.test(t.ticket) && { ticket: t.ticket, startTicket: t.startTicket === true, ...(Array.isArray(t.moreTickets) && { moreTickets: t.moreTickets.filter((x: unknown): x is string => typeof x === 'string' && TICKET_ID.test(x)).slice(0, 9) }) }) }))
   )
 })
 const supervisor = new Supervisor(join(HOME, 'supervisor.json'), {
@@ -191,6 +195,8 @@ const watchInvites = () =>
 setTimeout(watchInvites, 5_000).unref()
 setInterval(watchInvites, 30_000).unref()
 const knownFolder = (path: string): string => {
+  // A development build with its own AGENTDECK_HOME (tests, demos) names folders without clicking through a dialog.
+  if (!app.isPackaged && process.env.AGENTDECK_HOME) return path
   if (!projects.saved().includes(path) && !sessionRepos().includes(path)) throw new Error('Choose the project with Browse first.')
   return path
 }
@@ -516,7 +522,8 @@ function phonePing(s: Session): void {
 ipcMain.handle('ping:test', () => sendPing(settings.phonePingUrl, 'AgentDeck: this is a test. You will hear from it like this when a session needs you.'))
 sessions.on('attention', (s: Session, why: 'waiting' | 'exited') => {
   phonePing(s)
-  notify(sessionNote(s, why))
+  const note = sessionNote(s, why)
+  if (note) notify(note)
   if (why === 'exited') scanTools()
 })
 setInterval(() => scanTools(0), 10 * 60_000)
@@ -638,8 +645,8 @@ async function syncSkills(): Promise<void> {
     const index = skillsIndex(list)
     for (const s of sessions.list().filter((x) => teams.get(x.teamId).id === team.id && existsSync(x.worktree))) {
       await linkSkills(s, root, names).catch((e) => console.error('Skills:', (e as Error).message))
-      const file = join(s.worktree, '.agentdeck', 'SKILLS.md')
-      if (index) writeFileSync(file, index)
+      const file = join(sessions.contextFor(s), 'SKILLS.md')
+      if (index) writeOwnFile(file, index)
       else rmSync(file, { force: true })
     }
   }
@@ -802,9 +809,13 @@ async function approvedShared(): Promise<Snapshot['shared']> {
   for (const t of teams.all()) {
     const server = t.serverBackend()
     if (!server) continue
-    const [skills, tools] = await Promise.all([server.listSkills().catch(() => []), server.listTools().catch(() => [])])
-    for (const s of skills.filter((x) => x.status === 'approved')) out.push({ teamId: t.id, kind: 'skill', id: s.id, name: s.name, author: s.author })
-    for (const x of tools.filter((y) => y.status === 'approved')) out.push({ teamId: t.id, kind: 'tool', id: x.id, name: x.name, author: x.author, repo: x.repoKey })
+    const [skills, tools] = await Promise.all([server.listSkills().catch(() => null), server.listTools().catch(() => null)])
+    // One that could not be read is as it was, so its return is not news.
+    const before = (kind: 'skill' | 'tool') => (lastLook?.shared ?? []).filter((x) => x.teamId === t.id && x.kind === kind)
+    if (!skills) out.push(...before('skill'))
+    if (!tools) out.push(...before('tool'))
+    for (const s of (skills ?? []).filter((x) => x.status === 'approved')) out.push({ teamId: t.id, kind: 'skill', id: s.id, name: s.name, author: s.author })
+    for (const x of (tools ?? []).filter((y) => y.status === 'approved')) out.push({ teamId: t.id, kind: 'tool', id: x.id, name: x.name, author: x.author, repo: x.repoKey })
   }
   return out
 }
@@ -820,10 +831,11 @@ async function watchTeam(): Promise<void> {
   try {
     const [teammates, lessons, shared] = await Promise.all([teams.presence(), sessions.teamLessons(), approvedShared()])
     await sessions.updateNews(lessons)
-    const look: Snapshot = { presence: teammates, lessons, shared, mine: structuredClone(sessions.list()) }
+    const away = teams.withoutPresence()
+    const look = settled(lastLook, { presence: teammates, lessons, shared, mine: structuredClone(sessions.list()), away })
     if (activity.add(diffActivity(lastLook, look, (t) => sessions.nameIn(t), (s) => sessions.teamOf(s)))) send('activity', null)
     lastLook = look
-    for (const note of teamWatch.diff(sessions.list(), teammates, lessons, (t) => sessions.nameIn(t), (s) => sessions.teamOf(s))) notify(note)
+    for (const note of teamWatch.diff(sessions.list(), teammates, lessons, (t) => sessions.nameIn(t), (s) => sessions.teamOf(s), away)) notify(note)
   } catch {
     /* offline: try again next time */
   }
@@ -1080,7 +1092,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
   send('settings', next)
   return next
 }
-ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => updateSettings(patch))
+ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => updateSettings(windowPatch(patch)))
 let updates: Updates | undefined
 ipcMain.handle('updates:status', () => updates?.status ?? { state: 'idle', mode: 'off', current: app.getVersion() })
 ipcMain.handle('updates:check', () => updates?.check())
@@ -1131,7 +1143,7 @@ ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
 ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
 ipcMain.handle('review:erase', (_e, teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => sessions.erase(teamId, repo, kind, id))
-ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details))
+ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details, read, readDetails))
 ipcMain.handle('tools:list', () => finder.view())
 ipcMain.handle('tools:scan', () => finder.scan())
 ipcMain.handle('tools:accept', (_e, id: string, draft: ToolDraft) => finder.accept(String(id), draft))
@@ -1147,7 +1159,10 @@ ipcMain.handle('team:sso', async (_e, server: string) => {
 })
 ipcMain.handle('team:leave', async (_e, id: string) => {
   // The team's lessons disappear from this computer: keep a private copy first (Settings → Lessons → Import restores it).
-  if (teams.has(id) && id !== 'personal') await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch(() => undefined)
+  if (teams.has(id) && id !== 'personal')
+    await snapshot(teams, SNAPSHOTS, `left-${id}`, id).catch((e: Error) => {
+      throw new Error(`You have not left the team: a copy of its lessons could not be saved first (${e.message}).`)
+    })
   if (teams.has(id) && id !== 'personal') {
     // This computer may no longer approve for a team it left. Best effort: the server may be out of reach.
     const source = helpSource(id)
@@ -1157,7 +1172,10 @@ ipcMain.handle('team:leave', async (_e, id: string) => {
     await teams.get(id).signOut()
   }
   teams.leave(id)
-  if (id !== 'personal') initialContext.forget(id)
+  if (id !== 'personal') {
+    initialContext.forget(id)
+    finder.setTeamTools(id, [])
+  }
   return teamsChanged()
 })
 // Initial context: settings screen. Every change goes to the team server (admin: applies at once; member: waits for the
@@ -1195,9 +1213,20 @@ ipcMain.handle('context:preview', async (_e, teamId: string, repo: string) => {
 })
 setInterval(() => void Promise.all(teams.all().map((t) => initialContext.sync(t))).catch(() => undefined), 10 * 60_000)
 
-ipcMain.handle('team:info', async (_e, id: string) => {
+async function teamInfo(id: string) {
   const info = await teams.get(id).info().catch(() => null)
-  return info && serverBehind(info, app.getVersion()) ? { ...info, behind: true } : info
+  if (!info) return null
+  // Someone else's server on a computer you share stays theirs to update.
+  const how = updatable(teams.get(id).config, join(kitDir(), 'server'))
+  return { ...info, ...(serverBehind(info, app.getVersion()) && { behind: true }), ...((how === 'local' || (how === 'remote' && info.owner)) && { updatable: true }) }
+}
+ipcMain.handle('team:info', (_e, id: string) => teamInfo(id))
+const updatingServer = new Map<string, Promise<void>>()
+ipcMain.handle('team:updateServer', async (_e, id: string) => {
+  const running = updatingServer.get(id) ?? updateServer(teams.get(id).config, join(kitDir(), 'server')).finally(() => updatingServer.delete(id))
+  updatingServer.set(id, running)
+  await running
+  return teamInfo(id)
 })
 /** Requests for review, on every team that can carry them. A team that does not answer is left out. */
 async function reviewAsks(): Promise<ReviewAsk[]> {
@@ -1299,12 +1328,7 @@ ipcMain.handle('help:allow', async (_e, teamId: string) => {
 })
 // Requests arrive as notifications, once per step, also across restarts.
 const helpSeenFile = join(HOME, 'help-seen.json')
-let helpSeen: Set<string>
-try {
-  helpSeen = new Set(JSON.parse(readFileSync(helpSeenFile, 'utf8')) as string[])
-} catch {
-  helpSeen = new Set()
-}
+const helpSeen = new Set(readSaved<string[]>(helpSeenFile, []))
 async function tellAboutHelp(): Promise<void> {
   // A helping session that was deleted leaves its token file behind.
   const dir = join(HOME, 'help-sessions')
@@ -1312,7 +1336,7 @@ async function tellAboutHelp(): Promise<void> {
   const notes = helpNotes(await helpTeams(teams.all().map((t) => helpSource(t.id)), helpApprovals), helpSeen)
   if (!notes.length) return
   for (const note of notes) notify(note)
-  writeFileSync(helpSeenFile, JSON.stringify([...helpSeen].slice(-500)), { mode: 0o600 })
+  writeWhole(helpSeenFile, JSON.stringify([...helpSeen].slice(-500)), 0o600)
 }
 setInterval(() => void tellAboutHelp().catch((e) => logError(LOGS, 'help', e)), 30_000).unref()
 
@@ -1350,7 +1374,7 @@ async function startHelp(teamId: string, requestId: string, folder?: string): Pr
   const item = data?.toHelp.find((r) => r.id === requestId)
   if (item?.state !== 'approved') throw new Error('Approve it first: only approved help is started.')
   let repo = ''
-  for (const path of folder ? [String(folder)] : [...sessions.list().map((s) => s.repo), ...projects.saved()]) {
+  for (const path of folder ? [knownFolder(String(folder))] : [...sessions.list().map((s) => s.repo), ...projects.saved()]) {
     if ((await repoKey(path).catch(() => '')) === item.repo) {
       repo = path
       break
@@ -1374,6 +1398,7 @@ ipcMain.handle('sessions:cancelReview', (_e, id: string) => sessions.cancelRevie
 ipcMain.handle('sessions:discard', (_e, id: string, path: string) => sessions.discard(id, String(path)))
 ipcMain.handle('sessions:undoDiscard', (_e, id: string) => sessions.undoDiscard(id))
 ipcMain.handle('sessions:create', async (_e, input: NewSessionInput) => {
+  knownFolder(String(input?.repo ?? ''))
   const s = await createSession(input)
   projects.remember(s.repo)
   // Give the new worktree the team's skills right away (they are also synced every 10 minutes).
@@ -1435,23 +1460,21 @@ ipcMain.handle('sessions:metrics', (_e, id: string) => {
 async function askArchive(id: string): Promise<boolean> {
   const s = sessions.list().find((x) => x.id === id)
   if (!s) return false
-  const lost = await unsaved(s.worktree, s.baseBranch)
-  const n = (count: number, what: string) => `${count} ${what}${count === 1 ? '' : 's'}`
+  const seen = await contents(s.repo, s.worktree)
+  const kept = await atRisk(s, false, seen)
+  const gone = s.borrowed ? null : await atRisk(s, true, seen)
+  const careful = !!kept.aside || kept.files > 0 || kept.commits > 0 || !(gone ?? kept).known
   const buttons = ['Archive, keep the branch', ...(s.borrowed ? [] : ['Archive and delete the branch']), 'Cancel']
   const r = await dialog.showMessageBox(win!, {
-    type: lost.files ? 'warning' : 'question',
+    type: careful ? 'warning' : 'question',
     message: `Archive "${s.title}"?`,
-    detail: [
-      `The agent stops and its worktree is removed. Branch ${s.branch} can stay for later.`,
-      lost.files && `${n(lost.files, 'uncommitted file')} will leave the worktree. A copy is kept; restore it in Settings.`,
-      lost.commits && !s.borrowed && `Deleting the branch removes ${n(lost.commits, 'commit')} not in ${s.baseBranch}. A copy is kept; restore it in Settings.`
-    ].filter(Boolean).join('\n\n'),
+    detail: archiveDetail(s.branch, kept, gone),
     buttons,
-    defaultId: lost.files ? buttons.length - 1 : 0,
+    defaultId: careful ? buttons.length - 1 : 0,
     cancelId: buttons.length - 1
   })
   if (r.response === buttons.length - 1) return false
-  await sessions.archive(id, !s.borrowed && r.response === 1)
+  if (await sessions.archive(id, !s.borrowed && r.response === 1)) void dialog.showMessageBox(win!, { type: 'info', message: branchLeft(s.branch) })
   return true
 }
 ipcMain.handle('sessions:askArchive', (_e, id: string) => askArchive(id))
@@ -1599,14 +1622,26 @@ ipcMain.handle('sessions:open', (_e, id: string) => shell.openPath(sessions.work
 ipcMain.on('sessions:write', (_e, id: string, data: string) => sessions.input(id, data))
 ipcMain.handle('sessions:resolve', (_e, id: string, resolved: boolean) => sessions.resolve(id, resolved === true))
 ipcMain.on('sessions:resize', (_e, id: string, cols: number, rows: number) => sessions.resize(id, cols, rows))
-ipcMain.handle('repo:branches', (_e, repo: string) => listBranches(repo))
+ipcMain.handle('repo:branches', (_e, repo: string) => listBranches(knownFolder(String(repo))))
 ipcMain.handle('repo:pick', async () => {
   const res = await dialog.showOpenDialog({ properties: ['openDirectory'], title: 'Choose a git repository' })
   return res.canceled ? null : projects.pick(res.filePaths[0])
 })
 
+const updateNoteFile = join(HOME, 'update-failed')
 app.whenReady().then(() => {
   reportDamage()
+  const missed = updateNote(updateNoteFile)
+  if (missed) inbox.add({ kind: 'update', title: 'The update was not installed', body: missed, command: { type: 'settings', tab: 'updates' } })
+  // Asked for by nothing in AgentDeck, so refused rather than left to Electron, which says yes.
+  electronSession.defaultSession.setPermissionRequestHandler((_w, permission, answer) => answer(mayUse(permission)))
+  electronSession.defaultSession.setPermissionCheckHandler((_w, permission) => mayUse(permission))
+  // After an app update, the server files someone set a team server up from are the new version's too.
+  try {
+    renewKit()
+  } catch (e) {
+    logError(LOGS, 'server files', e)
+  }
   // The OS is the source of truth for the login item (the user may have changed it in System Settings).
   if (loginSupport().supported && process.platform !== 'linux') settings.openAtLogin = app.getLoginItemSettings().openAtLogin
   apply(null, settings)
@@ -1629,7 +1664,7 @@ app.whenReady().then(() => {
         body: s.mode === 'auto' ? 'Update when you are ready: Settings → Updates.' : 'Download it from the release page (Settings → Updates).',
         command: { type: 'settings', tab: 'updates' }
       })
-  })
+  }, updateNoteFile)
   void updates.setAuto(settings.autoUpdate)
   updates.schedule(settings.checkUpdates)
   createWindow()

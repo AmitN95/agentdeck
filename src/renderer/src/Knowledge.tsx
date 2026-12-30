@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { KnowledgeHit, KnowledgeReviewItem, KnowledgeStatus, Settings } from '../../shared/types'
 import { Icon } from './Icon'
 import { RetroBox } from './RetroBox'
+import { cleanError } from './errors'
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
@@ -13,23 +14,39 @@ export function KnowledgeSection({ settings, set }: { settings: Settings; set: (
   const [hits, setHits] = useState<KnowledgeHit[] | null>(null)
   const [review, setReview] = useState<KnowledgeReviewItem[]>([])
   const [note, setNote] = useState('')
-  const loadReview = () => void window.api.knowledgeReview().then(setReview)
+  const loadReview = () => void window.api.knowledgeReview().then(setReview, () => {})
   useEffect(() => {
     if (settings.knowledgeDir) loadReview()
     else setReview([])
   }, [settings.knowledgeDir])
+  const [problem, setProblem] = useState('')
+  const fail = (e: unknown) => setProblem(cleanError(e))
+  // One search when you stop typing, and only the last one is shown.
+  const turn = useRef(0)
+  const wait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(wait.current), [])
   const search = (q: string) => {
     setQuery(q)
+    clearTimeout(wait.current)
+    const mine = ++turn.current
+    setProblem('')
     if (!q.trim()) return setHits(null)
-    void window.api.knowledgeSearch(q).then((h) => setHits(h))
+    wait.current = setTimeout(
+      () =>
+        void window.api.knowledgeSearch(q).then(
+          (h) => mine === turn.current && setHits(h),
+          (e) => mine === turn.current && fail(e)
+        ),
+      200
+    )
   }
   const resolve = (name: string, action: 'merge' | 'keep') =>
     void window.api
       .knowledgeResolve(name, action)
       .then(setNote)
-      .catch((e: unknown) => setNote(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setNote(cleanError(e)))
       .finally(loadReview)
-  useEffect(() => void window.api.knowledgeStatus().then(setStatus), [settings.knowledgeDir, settings.knowledgeEmbeddings, settings.knowledgeModel])
+  useEffect(() => void window.api.knowledgeStatus().then(setStatus, fail), [settings.knowledgeDir, settings.knowledgeEmbeddings, settings.knowledgeModel])
 
   return (
     <section aria-labelledby="s-knowledge">
@@ -49,10 +66,11 @@ export function KnowledgeSection({ settings, set }: { settings: Settings; set: (
               {plural(status.notes, 'note')} in {plural(status.projects, 'project')}.
             </span>
           )}
+          {problem && <span className="setting-hint error-text" role="alert">{problem}</span>}
           {status?.problem && <span className="setting-hint error-text">{status.problem}</span>}
         </span>
         <span className="row">
-          <button disabled={busy} onClick={() => void window.api.chooseKnowledgeDir().then(() => window.api.knowledgeStatus().then(setStatus))}>
+          <button disabled={busy} onClick={() => void window.api.chooseKnowledgeDir().then(() => window.api.knowledgeStatus().then(setStatus)).catch(fail)}>
             {settings.knowledgeDir ? 'Change…' : 'Choose…'}
           </button>
           {settings.knowledgeDir && (
@@ -64,9 +82,10 @@ export function KnowledgeSection({ settings, set }: { settings: Settings; set: (
                 disabled={busy}
                 onClick={() => {
                   setBusy(true)
+                  setProblem('')
                   void window.api
                     .knowledgeSync()
-                    .then(setStatus)
+                    .then(setStatus, fail)
                     .finally(() => setBusy(false))
                 }}
               >

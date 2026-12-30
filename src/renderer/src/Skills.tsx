@@ -4,7 +4,7 @@ import { Icon } from './Icon'
 import { NoTeam } from './NoTeam'
 import { keepOrder, useLive } from './useLive'
 
-const clean = (e: Error) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+import { cleanError as clean } from './errors'
 
 /** Tools → Team skills: share your skills, approve teammates' (admins), and see what every session gets. */
 export function TeamSkills({ onAddTeam }: { onAddTeam?: () => void }) {

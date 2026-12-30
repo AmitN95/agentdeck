@@ -1,6 +1,6 @@
 import { app } from 'electron'
-import { cpSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { refreshExistingKit, refreshKit } from './kit-copy'
 import { HOME } from './store'
 
 /**
@@ -10,19 +10,16 @@ import { HOME } from './store'
  */
 export function kitDir(): string {
   if (!app.isPackaged) return app.getAppPath()
-  const dir = join(HOME, 'kit')
-  const stamp = join(dir, '.version')
-  let copied = ''
-  try {
-    copied = readFileSync(stamp, 'utf8')
-  } catch {
-    /* first run */
-  }
-  if (copied !== app.getVersion()) {
-    cpSync(join(process.resourcesPath, 'kit'), dir, { recursive: true, force: true })
-    writeFileSync(stamp, app.getVersion())
-  }
-  return dir
+  refreshKit(shipped(), KIT, app.getVersion())
+  return KIT
+}
+
+const KIT = join(HOME, 'kit')
+const shipped = () => join(process.resourcesPath, 'kit')
+
+/** On start: a copy from an older version of the app is renewed. Nothing is copied for someone who never used it. */
+export function renewKit(): void {
+  if (app.isPackaged) refreshExistingKit(shipped(), KIT, app.getVersion())
 }
 
 /** The app icon, for window icons on Windows and Linux and the Dock in development. */

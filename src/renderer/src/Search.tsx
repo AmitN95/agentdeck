@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AGENTS, sessionState, ticketsOf, type SearchHit, type Session } from '../../shared/types'
+import { modalOpen } from './dialog'
 import { Icon } from './Icon'
 
 const MOD = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
@@ -11,6 +12,7 @@ export function SearchBox({ query, onQuery }: { query: string; onQuery: (q: stri
     const onKey = (e: KeyboardEvent) => {
       if ((navigator.platform.startsWith('Mac') ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        if (modalOpen()) return
         input.current?.focus()
         input.current?.select()
       }
@@ -39,13 +41,15 @@ const WHO = { you: 'You', agent: 'Agent', terminal: 'Terminal' }
 
 export function SearchResults({ query, sessions, activeId, onOpen }: { query: string; sessions: Session[]; activeId: string | null; onOpen: (id: string) => void }) {
   const [hits, setHits] = useState<SearchHit[] | null>(null)
+  const [failed, setFailed] = useState(false)
   const q = query.trim().toLowerCase()
 
   useEffect(() => {
     setHits(null)
+    setFailed(false)
     if (q.length < 2) return
     let alive = true
-    const t = setTimeout(() => void window.api.searchSessions(q).then((h) => alive && setHits(h)), 250)
+    const t = setTimeout(() => void window.api.searchSessions(q).then((h) => alive && setHits(h), () => alive && setFailed(true)), 250)
     return () => {
       alive = false
       clearTimeout(t)
@@ -70,7 +74,7 @@ export function SearchResults({ query, sessions, activeId, onOpen }: { query: st
     >
       <span className="result-head">
         <span className={`dot ${sessionState(s)}`} />
-        <span className="session-title">{s.title}</span>
+        <span className="session-title" dir="auto">{s.title}</span>
         <span className="agent">{AGENTS[s.agent].label}</span>
       </span>
       {detail}
@@ -88,13 +92,14 @@ export function SearchResults({ query, sessions, activeId, onOpen }: { query: st
       {q.length >= 2 && (
         <>
           <div className="results-label">In conversations and terminals</div>
-          {hits === null && <p className="tree-empty">Searching…</p>}
-          {hits !== null && said.length === 0 && <p className="tree-empty">Nothing said matches.</p>}
+          {failed && <p className="tree-empty">The search did not work. Type again to retry.</p>}
+          {hits === null && !failed && <p className="tree-empty">Searching…</p>}
+          {hits !== null && said.length === 0 && <p className="tree-empty">No conversation contains “{query.trim()}”.</p>}
           {said.map((h) =>
             row(
               byId.get(h.id)!,
               h.matches.map((m, i) => (
-                <span key={i} className="result-sub">
+                <span key={i} className="result-sub" dir="auto">
                   <b>{WHO[m.who]}:</b> <Mark text={m.text} q={q} />
                 </span>
               ))

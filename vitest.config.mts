@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 // Unit tests for the main process's pure logic (no Electron, no native modules).
@@ -7,6 +10,8 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}'],
     environment: 'node',
     restoreMocks: true,
+    // A home of their own: no test reads or writes the AgentDeck you use.
+    env: { AGENTDECK_HOME: mkdtempSync(join(tmpdir(), 'agentdeck-tests-')) },
     // Many tests run real git (worktrees, clones, pushes). On a busy CI runner, Windows above all, a few of those pass
     // locally in a second and take over the 5 s default there, failing the badge for no reason. A real hang still fails.
     testTimeout: 30_000,

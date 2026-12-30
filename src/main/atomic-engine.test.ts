@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,6 +133,23 @@ describe('running a downloaded Atomic model', () => {
     expect(left.mock.calls[0][1][0]).toBe('shutdown')
   })
 
+  it('leaves the engine alone while a model is being loaded for a session', async () => {
+    const left = vi.spyOn(runner, 'leave').mockImplementation(() => undefined)
+    installApp()
+    mkdirSync(join(dir, 'home', 'atomic-engine'), { recursive: true })
+    let answer = () => {}
+    const loading = ensureModel('m', undefined, (() => new Promise((_r, no) => (answer = () => no(new Error('down'))))) as never).catch(() => undefined)
+    await vi.waitFor(() => expect(String(answer)).toContain('down'))
+    vi.useFakeTimers()
+    stopEngineSoon(() => false, 10)
+    vi.advanceTimersByTime(25)
+    expect(left).not.toHaveBeenCalled()
+    answer()
+    await loading
+    vi.advanceTimersByTime(25)
+    expect(left).toHaveBeenCalledTimes(1)
+  })
+
   it('runs the command line, and gives its last words when it fails', async () => {
     expect(await runner.run(process.execPath, ['-e', 'console.log("up")'], 30_000)).toContain('up')
     await expect(runner.run(process.execPath, ['-e', 'console.error("no room"); process.exit(1)'], 30_000)).rejects.toThrow('no room')
@@ -141,4 +158,14 @@ describe('running a downloaded Atomic model', () => {
     runner.leave(join(dir, 'missing'), [])
     await vi.waitFor(() => expect(existsSync(mark)).toBe(true), { timeout: 20_000 })
   })
+})
+
+it('offers what Atomic serves first, then its other downloads, newest first, each once', async () => {
+  download()
+  put('llamacpp/models/org/newer/newer.gguf')
+  put('llamacpp/models/org/newer/model.yml', 'model_path: llamacpp/models/org/newer/newer.gguf\nname: org/newer\n')
+  utimesSync(join(dir, 'llamacpp/models/org/coder/coder.gguf'), new Date('2026-01-01'), new Date('2026-01-01'))
+  expect(installedModels(dir).map((m) => m.id)).toEqual(['org/newer', 'org/coder'])
+  const on = (async () => Response.json({ data: [{ id: 'org/coder' }, { id: 'served' }] })) as unknown as typeof fetch
+  expect(await availableModels(on, { AGENTDECK_ATOMIC_DIR: dir })).toEqual(['org/coder', 'served', 'org/newer'])
 })

@@ -276,4 +276,13 @@ async function main([what, server]) {
   console.log('Done. New Claude Code sessions will be told when a teammate needs you.')
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) await main(process.argv.slice(2))
+/** Whether this file is what was run, also through a folder that is a link. */
+function isMain() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isMain()) await main(process.argv.slice(2))

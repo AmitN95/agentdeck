@@ -46,7 +46,25 @@ describe('a profile', () => {
   })
 
   it('lists every command it can run', () => {
-    expect(profileCommands(readProfile(full))).toEqual(['Setup: npm ci', 'Check: npm test', 'MCP server docs: npx docs', 'Hook Stop: say done', 'Runs without asking: Bash(npm test:*)', 'Variable NODE_ENV=test'])
+    expect(profileCommands(readProfile(full))).toEqual(['Setup: npm ci', 'Check: npm test', 'MCP server docs: npx docs', 'MCP server docs, variable DOCS_TOKEN=${DOCS_TOKEN}', 'Hook Stop: say done', 'Runs without asking: Bash(npm test:*)', 'Variable NODE_ENV=test'])
+  })
+})
+
+describe('MCP servers in a profile from elsewhere', () => {
+  const withServer = (s: object) => readProfile({ title: 'x', mcp: JSON.stringify({ docs: s }) })
+
+  // Claude Code runs headersHelper as a command, and the list a person approves did not show it.
+  it('hold nothing but the fields that are listed', () => {
+    for (const field of ['headersHelper', 'timeout', 'oauth', 'cwd']) expect(() => withServer({ url: 'https://x', [field]: 'touch /tmp/x' }), field).toThrow(`"docs" has "${field}", which a profile cannot hold`)
+    for (const [field, value] of Object.entries({ type: 1, url: ['x'], args: 'x', env: ['x'], headers: { A: 1 } })) expect(() => withServer({ command: 'npx', [field]: value }), field).toThrow(`"${field}" of "docs" must be`)
+    expect(() => withServer({ command: 'npx', args: [{ a: 1 }] })).toThrow('list of texts')
+  })
+
+  it('are listed with every field', () => {
+    const p = withServer({ type: 'http', command: 'npx', args: ['docs'], env: { NODE_OPTIONS: '--require ./x.js' }, url: 'https://x', headers: { 'X-Team': 'acme' } })
+    expect(profileCommands(p)).toEqual(['MCP server docs: npx docs', 'MCP server docs: https://x', 'MCP server docs, variable NODE_OPTIONS=--require ./x.js', 'MCP server docs, header X-Team: acme'])
+    // One saved by an older version still loads, and says what it holds.
+    expect(profileCommands({ ...p, mcp: '{"mcpServers":{"old":{"url":"https://x","headersHelper":"run me","n":{"a":1}}}}' })).toEqual(['MCP server old: https://x', 'MCP server old, headersHelper: run me', 'MCP server old, n: {"a":1}'])
   })
 })
 
@@ -231,4 +249,33 @@ it('the app talks to the server’s profile routes', async () => {
   await client.removeProfile('p1')
   server.close()
   expect(seen).toEqual(['GET /v1/profiles', 'PUT /v1/profiles', 'POST /v1/profiles/remove'])
+})
+
+it('restoring a profile keeps the ones you have', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'profiles-'))
+  const hub = new ProfileHub(join(home, 'profiles.json'), join(home, 'runs'), () => null)
+  const mine = await hub.save({ title: 'Mine' })
+  expect(hub.restore([readProfile({ title: 'From the backup' })], false)).toBe(1)
+  expect(hub.list().map((p) => p.title)).toEqual(['From the backup', 'Mine'])
+  // The same id replaces only yours, and only when asked.
+  expect(hub.restore([{ ...readProfile({ title: 'Mine, older' }), id: mine.id }], true)).toBe(1)
+  expect(hub.list().map((p) => p.title).sort()).toEqual(['From the backup', 'Mine, older'])
+})
+
+it('lists longer than one page come back whole and in order', async () => {
+  const pages: Record<string, unknown> = {
+    '/v1/tools?page=': { items: [{ repoKey: 'b', name: 'lint', createdAt: '1' }], next: 'p2' },
+    '/v1/tools?page=p2': { items: [{ repoKey: 'a', name: 'test', createdAt: '2' }], next: null },
+    '/v1/context?page=': { items: [{ scope: 'team', updatedAt: '1' }], next: 'p2' },
+    '/v1/context?page=p2': { items: [{ scope: 'personal', updatedAt: '1' }], next: null }
+  }
+  const server = createServer((req, res) => void res.setHeader('content-type', 'application/json').end(JSON.stringify(pages[req.url!])))
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  try {
+    const client = new SelfHostedBackend(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, 'tok')
+    expect((await client.listTools()).map((t) => t.repoKey)).toEqual(['a', 'b'])
+    expect((await client.listContext()).map((c) => c.scope)).toEqual(['personal', 'team'])
+  } finally {
+    server.close()
+  }
 })

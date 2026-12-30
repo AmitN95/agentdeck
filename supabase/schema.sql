@@ -54,7 +54,7 @@ grant select, insert, update, delete on presence to anon, authenticated;
 -- AgentDeck keeps working for approved lessons, but suggestions, approvals and the history wait in its outbox (the
 -- team's status line says why) and nothing is lost.
 alter table learnings add column if not exists status text check (status in ('suggested', 'rejected'));
--- Approving, editing and rejecting change only these two columns, and only the app does.
+-- Approving, editing and rejecting change only these two columns (and a lesson's details, at the end of this file), and only the app does.
 drop policy if exists "team reviews learnings" on learnings;
 create policy "team reviews learnings" on learnings for update to anon, authenticated using (true) with check (true);
 -- Supabase grants every right on a new table by default: take them back first, or the line below limits nothing.
@@ -173,4 +173,6 @@ grant select, delete on ticket_claims to anon, authenticated;
 grant select on work_events to anon, authenticated;
 
 -- A lesson's optional details (title, source, commit, checkedOn, repos, topics).
+-- Run this file again on an existing project: without the last line, approving a lesson with its details is refused.
 alter table learnings add column if not exists meta jsonb;
+grant update (meta) on learnings to anon, authenticated;

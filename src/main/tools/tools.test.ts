@@ -1,3 +1,4 @@
+import { contextSlug } from '../contextlink'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -178,7 +179,7 @@ describe('ToolFinder', () => {
       writeFileSync(join(dir, 'c.jsonl'), [...call('1', 'make lint', '2026-12-01T09:00:00Z'), ...call('2', 'make test-unit', '2026-12-01T09:01:00Z')].join('\n'))
     }
     const context = join(root, 'context')
-    const projectDir = join(context, 'personal', 'github-com-acme-shop')
+    const projectDir = join(context, 'personal', contextSlug('github.com/acme/shop'))
     mkdirSync(projectDir, { recursive: true })
     const finder = new ToolFinder(() => sessions, join(root, 'tools.json'), context)
     const view = finder.scan()
@@ -203,7 +204,7 @@ describe('ToolFinder', () => {
     const root = mkdtempSync(join(tmpdir(), 'adk-timport-'))
     const { ToolFinder } = await import('./index')
     const context = join(root, 'context')
-    const projectDir = join(context, 'personal', 'github-com-acme-shop')
+    const projectDir = join(context, 'personal', contextSlug('github.com/acme/shop'))
     mkdirSync(projectDir, { recursive: true })
     const finder = new ToolFinder(() => [], join(root, 'tools.json'), context)
     const base = { pattern: 'sequence' as const, repoKey: 'github.com/acme/shop', repoName: 'shop', type: 'command' as const, description: 'd', acceptedAt: 1 }

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { LessonNews, Session } from '../../shared/types'
+import { cleanError } from './errors'
 import { Icon } from './Icon'
 
 /**
@@ -11,7 +12,7 @@ export function NewLessons({ session, onError }: { session: Session; onError: (m
   const news = session.news
   if (!news?.length) return null
   const newest = [...news].reverse()
-  const run = (p: Promise<void>) => void p.catch((e: Error) => onError(e.message))
+  const run = (p: Promise<void>) => void p.catch((e) => onError(cleanError(e)))
   return (
     <section className="news" aria-label="New lessons for this repo">
       <div className="news-bar">
@@ -21,7 +22,7 @@ export function NewLessons({ session, onError }: { session: Session; onError: (m
           <span className="news-title" role="status">
             {news.length === 1 ? '1 new lesson' : `${news.length} new lessons`}
           </span>
-          {!open && <span className="news-peek">{newest[0].text}</span>}
+          {!open && <span className="news-peek" dir="auto">{newest[0].text}</span>}
         </button>
         {session.newsQueued ? (
           <>
@@ -58,7 +59,7 @@ function Lesson({ lesson }: { lesson: LessonNews }) {
   return (
     <li>
       <button className={`news-item ${full ? 'full' : ''}`} aria-expanded={full} onClick={() => setFull(!full)}>
-        <span className="news-text">{lesson.text}</span>
+        <span className="news-text" dir="auto">{lesson.text}</span>
         <span className="news-author">{lesson.author}</span>
       </button>
     </li>

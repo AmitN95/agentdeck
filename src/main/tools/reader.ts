@@ -1,6 +1,6 @@
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { piEntries } from '../pi'
 
 /**
@@ -124,7 +124,11 @@ export function codexFiles(worktrees: string[], since: number): Map<string, stri
     }
     for (const n of names) {
       const p = join(dir, n)
-      if (depth < 3) walk(p, depth + 1)
+      if (depth < 3) {
+        // A session's file is in the folder of the day it began, so older days (and time zones apart) cannot hold one.
+        const [y, m, d] = relative(root, p).split(sep).map(Number)
+        if (Date.UTC(y, (m ?? 12) - 1, (d ?? 31) + 2) >= since || Number.isNaN(y + (m ?? 0) + (d ?? 0))) walk(p, depth + 1)
+      }
       else if (n.startsWith('rollout-') && n.endsWith('.jsonl')) {
         try {
           if (statSync(p).mtimeMs < since) continue
@@ -142,8 +146,9 @@ export function codexFiles(worktrees: string[], since: number): Map<string, stri
 }
 
 function firstLineCwd(file: string): string | undefined {
-  const fd = openSync(file, 'r')
+  let fd: number | undefined
   try {
+    fd = openSync(file, 'r')
     const buf = Buffer.alloc(256 * 1024)
     const n = readSync(fd, buf, 0, buf.length, 0)
     const line = buf.subarray(0, n).toString('utf8').split('\n')[0]
@@ -152,7 +157,7 @@ function firstLineCwd(file: string): string | undefined {
   } catch {
     return undefined
   } finally {
-    closeSync(fd)
+    if (fd !== undefined) closeSync(fd)
   }
 }
 

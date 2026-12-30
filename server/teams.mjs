@@ -1,9 +1,9 @@
 // Several teams on one server. Each team is a team server of its own (core.mjs) over storage of its own, so there is no
 // query that could mix them: the first team keeps the storage and address the server has, and each further one is at
 // /t/<name>. The design is in docs/hosting.md.
-import { teamServer, failedSignIns } from './core.mjs'
+import { HttpError, teamServer, failedSignIns } from './core.mjs'
 import { noSlash } from './input.mjs'
-import { LIMITS, wholeIn } from './review.mjs'
+import { LABELS, LIMITS, wholeIn } from './review.mjs'
 import { MIN_HISTORY_DAYS } from './work.mjs'
 
 const NAME = /^[a-z][a-z0-9-]{1,30}$/
@@ -58,7 +58,7 @@ export const serverRoutes = (server, body, HttpError) => {
         for (const [name, value] of Object.entries(given[kind] ?? {})) {
           if (!Object.hasOwn(MOST, name)) throw new HttpError(400, `there is no setting called ${String(name).slice(0, 40)}`)
           const least = LEAST[name] ?? 1
-          if (value !== null && !wholeIn(value, least, MOST[name])) throw new HttpError(400, `${name} must be a whole number from ${least} to ${MOST[name]}`)
+          if (value !== null && !wholeIn(value, least, MOST[name])) throw new HttpError(400, `${LABELS[name]}: a whole number from ${least} to ${MOST[name]}`)
           changes.push([`${kind}.${name}`, value])
         }
       }
@@ -70,7 +70,7 @@ export const serverRoutes = (server, body, HttpError) => {
         after[kind][name] = value
       }
       for (const [name, standard] of Object.entries(after.defaults)) {
-        if (standard && after.maximums[name] && standard > after.maximums[name]) throw new HttpError(400, `the standard ${name} cannot be above the maximum`)
+        if (standard && after.maximums[name] && standard > after.maximums[name]) throw new HttpError(400, `${LABELS[name]}: the standard cannot be above the maximum`)
       }
       await server.set(changes)
       return server.describe()
@@ -171,11 +171,22 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
 
   /** Closed teams too: a sign-in there would work again once the team is opened. */
   async function ownerRemoved() {
-    for (const t of await rows()) await (await instance(t.slug, t.name)).endOwner()
+    // Every one is tried: one team's storage that does not answer leaves nothing open in the others.
+    const failed = []
+    for (const t of await rows()) {
+      try {
+        await (await instance(t.slug, t.name)).endOwner()
+      } catch (e) {
+        failed.push(t.name)
+        onError(new Error(`ending the owner's sign-ins in ${t.slug}: ${e.message}`))
+      }
+    }
+    if (failed.length) throw new HttpError(503, `the passkey opens nothing any more, but sign-ins it made in ${failed.join(', ')} could not be ended: try again`)
   }
 
   const first = teamServer({ ...shared, pool, publicUrl, oidc, oidcFetch, webhookUrl, webhookSecret, teamName, serverAdmin, ownerRemoved })
 
+  const badHost = { status: 400, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify({ error: 'bad request: the Host header is not an address' }) }
   const noTeam = { status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify({ error: 'no such team' }) }
 
   return {
@@ -190,6 +201,7 @@ export function teamsServer({ pool, open, publicUrl, oidc, oidcFetch, webhookUrl
       const url = wellKnown ? `/.well-known/${wellKnown[1]}${wellKnown[3] ?? ''}${wellKnown[4] ?? ''}` : (under[2] ?? '').replace(/^(?!\/)/, '/')
       const team = NAME.test(slug) ? await row(slug) : null
       if (!team || team.closed) return noTeam
+      if (!publicUrl && !base && !URL.canParse(`http://${req.headers.host}`)) return badHost
       const origin = noSlash(publicUrl || base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
       const inner = { method: req.method, url, headers: req.headers, [Symbol.asyncIterator]: () => req[Symbol.asyncIterator]() }
       return (await instance(slug, team.name)).handle(inner, { address, base: `${origin}/t/${slug}` })

@@ -90,3 +90,12 @@ describe('building the vault from past work', () => {
     await expect(make(undefined, null).retro.plan()).rejects.toThrow('vault folder')
   })
 })
+
+it('does not keep the same note twice when two parts of the work say it', async () => {
+  for (const n of ['long-1', 'long-2']) transcript(repo.path, n, Array.from({ length: 30 }, (_, i) => talk(repo.path, `${n} question ${i}`, 'Strip the byte order mark. '.repeat(90))).join('\n'))
+  const { retro, ask } = make()
+  const state = await retro.run('m')
+  expect(ask.mock.calls.length).toBeGreaterThan(1)
+  expect(state).toMatchObject({ running: false, done: ask.mock.calls.length })
+  expect(state.notes.map((n) => n.title)).toEqual(['CSV imports need the BOM stripped', 'Ship on Tuesdays'])
+})

@@ -55,7 +55,11 @@ describe('agent tools for parallel work', () => {
 describe('queue edges', () => {
   it('records why a start failed, retries on approval, and removes', async () => {
     const { o } = make([], {}, async () => Promise.reject(new Error('no such branch')))
-    o.add([task, { ...task, agent: 'shell' }, { ...task, prompt: ' ' }])
+    // All or none, and it says so: a task that was left out would be thought to be queued.
+    expect(() => o.add([task, { ...task, agent: 'shell' }])).toThrow('Choose an agent')
+    expect(() => o.add([task, { ...task, prompt: ' ' }])).toThrow('a description')
+    expect(o.queue().tasks).toEqual([])
+    o.add([task])
     expect(o.queue().tasks).toHaveLength(1)
     await o.advance()
     const [t] = o.queue().tasks

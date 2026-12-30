@@ -1,0 +1,13 @@
+# What Semgrep does not read, and why. This file replaces Semgrep's own list, so the build output is named too.
+# Not our source:
+node_modules/
+out/
+dist/
+coverage/
+.claude/
+# Never shipped: tests and end-to-end scripts. They talk to servers on 127.0.0.1 over plain HTTP and build pages from
+# fixed text, which the rules for shipped code report.
+*.test.ts
+*.test.tsx
+*.test.mjs
+scripts/e2e-*.mjs

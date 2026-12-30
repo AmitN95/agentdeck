@@ -172,8 +172,9 @@ The queries are written once, in the small part of Postgres's SQL that `d1.mjs` 
 anything else, so a query that would work on only one of them fails the tests.
 
 **Tables.** `postgres()` applies `schema.sql` each time it starts. On D1 the host applies the files in
-`server/migrations/d1/`, in order and once each. A released file never changes; a new version adds another. Saving a lesson
-needs `0006_lesson_quota.sql`, so apply new files before the new server takes requests.
+`server/migrations/d1/`, in order and once each. A released file never changes; a new version adds another. Apply new
+files before the new server takes requests: for 0.18.0 those are `0006` to `0013`, and signing in and saving a lesson fail
+without them.
 
 **Limits on D1.** A Worker may make about 1,000 database queries for one request on Cloudflare's paid plan and 50 on the
 free one. A computer's report of its live sessions makes two to six for each session, so one report may hold about 150
@@ -221,10 +222,13 @@ Invite codes work once and run out; the app's sign-in rotates by itself (see [SE
 Failed sign-ins are counted per address. Set `TRUSTED_PROXIES` to the number of proxies in front of the server that add
 to `X-Forwarded-For`, so one caller's mistakes do not hold back everyone's. Leave it unset when the server is reached
 directly: a caller could write any address. The Google Cloud and AWS deploys set it; on Railway or your own proxy, set it
-once you know what the proxy adds.
+once you know what the proxy adds. With Docker, add it to `server/.env` and run
+`docker compose -p agentdeck up -d --build` in `server/`. `DATABASE_POOL` (connections to the database, 10) is set the
+same way.
 
-`DATABASE_SSL=verify` checks a managed database's certificate, against the system's authorities or the PEM in
-`DATABASE_CA`. The AWS deploy does this with Amazon's authorities for its region.
+`DATABASE_SSL` is empty (not encrypted), `require` (encrypted) or `verify`; any other word stops the server. `verify` checks a managed database's certificate, against the system's authorities or the PEM in
+`DATABASE_CA`. The AWS deploy does this with Amazon's authorities for its region. The Docker server does not read either: its
+database is the container beside it.
 
 ## Limits
 
@@ -244,7 +248,8 @@ also set how many days of activity history are kept (30 or more), never longer t
 
 A team server keeps everything unless you say otherwise. To delete activity history after a while, set `HISTORY_DAYS` to
 a number of days, 30 or more (the board shows the last 30, and a lesson can be marked for as long). With Docker, add it
-to `server/.env` and run `docker compose up -d --build` in `server/`. On Railway, Google Cloud or AWS, run the deploy
+to `server/.env` and run `docker compose -p agentdeck up -d --build` in `server/` (`agentdeck` is
+the name `setup.sh` and the app give it; without `-p` you would start a second, empty server). On Railway, Google Cloud or AWS, run the deploy
 script with it, as in `HISTORY_DAYS=90 ./deploy.sh`; on Google Cloud and AWS give it on every deploy, since a deploy
 without it keeps everything again. A host of its own passes `historyDays` to `teamServer` and runs `cleanUp()`.
 
@@ -302,8 +307,34 @@ storage for each team (`open(name)`): on D1, a database per team with the same m
 
 ## Updating a server
 
-`cd server && ./upgrade.sh` backs up the database (to `~/.agentdeck/server-backups`), gets the newer files, restarts and
-checks the server, and prints how to go back. Deployed to Railway, Google Cloud or AWS: run the deploy script again.
+Update the app first. Then:
+
+| The server was made with | To update it |
+|---|---|
+| The app, on this computer or over SSH | **Update server** in the team window, shown when the server is older than the app. Over SSH, only the team's creator has it |
+| `server/setup.sh`, in a clone | `cd server && ./upgrade.sh` |
+| A deploy script | From a clone, `git pull`. The app's own copy, `~/.agentdeck/kit`, is renewed when the app starts. Then run the same `deploy.sh` from the same folder: it keeps the region and team name, and stops if you give another region |
+
+Both **Update server** and `upgrade.sh` back up the database first (to `~/.agentdeck/server-backups` on the computer that runs
+the server), then restart and check it. The team is offline for a few minutes. `.env`, with the tokens and who can reach the
+server, stays as it is. `upgrade.sh` also prints how to go back, and says so when the files were not newer. The button stops waiting after 15 minutes; the update may still be going on then, so
+look again before you repeat it.
+
+`upgrade.sh` fetches newer files only in a clone of AgentDeck. Anywhere else, put the new `server/` files over the old ones
+(keep `.env`) and run `./upgrade.sh --no-pull`.
+
+**On Windows** the button cannot update a server on the same computer, because the script needs a Unix shell. In WSL or Git
+Bash, run `~/.agentdeck/kit/server/upgrade.sh --no-pull` (the `.agentdeck` folder is in your Windows user folder).
+
+**Restoring.** `./restore.sh file.sql` also takes a backup made by an older version: it clears what is there and puts the backup
+back, all or nothing. A further team that is not in the file keeps its data in the database, but its address stops answering
+and cannot be used again; the script names such teams. To get one back, restore a backup that has it.
+
+**A second server on one computer** needs its own copy of the repository, since `.env` belongs to one server:
+`AGENTDECK_PROJECT=other PORT=8788 ./setup.sh "Other team"` there.
+
+A deploy script knows its server by the state file beside it (`terraform.tfstate`, or `.railway-team`). In another copy of
+AgentDeck it would start a new one.
 
 ## Single sign-on
 

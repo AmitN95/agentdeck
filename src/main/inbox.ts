@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { readSaved, writeWhole } from './safe-write'
 import type { AppCommand, Notice, NoticeKind } from '../shared/types'
 
 const KEEP = 100
@@ -25,12 +26,7 @@ export class Inbox {
     private readonly file: string,
     private readonly changed: (items: Notice[]) => void = () => undefined
   ) {
-    try {
-      const saved = JSON.parse(readFileSync(file, 'utf8')) as Notice[]
-      this.items = Array.isArray(saved) ? kept(saved.filter((n) => n?.id && n.command?.type)) : []
-    } catch {
-      this.items = []
-    }
+    this.items = kept(readSaved<Notice[]>(file, []).filter((n) => n?.id && n.command?.type))
   }
 
   list(): Notice[] {
@@ -59,7 +55,7 @@ export class Inbox {
     this.items = kept(items)
     try {
       mkdirSync(dirname(this.file), { recursive: true })
-      writeFileSync(this.file, JSON.stringify(this.items), { mode: 0o600 })
+      writeWhole(this.file, JSON.stringify(this.items), 0o600)
     } catch {
       /* kept in memory: the bell still works until you quit */
     }

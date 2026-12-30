@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { usesClaude, type AgentId } from '../../shared/types'
 import type { Extras } from '../commands'
 import { quoteArg, which } from '../platform'
-import { excludeInRepo } from '../git'
+import { excludeInRepo, tracksFile } from '../git'
 import { installMcpScript } from '../mcpscript'
 import { LessonsHttp } from './http'
 import { setAtomicRunner, writeAtomicPackage } from './atomic-package'
@@ -163,6 +163,7 @@ export class LessonsService {
   private async writeGeminiSettings(worktree: string, node: string, args: string[], runner: Runner | null): Promise<boolean> {
     const file = join(worktree, '.gemini', 'settings.json')
     if (!staysInside(worktree, file)) return false // the repository links it somewhere else
+    if (await tracksFile(worktree, '.gemini/settings.json')) return false // this computer's paths would end up in a commit
     let cfg: { mcpServers?: Record<string, unknown>; hooks?: unknown } = {}
     try {
       cfg = JSON.parse(readFileSync(file, 'utf8')) as typeof cfg

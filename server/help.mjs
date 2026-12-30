@@ -12,13 +12,11 @@ import { HELP_JUDGE } from './help-text.mjs'
 export { HELP_JUDGE }
 import { findSecret } from './secrets.mjs'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { oneLine, stored } from './input.mjs'
+import { oneLine, stored, visible } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
 export const HELP_HOURS = 72
 export const HELP_TOOLS_NOTE = `${HELP_JUDGE} Check help_inbox when you start. In start_session and update_session, pass can_help with short names of what your connected tools let you do. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.`
-/** A finished request is kept this long after it expired, so its report can still be read. */
-const KEPT_DAYS = 7
 export const CONFIDENCE = ['low', 'medium', 'high']
 export const MAX_NEED = 4000
 export const MAX_REPORT = 8000
@@ -32,7 +30,7 @@ const PROMPT_MINUTES = 10
 const MAX_PROMPT_TEXT = 3500
 const TAG = /^[a-z0-9][a-z0-9.+-]{0,39}$/
 /** A repository's name is shown to teammates and their agents outside the quoted text, so it is only ever a name. */
-const REPO = /^[a-z0-9.-]+(:\d{1,5})?(\/[a-z0-9._~%+-]+)+$/i
+export const REPO = /^[a-z0-9.-]+(:\d{1,5})?(\/[a-z0-9._~%+-]+)+$/i
 const MAX_REPO = 200
 /** Skills one person's agents may have reported, and how long a notifier's token lasts. */
 const MAX_REPORTED = 20
@@ -88,9 +86,19 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return new Map(all.map((p) => [String(p.id), p]))
   }
 
-  async function settingsOf(member) {
-    const { rows } = await pool.query('select tags, askers, reads, prompts from help_settings where member = $1', [member])
-    const s = rows[0]
+  /** Everybody's choices and reported skills at once, for a list that looks at each teammate: two queries, however many there are. */
+  async function readBook() {
+    const [settings, skills] = await Promise.all([
+      pool.query('select member, tags, askers, reads, prompts from help_settings'),
+      pool.query('select member, tag, state, (live_until > now()) as live from help_reported order by tag')
+    ])
+    const reported = new Map()
+    for (const r of skills.rows) reported.set(r.member, [...(reported.get(r.member) ?? []), r])
+    return { settings: new Map(settings.rows.map((s) => [s.member, s])), reported }
+  }
+
+  async function settingsOf(member, book) {
+    const s = book ? book.settings.get(member) : (await pool.query('select tags, askers, reads, prompts from help_settings where member = $1', [member])).rows[0]
     return { capabilities: s?.tags ?? [], askers: s?.askers ?? null, reads: !!s?.reads, prompts: !!s?.prompts }
   }
 
@@ -100,8 +108,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
    * What someone can help with: what they listed, and what their agent reported that they approved. It counts whether
    * or not a session is open.
    */
-  async function skills(member, settings) {
-    const { rows } = await pool.query(`select tag, state, (live_until > now()) as live from help_reported where member = $1 order by tag`, [member])
+  async function skills(member, settings, book) {
+    const rows = book ? (book.reported.get(member) ?? []) : (await pool.query(`select tag, state, (live_until > now()) as live from help_reported where member = $1 order by tag`, [member])).rows
     const all = new Set(settings.capabilities)
     for (const r of rows) {
       if (r.state !== 'offered' && !settings.capabilities.includes(r.tag)) continue
@@ -114,10 +122,10 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   /**
    * May this person help with this request: a matching skill, the asker allowed, the repository theirs.
    */
-  async function eligible(request, person, settings) {
+  async function eligible(request, person, book) {
     if (!person || String(person.id) === request.from_id) return false
-    const s = settings ?? (await settingsOf(String(person.id)))
-    const mine = await skills(String(person.id), s)
+    const s = await settingsOf(String(person.id), book)
+    const mine = await skills(String(person.id), s, book)
     if (!mine.all.some((c) => request.tags.includes(c))) return false
     if (s.askers && !s.askers.includes(request.from_id)) return false
     return await maySee(request.repo, person)
@@ -127,16 +135,16 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
    * Who could help with these capabilities on this repository: what they declared, never a rating. `online` is whether
    * any session of theirs is listed right now (the same minute the team view shows); those come first.
    */
-  async function helpers(who, { repo, tags }) {
-    const team = await people()
+  async function helpers(who, { repo, tags }, known) {
+    const [team, book] = await Promise.all([people(), known ?? readBook()])
     const { rows } = await pool.query("select distinct owner from presence where updated_at >= now() - interval '1 minutes'")
     const online = new Set(rows.map((r) => r.owner))
     const out = []
     for (const [id, person] of team) {
       if (id === me(who)) continue
-      const s = await settingsOf(id)
+      const s = await settingsOf(id, book)
       if (s.askers && !s.askers.includes(me(who))) continue
-      const mine = (await skills(id, s)).all
+      const mine = (await skills(id, s, book)).all
       if (!mine.length || (tags && !mine.some((t) => tags.includes(t)))) continue
       if (repo && !(await maySee(repo, person))) continue
       out.push({ member_id: id, name: person.name, capabilities: mine, online: online.has(id) })
@@ -184,12 +192,12 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   async function ask(who, { repo, need, tags }) {
     const given = typeof repo === 'string' ? repo.slice(0, 500) : ''
     const key = normalizeRepo(given)
-    if (key.length > MAX_REPO || !REPO.test(key) || hasSecret(given)) refuse(400, '"repo" should be a git remote URL or host/owner/name')
+    if (key.length > MAX_REPO || !REPO.test(key) || visible(given) !== given || hasSecret(given)) refuse(400, '"repo" should be a git remote URL or host/owner/name')
     await acceptRepo(key, who)
     const text = prose(need, 'need', MAX_NEED)
     const wanted = cleanTags(tags ?? [], 5)
     if (!wanted.length) refuse(400, 'say which capabilities are needed, e.g. ["figma"]')
-    await pool.query(`delete from help_requests where expires_at < now() - interval '${KEPT_DAYS} days'`)
+    await pool.query('delete from help_requests where expires_at < now()')
     const open = await pool.query(`select count(*)::int as n from help_requests where from_id = $1 and state <> 'closed' and ${live}`, [me(who)])
     if (open.rows[0].n >= OPEN_PER_PERSON) refuse(429, `you have ${OPEN_PER_PERSON} open requests: cancel one first`)
     const today = await pool.query(`select count(*)::int as n from help_requests where from_id = $1 and created_at > now() - interval '24 hours'`, [me(who)])
@@ -234,7 +242,10 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const chosen = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
     if (chosen.rows[0].n >= HELPERS_PER_REQUEST) refuse(429, `a request has at most ${HELPERS_PER_REQUEST} helpers`)
     if (theirs) await move(r.id, theirs.member, 'offered', "state = 'chosen'")
-    else await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'chosen')`, [r.id, String(person.id), person.name])
+    else {
+      const made = await pool.query(`insert into help_offers (request_id, member, name, state) values ($1, $2, $3, 'chosen') on conflict do nothing`, [r.id, String(person.id), person.name])
+      if (!made.rowCount) refuse(409, 'it changed meanwhile: look again')
+    }
     const now = await pool.query(`select count(*)::int as n from help_offers where request_id = $1 and state not in ('offered', 'declined')`, [r.id])
     if (now.rows[0].n > HELPERS_PER_REQUEST) {
       // Put back as it was: their own offer stays, and one made only by this call goes.
@@ -275,6 +286,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
         [`update help_offers set state = 'declined', report = null where request_id = $1 and state <> 'sent'`, [r.id]]
       ])
     } else {
+      // Said twice: it is off already.
+      if (r && (await offerOf(r.id, me(who)))?.state === 'declined') return { ok: true }
       const { rowCount } = await pool.query(`update help_offers set state = 'declined', report = null, updated_at = now() where request_id = $1 and member = $2 and state not in ('sent', 'declined')`, [String(id ?? ''), me(who)])
       if (!rowCount) {
         // "Not for me", said before there was any offer.
@@ -303,6 +316,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     ])
     const asked = []
     const toHelp = []
+    const book = requests.rows.length ? await readBook() : null
     for (const r of requests.rows) {
       if (!team.has(r.from_id)) continue
       const theirs = offers.rows.filter((o) => o.request_id === r.id && team.has(o.member))
@@ -311,12 +325,12 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
         if (!(await maySee(r.repo, who))) continue
         const shown = []
         for (const o of theirs) {
-          const gone = o.state !== 'sent' && o.state !== 'declined' && !(await eligible(r, team.get(o.member)))
+          const gone = o.state !== 'sent' && o.state !== 'declined' && !(await eligible(r, team.get(o.member), book))
           shown.push({ member_id: o.member, name: o.name, state: gone ? 'unavailable' : o.state === 'drafted' ? 'approved' : o.state, ...(o.confidence ? { confidence: o.confidence } : {}), ...(o.state === 'sent' ? { report: o.report } : {}) })
         }
         // Said only when there is no one left to ask, not when the first of several says no.
         const out = new Set(shown.filter((o) => o.state === 'declined' || o.state === 'unavailable').map((o) => o.member_id))
-        const nobody = r.state === 'open' && !!shown.length && out.size === shown.length && (await helpers(who, { repo: r.repo, tags: r.tags })).every((x) => out.has(x.member_id))
+        const nobody = r.state === 'open' && !!shown.length && out.size === shown.length && (await helpers(who, { repo: r.repo, tags: r.tags }, book)).every((x) => out.has(x.member_id))
         asked.push({
           ...base,
           nobody,
@@ -328,7 +342,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
         continue
       }
       const o = theirs.find((x) => x.member === id)
-      if (o?.state === 'declined' || (r.state !== 'open' && o?.state !== 'sent') || (!o && theirs.some((x) => x.state === 'sent')) || !(await eligible(r, team.get(id), mine))) continue
+      if (o?.state === 'declined' || (r.state !== 'open' && o?.state !== 'sent') || (!o && theirs.some((x) => x.state === 'sent')) || !(await eligible(r, team.get(id), book))) continue
       const state = o?.state ?? 'open'
       const readable = !forAgent || mine.reads || state === 'approved' || state === 'drafted'
       toHelp.push({
@@ -365,8 +379,9 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     const id = me(who)
     const { rows } = await pool.query(`select r.* from help_requests r join help_offers o on o.request_id = r.id where o.member = $1 and o.state = 'approved' and r.expires_at > now() limit 200`, [id])
     const person = (await people()).get(id)
+    const book = rows.length ? await readBook() : null
     for (const r of rows) {
-      if (!(await eligible(r, person))) await pool.query(`update help_offers set state = 'chosen', updated_at = now() where request_id = $1 and member = $2 and state = 'approved'`, [r.id, id])
+      if (!(await eligible(r, person, book))) await pool.query(`update help_offers set state = 'chosen', updated_at = now() where request_id = $1 and member = $2 and state = 'approved'`, [r.id, id])
     }
   }
 
@@ -513,9 +528,12 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     return { ok: true }
   }
 
-  /** What waits for your own yes, oldest first, with the exact text it is about. */
+  /** What waits for your own yes, reports first and each kind oldest first, with the exact text it is about. */
   async function pending(who) {
     const { asked, toHelp } = await inbox(who)
+    // The inbox lists the newest first.
+    toHelp.reverse()
+    asked.reverse()
     return [
       ...toHelp.filter((r) => r.state === 'drafted').map((r) => ({ id: r.id, what: 'report', repo: r.repo, from: r.from, text: r.report, hash: r.reportHash })),
       ...toHelp.filter((r) => r.state === 'chosen').map((r) => ({ id: r.id, what: 'task', repo: r.repo, from: r.from, text: r.need, hash: r.hash })),
@@ -553,7 +571,8 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
   }
 
   async function forget() {
-    await pool.query(`delete from help_requests where expires_at < now() - interval '${KEPT_DAYS} days'`)
+    // Nothing reads an expired request, so its text does not stay. One whose report was sent lives on from that day (approve).
+    await pool.query('delete from help_requests where expires_at < now()')
     await pool.query(`delete from help_log where at < now() - interval '30 days'`)
   }
 

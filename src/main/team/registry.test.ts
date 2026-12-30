@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Team } from './index'
 import { PERSONAL, Teams } from './registry'
 
@@ -109,4 +109,26 @@ describe('a repository never seen before', () => {
     expect(t.teamFor('github.com/me/private')).toBe(PERSONAL)
     expect(t.teamFor('github.com/me/private', true)).toBe('abc')
   })
+})
+
+it('names the teams whose last look at who is working failed, until one works again', async () => {
+  const t = new Teams(home())
+  const personal = t.get(PERSONAL)
+  expect(t.withoutPresence()).toEqual([])
+  const list = vi.spyOn((personal as unknown as { backend: { listPresence: () => Promise<unknown> } }).backend, 'listPresence').mockRejectedValue(new Error('offline'))
+  await personal.presence('all')
+  expect(t.withoutPresence()).toEqual([PERSONAL])
+  list.mockResolvedValue([])
+  await personal.presence('all')
+  expect(t.withoutPresence()).toEqual([])
+})
+
+it('one team that cannot upload does not stop the others', async () => {
+  const t = new Teams(home())
+  const personal = t.get(PERSONAL)
+  const other = { learnName: vi.fn(async () => {}), flush: vi.fn(async () => 1) }
+  vi.spyOn(personal, 'flush').mockRejectedValue(new Error('offline'))
+  vi.spyOn(t, 'all').mockReturnValue([personal, other as unknown as Team])
+  await expect(t.flush()).resolves.toBeUndefined()
+  expect(other.flush).toHaveBeenCalledTimes(1)
 })

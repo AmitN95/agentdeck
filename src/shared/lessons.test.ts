@@ -77,6 +77,36 @@ describe('tools in backups', () => {
     expect(b.tools).toEqual({ accepted: [tool(), note], dismissed: ['x1', 'x2'] })
   })
 
+  it('leaves out records that are damaged, counts them, and reads the rest', () => {
+    const skill = { teamId: 't', teamName: 'Acme', name: 'notes', description: 'd', author: 'Sam', files: [{ path: 'SKILL.md', content: 'x' }] }
+    const decision = { id: 'd1', at: '2026-12-20T10:00:00.000Z', repo: 'github.com/acme/shop', subject: 'a', kind: 'saved', actor: 'Dana', by: 'person', text: 'x', teamId: 't' } as never
+    const text = writeBackup({
+      exportedAt: '2026-12-20T10:00:00.000Z',
+      teams: [{ id: 't', name: 'Acme', lessons: [l(), l({ id: 'b', text: 'Second lesson' })] }, { id: 'u', name: 'Other', lessons: [l({ id: 'c', text: 'Third' })] }],
+      tools: { accepted: [tool()], dismissed: ['x1'] },
+      skills: [skill],
+      decisions: [decision]
+    })
+    expect(readBackup(text).damaged).toBeUndefined()
+    // Every record of one kind at a time: its JSON is cut.
+    const cut = (mark: RegExp) => text.split('\n').map((line) => (mark.test(line) ? line.replace(/([[{])"/, '$1') : line)).join('\n')
+    const kinds = [...new Set(text.split('\n').flatMap((line) => /<!-- ([a-z-]+) [[{]/.exec(line)?.[1] ?? []))]
+    expect(kinds.length).toBeGreaterThan(3)
+    for (const kind of kinds) {
+      const b = readBackup(cut(new RegExp(`<!-- ${kind} `)))
+      expect(b.damaged ?? 0, kind).toBeGreaterThanOrEqual(1)
+    }
+    const one = readBackup(text.replace(/("id":"b")/, '"id":'))
+    expect(one.damaged).toBe(1)
+    expect(one.teams.map((t) => t.lessons.length)).toEqual([1, 1])
+    expect(one.tools?.accepted).toHaveLength(1)
+  })
+
+  it('takes only agents there are', () => {
+    const text = writeBackup({ exportedAt: '2026-12-20T10:00:00.000Z', teams: [{ id: 't', name: 'Acme', lessons: [l({ agent: 'constructor' as never })] }] })
+    expect(readBackup(text).teams[0].lessons[0].agent).toBe('shell')
+  })
+
   it('a backup without tools (older AgentDeck) reads as before', () => {
     expect(readBackup(writeBackup({ exportedAt: '2026-12-20T10:00:00.000Z', teams: [{ id: 't', name: 'Acme', lessons: [l()] }] })).tools).toBeUndefined()
   })

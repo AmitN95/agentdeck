@@ -257,7 +257,7 @@ const inFront = (text: string, edit: (front: string) => string) => text.replace(
 export function addSeen(text: string, line: string, today: string): string {
   let out = inFront(text.replace(/\r\n?/g, '\n'), (front) => front.replace(/^(updated:[ \t]*).*$/m, (_m, p: string) => `${p}${today}`))
   if (!out.includes(SEEN_MARK)) out = `${out.replace(/\n*$/, '\n')}\n${SEEN_MARK}\n`
-  return out.replace(SEEN_MARK, `${SEEN_MARK}\n- ${oneLine(line)}`).replace(/\n*$/, '\n')
+  return out.replace(SEEN_MARK, () => `${SEEN_MARK}\n- ${oneLine(line)}`).replace(/\n*$/, '\n')
 }
 
 /** Marks a note as replaced (status line only). */

@@ -12,8 +12,8 @@ export const pingUrl = (url: string): boolean => {
   }
 }
 
-export function pingText(s: Pick<Session, 'repoKey' | 'status' | 'attention' | 'resolved' | 'exitCode'>): string | null {
-  const what = { 'needs-you': 'needs you', done: 'finished', stopped: 'stopped', working: null, resolved: null }[sessionState(s)]
+export function pingText(s: Pick<Session, 'repoKey' | 'status' | 'attention' | 'resolved' | 'exitCode' | 'idle'>): string | null {
+  const what = { 'needs-you': 'needs you', done: 'finished', stopped: 'stopped', ready: null, working: null, resolved: null }[sessionState(s)]
   return what ? `AgentDeck: a session in ${s.repoKey.split('/').pop()} ${what}.` : null
 }
 

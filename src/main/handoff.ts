@@ -45,6 +45,8 @@ export interface AgentIo {
   live(): boolean
   /** The terminal's recent output. */
   screen(): string
+  /** How much it has written so far, in characters. The screen above stops growing at its limit; this does not. */
+  output?(): number
   write(data: string): void
   /** Ends the process (SIGTERM, then SIGKILL) and waits for it. */
   kill(): Promise<void>
@@ -101,18 +103,19 @@ export async function stopAgent(
     io.write('\x1b') // dismiss a permission prompt rather than answer it
     await sleep(t.poll * 2)
   }
-  const before = io.screen().length
+  const written = () => io.output?.() ?? io.screen().length
+  const before = written()
   io.write(WRAP_UP)
   await sleep(t.poll)
   io.write('\r')
-  const answered = await until(() => io.screen().length > before + WRAP_UP.length + 40 || !io.live(), t.wrapUp, t.poll)
+  const answered = await until(() => written() > before + WRAP_UP.length + 40 || !io.live(), t.wrapUp, t.poll)
   if (answered && io.live()) {
     // Quiet for `settle` after its last output: it has finished the reply.
-    let last = io.screen().length
+    let last = written()
     let quietSince = Date.now()
     await until(
       () => {
-        const n = io.screen().length
+        const n = written()
         if (n !== last) {
           last = n
           quietSince = Date.now()

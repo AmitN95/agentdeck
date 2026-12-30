@@ -1,3 +1,4 @@
+import { contextSlug } from './contextlink'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -44,7 +45,7 @@ describe('ToolFinder: suggestions, accepting, trusting', () => {
   it('accepts a command, writes it for the project, and will not take the same name twice', () => {
     const { f, d } = finder()
     seed(f, suggestion('s1'), suggestion('s2'))
-    const ctx = join(d, 'ctx', 'default', 'github-com-acme-shop')
+    const ctx = join(d, 'ctx', 'default', contextSlug('github.com/acme/shop'))
     mkdirSync(ctx, { recursive: true })
     f.accept('s1', { name: 'run-tests', content: 'npm test' } as never)
     expect(f.view().accepted.map((t) => t.name)).toEqual(['run-tests'])
@@ -69,7 +70,7 @@ describe('ToolFinder: suggestions, accepting, trusting', () => {
     const { f, d } = finder()
     const content = 'make lint'
     const tool = { id: 't1', repoKey: 'github.com/acme/shop', repoName: 'shop', type: 'command', name: 'lint', description: 'd', content, sha256: sha(content), status: 'approved', createdAt: '2026-01-01T00:00:00Z' } as unknown as SharedTool
-    mkdirSync(join(d, 'ctx', 'team1', 'github-com-acme-shop'), { recursive: true })
+    mkdirSync(join(d, 'ctx', 'team1', contextSlug('github.com/acme/shop')), { recursive: true })
     f.setTeamTools('team1', [tool])
     f.setTeamTools('team1', [tool]) // unchanged: nothing to deliver
     expect(f.teamView('team1')[0]).toMatchObject({ tampered: false, trusted: false })
@@ -89,7 +90,7 @@ describe('ToolFinder: suggestions, accepting, trusting', () => {
 
   it('delivers the heavy-output note and every project again on demand', () => {
     const { f, d } = finder()
-    const ctx = join(d, 'ctx', 'default', 'github-com-acme-shop')
+    const ctx = join(d, 'ctx', 'default', contextSlug('github.com/acme/shop'))
     mkdirSync(ctx, { recursive: true })
     const s = { ...suggestion('h1', 'note'), pattern: 'heavy' } as unknown as ToolSuggestion
     seed(f, s)

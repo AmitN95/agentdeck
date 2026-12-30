@@ -114,7 +114,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
 
     const found = new Map()
     const ticket = (name, repo, at) => {
-      const t = found.get(name) ?? { ticket: name, repo, sessions: [], pr: null, holder: null, mine: 0, lastAt: 0 }
+      const t = found.get(name) ?? { ticket: name, repo, sessions: [], people: new Set(), pr: null, holder: null, mine: 0, lastAt: 0 }
       found.set(name, t)
       t.lastAt = Math.max(t.lastAt, +at || 0)
       return t
@@ -123,6 +123,8 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     for (const r of reported) {
       for (const name of r.tickets) {
         const t = ticket(name, r.repo, r.updated_at)
+        // Who worked on it, also once their session ended.
+        t.people.add(r.user_name)
         // Rows are oldest first, so the latest report of a pull request wins.
         if (r.pr) t.pr = r.pr
         if (r.member === mine && r.tokens) t.mine += Object.values(r.tokens).reduce((n, c) => n + total(c), 0)
@@ -137,6 +139,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
       column: column({ pr: t.pr, sessions: t.sessions, held: !!t.holder }),
       holder: t.holder,
       sessions: t.sessions,
+      people: [...t.people].slice(-20),
       pr: t.pr,
       ...(t.mine ? { myTokens: t.mine } : {}),
       lastAt: new Date(t.lastAt).toISOString()
@@ -159,6 +162,9 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
 
   const wasListed = async (session, user) =>
     (await pool.query("select 1 as found from work_events where session = $1 and user_name = $2 and type in ('session.started', 'session.status') limit 1", [session, user])).rows.length > 0
+
+  /** Signing out of a board view ends it. */
+  const end = (raw) => pool.query('delete from board_keys where hash = $1', [sha256(raw)])
 
   const routes = {
     'PUT /v1/work': async (req, _url, who) => {
@@ -200,7 +206,7 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
           [w.session, w.repo, member, w.user, w.agent, w.tickets, w.pr && JSON.stringify(w.pr), w.tokens && JSON.stringify(w.tokens)]
         )
         // Field by field: a database may hand an object back with its keys in another order.
-        if (w.pr && Object.entries(w.pr).some(([k, v]) => before?.pr?.[k] !== v)) await log.record('pr.updated', { ...w, pr: w.pr })
+        if (w.pr && Object.entries(w.pr).some(([k, v]) => before?.pr?.[k] !== v)) await log.record('pr.updated', { ...w, member, pr: w.pr })
       }
       return { ok: true }
     },
@@ -222,5 +228,5 @@ export function board({ pool, log, body, HttpError, helpers, teamName = 'AgentDe
     'POST /v1/board/session': async (_req, _url, who) => ({ token: await key(BOARD_PREFIX, who, 12 * 3600), name: who.name })
   }
 
-  return { routes, identify, isKey: (raw) => raw.startsWith(LINK_PREFIX) || raw.startsWith(BOARD_PREFIX) }
+  return { routes, identify, end, isKey: (raw) => raw.startsWith(LINK_PREFIX) || raw.startsWith(BOARD_PREFIX) }
 }

@@ -1,8 +1,8 @@
 # The team board
 
 A self-hosted team server (Docker, Google Cloud, AWS, Railway) serves a board in the browser. Nothing else to install:
-update the server, then choose **Team → Open team board** in AgentDeck. Anyone with a member token or invite code can also
-open `<server>/board` and paste it. Supabase teams don't have the board.
+update the server, then choose **Team → Open team board** in AgentDeck. Anyone in the team can also
+open `<server>/board` and sign in with an invite code, the admin code or a passkey. Supabase teams don't have the board.
 
 The same page is the team's console, with **Lessons**, **People**, **Tokens**, **Settings** (admins only) and **Connect** beside the board: see
 [Run a team this way](connect.md#run-a-team-this-way-admin).
@@ -17,6 +17,9 @@ A waiting session says why, when its agent does: for approval, for an answer, st
 blocked by failing checks, or waiting for other work. Sessions running
 inside AgentDeck do not say yet.
 
+A ticket under Working or In review says **needs a person** when one of its agents waits beside another that works. The
+ticket's panel lists everybody on it.
+
 A live session also shows its model, when known.
 
 Only sessions started from a ticket (Linear or GitHub issue) and shared with the team appear. It shows no titles, branch
@@ -26,7 +29,7 @@ A session’s pull request and token counts are taken only from the person whose
 
 Pull request state comes from each person's AgentDeck, which reads it with their `gh`. It updates while their app runs.
 
-Search by ticket, repository or person (press `/`), narrow to one repository or to **Only mine**, and see totals under
+Choosing a person also shows their work whose session has ended. Search by ticket, repository or person (press `/`), narrow to one repository or to **Only mine**, and see totals under
 **Tokens**. It follows your system's light or dark appearance, or the one you pick, and works on a phone. It refreshes every
 15 seconds; if the server cannot be reached it says so and keeps you signed in.
 

@@ -1,6 +1,7 @@
 // Claude Code on the web reads a project's own .claude/settings.json and .mcp.json, and nothing from this computer. This writes
 // the files that make such a session show on the team and use its lessons. Nothing about the team is written into them: the
 // server's address and the token are variables of the cloud environment, so the files are safe in a public repository.
+import { writeOwnFile } from './safe-write'
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import reporter from '../../server/reporter.mjs?raw'
@@ -85,7 +86,7 @@ export async function writeWebSetup(dir: string): Promise<WebSetup> {
   mkdirSync(join(dir, '.claude'), { recursive: true })
   writeFileSync(join(dir, SCRIPT), reporter)
   writeFileSync(join(dir, SETTINGS), `${JSON.stringify(settings, null, 2)}\n`)
-  writeFileSync(join(dir, MCP), `${JSON.stringify(mcp, null, 2)}\n`)
+  writeOwnFile(join(dir, MCP), `${JSON.stringify(mcp, null, 2)}\n`)
   const files = [SCRIPT, SETTINGS, MCP]
   // A cloud session gets a clone, so a file git ignores never reaches it. check-ignore fails when nothing is ignored.
   const ignored = await git(dir, ['check-ignore', ...files]).then((out) => out.split('\n').filter(Boolean), () => [])

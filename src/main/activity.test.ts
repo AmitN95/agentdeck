@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Presence, Session } from '../shared/types'
-import { ActivityLog, diffActivity, type Snapshot } from './activity'
+import { ActivityLog, diffActivity, settled, type Snapshot } from './activity'
 
 const p = (over: Partial<Presence> = {}): Presence => ({
   id: 'p1',
@@ -33,6 +33,20 @@ describe('team activity', () => {
     ])
     const ended = diffActivity({ ...empty, presence: [p()] }, empty, me, teamOf)
     expect(ended[0]).toMatchObject({ kind: 'finished', who: 'Dana', project: 'shop' })
+  })
+
+  it('does not take a team that cannot be reached for one that everybody left', () => {
+    const online = { ...empty, presence: [p()] }
+    const off = settled(online, { ...empty, away: ['t1'] })
+    expect(diffActivity(online, off, me, teamOf)).toEqual([])
+    const back = settled(off, { ...empty, presence: [p()] })
+    expect(diffActivity(off, back, me, teamOf)).toEqual([])
+    expect(diffActivity(back, settled(back, empty), me, teamOf).map((e) => e.kind)).toEqual(['finished'])
+    // Opened offline: the first answer is a baseline, the next is news.
+    const cold = settled(null, { ...empty, away: ['t1'] })
+    const still = settled(cold, { ...empty, away: ['t1'] })
+    expect(diffActivity(still, online, me, teamOf)).toEqual([])
+    expect(diffActivity(online, { ...empty, presence: [p(), p({ id: 'p2' })] }, me, teamOf)).toHaveLength(1)
   })
 
   it('reports lessons, approved skills and tools, and your pull requests and resolved sessions', () => {

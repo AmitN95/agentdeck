@@ -47,3 +47,12 @@ describe('approving a shared plan', () => {
     expect(approve).toHaveBeenCalledWith('t', 'q', hash, '/repo', expect.anything())
   })
 })
+
+describe('someone who has not joined', () => {
+  it('is not shown as if they had only not answered', () => {
+    const waiting = { ...team, people: [...team.people, { id: 'dana', name: 'Dana', invited: true }], queues: [{ ...team.queues[0], members: ['me', 'dana'], tasks: [{ id: 'c', title: 'Theirs', prompt: 'x', agent: 'claude' as const, assignee: 'dana' }] }] }
+    render(<SharedQueues teams={[waiting]} projects={[]} onProjects={() => {}} onEdit={() => {}} onChanged={() => {}} />)
+    fireEvent.click(screen.getByText('Plan'))
+    expect(screen.getByText('invited, not joined yet')).toBeTruthy()
+  })
+})

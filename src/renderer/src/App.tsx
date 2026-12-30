@@ -34,7 +34,9 @@ import { ContextNote } from './InitialContext'
 import { SettingsDialog } from './SettingsDialog'
 import { LearningDialog } from './LearningDialog'
 import { backdrop } from './backdrop'
-import { useDialog } from './dialog'
+import { modalOpen, useDialog } from './dialog'
+import { useDiscard } from './Discard'
+import { cleanError } from './errors'
 import mark from '../../../assets/brand/mark.svg'
 import markLight from '../../../assets/brand/mark-light.svg'
 
@@ -79,6 +81,8 @@ function buildTree(view: TeamsView | null, sessions: Session[], teammates: Prese
     }
     for (const s of sessions) if (teamOf(s.teamId) === t.id) project(s.repoKey).sessions.push(s)
     for (const p of teammates) if (p.teamId === t.id) project(p.repo).teammates.push(p)
+    // Resolved sessions go last; the shortcuts follow the same order.
+    for (const p of projects.values()) p.sessions.sort((a, b) => Number(!!a.resolved) - Number(!!b.resolved))
     return { id: t.id, name: t.name, ok: t.ok, projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name)) }
   })
 }
@@ -94,13 +98,14 @@ export function App() {
   const [teams, setTeams] = useState<TeamsView | null>(null)
   const suggested = useReviewCount()
   const help = useHelp()
-  const [helpTeam, setHelpTeam] = useState<string>()
+  // Counted, so asking for the same team again goes back to it.
+  const [helpAsk, setHelpAsk] = useState<{ team?: string; n: number }>({ n: 0 })
   const [teammates, setTeammates] = useState<Presence[]>([])
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [settings, setSettings] = useState<Settings | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   useEffect(() => {
-    void window.api.settings().then((r) => setSettings(r.settings))
+    void window.api.settings().then((r) => setSettings(r.settings), () => {})
     return window.api.onSettings(setSettings)
   }, [])
   useAppearance(settings)
@@ -112,7 +117,7 @@ export function App() {
   helpRef.current = (c) => {
     const doing = c.id ? sessions.find((s) => s.help?.request === c.id) : undefined
     if (doing) return openRef.current(doing.id)
-    setHelpTeam(c.team)
+    setHelpAsk((was) => ({ team: c.team, n: was.n + 1 }))
     setView('help')
   }
   // The app menu and the menu bar / tray icon.
@@ -120,7 +125,7 @@ export function App() {
     () =>
       window.api.onCommand((c) => {
         // A dialog is modal: the menu does not stack another on it, or act on what is behind it.
-        const modal = !!document.querySelector('.modal-bg:not(.ghost)')
+        const modal = modalOpen()
         if (modal && ['new-session', 'tickets', 'add-tasks', 'teams', 'settings', 'search', 'notifications', 'step-session', 'next-for-you'].includes(c.type)) return
         if (modal && c.type === 'session-action' && (c.action === 'rename' || c.action === 'learning' || c.action === 'changes')) return
         if (c.type === 'session-action') {
@@ -144,7 +149,7 @@ export function App() {
           }
         } else if (c.type === 'open-session') openRef.current(c.id)
         else if (c.type === 'new-session') setShowNew(true)
-        else if (c.type === 'tickets') (setShowNew(false), setStartOn(null), setBrowsing(true))
+        else if (c.type === 'tickets') setBrowsing(true)
         else if (c.type === 'overview') setPanel(true)
         else if (c.type === 'toggle-overview') toggleOverview()
         else if (c.type === 'tools') setView('tools')
@@ -210,9 +215,9 @@ export function App() {
     void window.api.overviewWindowOpen().then(setPopped)
     return window.api.onOverviewWindow(setPopped)
   }, [])
-  const [toolsTab, setToolsTab] = useState<ToolsTab>('review')
+  const [toolsAsk, setToolsAsk] = useState<{ tab: ToolsTab; n: number }>({ tab: 'review', n: 0 })
   const openTools = (tab: ToolsTab) => {
-    setToolsTab(tab)
+    setToolsAsk((was) => ({ tab, n: was.n + 1 }))
     setView('tools')
   }
   const [query, setQuery] = useState('')
@@ -226,27 +231,32 @@ export function App() {
 
   // Teams and teammates' sessions, refreshed every 10 seconds.
   useEffect(() => {
+    // Answers can arrive out of order when a server is slow: an older one never replaces a newer one.
+    let turn = 0
+    let teamsAt = 0
+    let matesAt = 0
     const load = () => {
-      void window.api.teams().then(setTeams)
-      void window.api.teamPresence().then(setTeammates)
+      const mine = ++turn
+      void window.api.teams().then((v) => mine > teamsAt && ((teamsAt = mine), setTeams(v)), () => {})
+      void window.api.teamPresence().then((v) => mine > matesAt && ((matesAt = mine), setTeammates(v)), () => {})
     }
     load()
     const t = setInterval(load, 10_000)
-    return () => clearInterval(t)
+    return () => ((teamsAt = matesAt = Infinity), clearInterval(t))
   }, [showTeam, teamSettingsId])
 
   useEffect(() => {
     void window.api.listSessions().then((list) => {
       setSessions(list)
       setActiveId((cur) => cur ?? list[0]?.id ?? null)
-    })
+    }, () => {})
     return window.api.onSessions(setSessions)
   }, [])
 
   // Cmd+N new session, Cmd+1..9 jump to a session.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(isMac ? e.metaKey : e.ctrlKey) || document.querySelector('.modal-bg:not(.ghost)')) return
+      if (!(isMac ? e.metaKey : e.ctrlKey) || modalOpen()) return
       // ⌘N, ⌘0, ⌘, and text size come from the app menu (commands below).
       if (/^[1-9]$/.test(e.key)) {
         const s = ordered[Number(e.key) - 1]
@@ -262,6 +272,8 @@ export function App() {
   const ordered = tree.flatMap((t) => t.projects.flatMap((p) => p.sessions))
   const multiTeam = (teams?.teams.length ?? 1) > 1
   const offline = teams?.teams.filter((t) => !t.ok) ?? []
+  // Only a self-hosted server has help. Out of reach, it cannot say whether it does: Help stays, and says so.
+  const helpAway = offline.filter((t) => t.backend === 'selfhosted')
   const pending = teams?.teams.reduce((n, t) => n + t.pending, 0) ?? 0
 
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null
@@ -285,7 +297,11 @@ export function App() {
   const [browsing, setBrowsing] = useState(false)
   // Which Settings tab to open on, when something sends you there for a reason.
   const [settingsTab, setSettingsTab] = useState<'connections' | 'general' | 'data' | 'updates'>()
-  const connect = () => (setBrowsing(false), setShowNew(false), setStartOn(null), setSettingsTab('connections'), setShowSettings(true))
+  // New session is gone, with the ticket and team it was opened for: the next one starts clean.
+  const closeNew = () => (setShowNew(false), setNewTeam(undefined), setStartOn(null))
+  // An error to show in a session that was just started.
+  const [startError, setStartError] = useState<{ id: string; text: string } | null>(null)
+  const connect = () => (setBrowsing(false), closeNew(), setSettingsTab('connections'), setShowSettings(true))
   const [startOn, setStartOn] = useState<Ticket | null>(null)
   // Again after Settings closes: that is where Linear is connected.
   useEffect(() => void window.api.linearStatus()?.then((s) => setLinear(!!s?.connected), () => {}), [showSettings])
@@ -295,6 +311,9 @@ export function App() {
   const split = splitId && splitId !== active?.id ? (sessions.find((s) => s.id === splitId) ?? null) : null
   // The menu bar's Session menu acts on the session in front of you: the focused half of a split, none outside Sessions.
   const shownId = view !== 'sessions' ? null : ((split && rightFocused ? split.id : active?.id) ?? null)
+  // The selected session is never out of sight in a long list.
+  // void: newer Chromium returns a promise here, which React would call as the effect's clean-up.
+  useEffect(() => void document.querySelector('.tree .session.active')?.scrollIntoView?.({ block: 'nearest' }), [shownId])
   const besideId = view === 'sessions' ? (split?.id ?? null) : null
   useEffect(() => window.api.sessionShown?.(shownId, besideId), [shownId, besideId])
 
@@ -340,7 +359,7 @@ export function App() {
             <Icon name="tools" size={14} />
             <span className="view-name">Tools</span>
           </button>
-          {help.teams.length > 0 && (
+          {(help.teams.length > 0 || helpAway.length > 0) && (
             <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
               <Icon name="helping" size={14} />
               <span className="view-name">Help</span>
@@ -364,8 +383,8 @@ export function App() {
                   <div className="tree-head team-head">
                     <button className="disclosure" aria-expanded={teamOpen} onClick={() => toggle(`t:${team.id}`)}>
                       <span className="chev">›</span>
-                      <span className="tree-name">{team.name}</span>
-                      {!team.ok && <span className="warn small-dot" title="Offline">●</span>}
+                      <span className="tree-name" dir="auto">{team.name}</span>
+                      {!team.ok && <span className="warn small-dot" role="img" aria-label="Offline" title="Offline">●</span>}
                       {!teamOpen && teamWaiting > 0 && <span className="badge">{teamWaiting}</span>}
                     </button>
                     <button
@@ -378,18 +397,16 @@ export function App() {
                     >
                       +
                     </button>
-                    <button
-                      className="tree-settings"
-                      title={`${team.name} settings`}
-                      onClick={() => setTeamSettingsId(team.id)}
-                    >
-                      <Icon name="gear" size={14} />
-                    </button>
+                    {team.id !== 'personal' && (
+                      <button className="tree-settings" title={`${team.name} settings`} onClick={() => setTeamSettingsId(team.id)}>
+                        <Icon name="gear" size={14} />
+                      </button>
+                    )}
                   </div>
                 )}
                 <div className={`tree-body ${teamOpen ? 'open' : ''}`}>
                   <div className="tree-inner">
-                    {team.projects.length === 0 && <p className="tree-empty">No sessions yet</p>}
+                    {!team.ok ? <p className="tree-empty">Offline. Teammates’ sessions are not shown.</p> : team.projects.length === 0 && <p className="tree-empty">No sessions yet</p>}
                     {team.projects.map((p) => {
                       const key = `p:${team.id}:${p.key}`
                       const open = !collapsed.has(key)
@@ -398,12 +415,12 @@ export function App() {
                         <div key={p.key} className="tree-project">
                           <button className="disclosure project-head" aria-expanded={open} onClick={() => toggle(key)} title={p.key}>
                             <span className="chev">›</span>
-                            <span className="tree-name">{p.name}</span>
+                            <span className="tree-name" dir="auto">{p.name}</span>
                             <span className="count">{!open && pWaiting > 0 ? <span className="badge">{pWaiting}</span> : p.sessions.length + p.teammates.length}</span>
                           </button>
                           <div className={`tree-body ${open ? 'open' : ''}`}>
                             <div className="tree-inner">
-                              {[...p.sessions].sort((a, b) => Number(!!a.resolved) - Number(!!b.resolved)).map((s) => (
+                              {p.sessions.map((s) => (
                                 <button
                                   key={s.id}
                                   className={`session ${s.resolved ? 'resolved' : ''} ${view === 'sessions' && (s.id === activeId || s.id === split?.id) ? 'active' : ''}`}
@@ -420,7 +437,7 @@ export function App() {
                                   title="Right-click or Shift+F10 for actions, F2 to rename"
                                 >
                                   <span className={`dot ${sessionState(s)}`} aria-hidden="true" />
-                                  <span className="session-title">{s.title}</span>
+                                  <span className="session-title" dir="auto">{s.title}</span>
                                   {warningCount(s) > 0 && <span className="warn-mark" title="Has warnings: open the session for details"><Icon name="alert" size={12} /></span>}
                                   {!!s.subagents?.running && (
                                     <span className="sub-count" title={`${s.subagents.running} sub-agent${s.subagents.running === 1 ? '' : 's'} working`}>
@@ -447,12 +464,12 @@ export function App() {
                                   title={`${m.user} · ${m.machine}${m.tickets?.length ? ` · ${m.tickets.join(', ')}` : ''}${m.branch ? ` · ${m.branch}` : ''}${m.agent in AGENTS ? ` · ${AGENTS[m.agent].label}` : ''}${m.model ? ` · ${m.model}` : ''}${m.reason && WAIT_REASON[m.reason] ? ` · ${WAIT_REASON[m.reason]}` : ''}`}
                                 >
                                   <span className={`dot ${m.status}`} aria-hidden="true" />
-                                  <span className="session-title">{m.title}</span>
+                                  <span className="session-title" dir="auto">{m.title}</span>
                                   {m.machine.startsWith('remote') && <span className="remote-tag">remote</span>}
                                   {m.machine === 'Claude Code on the web' && <span className="remote-tag">web</span>}
                                   <span className="session-sub">
                                     {m.status === 'running' ? 'Working' : m.status === 'waiting' ? 'Waiting' : 'Stopped'}
-                                    <span className="agent who"> · {m.user}</span>
+                                    <span className="agent who"> · <bdi>{m.user}</bdi></span>
                                   </span>
                                 </div>
                               ))}
@@ -511,9 +528,9 @@ export function App() {
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'help' ? (
-          <HelpView loaded={help.loaded} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpTeam} sessions={sessions} onOpen={openSession} />
+          <HelpView loaded={help.loaded} failed={help.failed} offline={helpAway} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpAsk.team} asked={helpAsk.n} sessions={sessions} onOpen={openSession} />
         ) : view === 'tools' ? (
-          <ToolsPanel tab={toolsTab} onAddTeam={() => setShowTeam(true)} />
+          <ToolsPanel tab={toolsAsk.tab} asked={toolsAsk.n} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
           <div className={`split ${split ? 'on' : ''}`}>
             <div className={`pane ${split && !rightFocused ? 'focused' : ''}`} onMouseDownCapture={() => setRightFocused(false)}>
@@ -523,6 +540,7 @@ export function App() {
                 help={help}
                 action={pendingAction?.id === active.id ? pendingAction : undefined}
                 onActionDone={() => setPendingAction(null)}
+                startError={startError?.id === active.id ? startError.text : ''}
               />
             </div>
             {split && (
@@ -568,10 +586,8 @@ export function App() {
       {(showTeam || teamSettingsId) && (
         <TeamDialog
           initial={teamSettingsId ? { name: 'team', id: teamSettingsId } : undefined}
-          onClose={() => {
-            setShowTeam(false)
-            setTeamSettingsId(null)
-          }}
+          onClose={() => (setShowTeam(false), setTeamSettingsId(null))}
+          onHelp={(team) => (setShowTeam(false), setTeamSettingsId(null), helpRef.current({ team }))}
         />
       )}
       {showSettings && settings && <SettingsDialog settings={settings} initialTab={settingsTab} onClose={() => (setShowSettings(false), setSettingsTab(undefined))} />}
@@ -591,17 +607,17 @@ export function App() {
           sessions={sessions}
           onConnect={connect}
           initialTicket={startOn}
-          onOpenSession={(id) => (setShowNew(false), setStartOn(null), openSession(id))}
-          onPlan={(p) => (setShowNew(false), setNewTeam(undefined), setView('sessions'), setPlan(p))}
-          onManageProfiles={() => (setShowNew(false), setNewTeam(undefined), openTools('profiles'))}
+          onOpenSession={(id) => (closeNew(), openSession(id))}
+          onPlan={(p) => (closeNew(), setView('sessions'), setPlan(p))}
+          onManageProfiles={() => (closeNew(), openTools('profiles'))}
           teams={teams}
           initialTeam={newTeam}
-          onClose={() => (setShowNew(false), setNewTeam(undefined), setStartOn(null))}
-          onCreated={(s) => {
-            setShowNew(false)
-            setNewTeam(undefined)
-            setStartOn(null)
+          onClose={closeNew}
+          onCreated={(s, problem) => {
+            closeNew()
             openSession(s.id)
+            setStartError(problem?.text ? { id: s.id, text: problem.text } : null)
+            if (problem?.tasks) setPlan(problem.tasks)
           }}
         />
       )}
@@ -619,7 +635,8 @@ function Act({
   role,
   on,
   title,
-  pressed
+  pressed,
+  disabled
 }: {
   icon: IconName
   label: string
@@ -631,11 +648,13 @@ function Act({
   title?: string
   /** For a switch: whether it is on. */
   pressed?: boolean
+  disabled?: boolean
 }) {
   return (
     <button
       className={`act ${className ?? ''} ${on ? 'on' : ''}`}
       onClick={onClick}
+      disabled={disabled}
       title={title ?? label}
       aria-label={label}
       aria-pressed={pressed}
@@ -656,18 +675,29 @@ function SessionView({
   help,
   action,
   onActionDone,
-  onCloseSplit
+  onCloseSplit,
+  startError = ''
 }: {
   session: Session
   help: ReturnType<typeof useHelp>
   action?: { action: 'rename' | 'learning' | 'changes'; n: number }
   onActionDone?: () => void
   onCloseSplit?: () => void
+  /** What went wrong right after it was started. */
+  startError?: string
 }) {
   const [tab, setTab] = useState<'terminal' | 'changes'>('terminal')
   const [renaming, setRenaming] = useState(false)
-  const [error, setError] = useState('')
-  const run = (p: Promise<unknown>) => p.catch((e: Error) => setError(e.message))
+  const [error, setError] = useState(startError)
+  useEffect(() => void (startError && setError(startError)), [startError])
+  // What works takes the last error away.
+  const run = (p: Promise<unknown>) => p.then(() => setError(''), (e) => setError(cleanError(e)))
+  const [resuming, setResuming] = useState(false)
+  const resume = () => {
+    if (resuming) return
+    setResuming(true)
+    void run(window.api.restart(session.id)).then(() => setResuming(false))
+  }
 
   const [learning, setLearning] = useState(false)
   const saveLearning = () => setLearning(true)
@@ -689,6 +719,7 @@ function SessionView({
           {renaming ? (
             <input
               className="title rename"
+              dir="auto"
               autoFocus
               defaultValue={session.title}
               aria-label="Session name"
@@ -710,6 +741,7 @@ function SessionView({
           ) : (
             <button
               className="title"
+              dir="auto"
               title="Rename: double-click, or press Enter"
               onDoubleClick={() => setRenaming(true)}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === 'F2') && (e.preventDefault(), setRenaming(true))}
@@ -747,7 +779,7 @@ function SessionView({
         {/* The everyday three. Everything else is under More and in the Session menu, each with its shortcut. */}
         <div className="actions">
           {session.status === 'exited' && (
-            <Act icon="play" label="Resume" title={`Resume (${shortcut('Enter')})`} onClick={() => void run(window.api.restart(session.id))} />
+            <Act icon="play" label="Resume" title={`Resume (${shortcut('Enter')})`} disabled={resuming} onClick={resume} />
           )}
           {session.agent === 'claude' && (session.remoteControl || session.remotePending) && (
             <Act
@@ -775,10 +807,15 @@ function SessionView({
       <SubAgents session={session} />
       <AgentRuns sessionId={session.id} />
       <SessionStats session={session} onError={setError} />
-      {error && <div className="error" onClick={() => setError('')}>{error}</div>}
+      {error && (
+        <div className="error with-dismiss" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError('')}>Dismiss</button>
+        </div>
+      )}
       <div className="term-wrap" style={{ display: tab === 'terminal' ? 'flex' : 'none' }}>
         <TerminalPane id={session.id} visible={tab === 'terminal'} />
-        <StoppedNotice session={session} onResume={() => void run(window.api.restart(session.id))} />
+        <StoppedNotice session={session} busy={resuming} onResume={resume} />
       </div>
       {session.help && <HelpReport session={session} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} />}
       {tab === 'changes' && <Changes session={session} onError={setError} />}
@@ -798,7 +835,7 @@ function TerminalPane({ id, visible }: { id: string; visible: boolean }) {
     const ro = new ResizeObserver(refit)
     ro.observe(host.current!)
     refit()
-    term.focus()
+    if (!modalOpen()) term.focus()
     return () => {
       ro.disconnect()
       el.remove()
@@ -809,7 +846,8 @@ function TerminalPane({ id, visible }: { id: string; visible: boolean }) {
       const { fit, term } = getTerminal(id)
       requestAnimationFrame(() => {
         fit.fit()
-        term.focus()
+        // Keys typed in an open dialog are not for the agent.
+        if (!modalOpen()) term.focus()
       })
     }
   }, [visible, id])
@@ -838,7 +876,8 @@ function NewSession({
   teams: TeamsView | null
   initialTeam?: string
   onClose: () => void
-  onCreated: (s: Session) => void
+  /** `problem`: what did not work after the session was started, and the tasks that were not queued. */
+  onCreated: (s: Session, problem?: { text?: string; tasks?: Prefill }) => void
   onPlan: (p: Prefill) => void
   onManageProfiles: () => void
 }) {
@@ -861,16 +900,22 @@ function NewSession({
   const [title, setTitle] = useState(initialTicket ? `${initialTicket.identifier} ${initialTicket.title}` : '')
   const [ticket, setTicket] = useState<Ticket | null>(initialTicket)
   const [choosing, setChoosing] = useState(false)
-  const dialog = useDialog(onClose)
   const [startTicket, setStartTicket] = useState(localStorage.getItem('agentdeck.startTicket') !== 'false')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // About the chosen project; kept apart so it goes when you choose another.
+  const [repoError, setRepoError] = useState('')
   const [installed, setInstalled] = useState<Record<AgentId, string | null> | null>(null)
   const [favorite, setFavorite] = useState<AgentId | ''>('')
   const [defaults, setDefaults] = useState<Settings['agentModels']>({})
   const [model, setModel] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [from, setFrom] = useState('')
+  // A ticket's own name is not something you typed.
+  const ticketName = ticket ? `${ticket.identifier} ${ticket.title}` : ''
+  const typed = !!((title.trim() && title !== ticketName) || queued.trim() || from.trim())
+  const { close, leave, ask } = useDiscard(typed, onClose, 'The session is not started and what you typed is not saved.')
+  const dialog = useDialog(close)
   const [setups, setSetups] = useState<Settings['repoSetup']>({})
   const [setup, setSetup] = useState('')
   const [checks, setChecks] = useState<Settings['repoCheck']>({})
@@ -878,17 +923,18 @@ function NewSession({
   const [remote, setRemote] = useState(false)
   const [hidden, setHidden] = useState(false)
   // Who this project is shared with when "Share with" is left alone.
-  const [repoTeam, setRepoTeam] = useState('personal')
+  // null: not known yet.
+  const [repoTeam, setRepoTeam] = useState<string | null>(null)
   useEffect(() => {
     let stale = false
-    setRepoTeam('personal')
+    setRepoTeam(null)
     if (repo) void window.api.teamForRepo?.(repo).then((t) => !stale && setRepoTeam(t ?? 'personal'), () => {})
     return () => void (stale = true)
   }, [repo])
   const [remoteDefault, setRemoteDefault] = useState(false)
   const [more, setMore] = useState(false)
   const [projects, setProjects] = useState<Project[]>([])
-  const loadProjects = () => void window.api.projects().then((p) => setProjects(p ?? []))
+  const loadProjects = () => void window.api.projects().then((p) => setProjects(p ?? []), () => {})
   useEffect(loadProjects, [])
   // A ticket brings its project with it, once the projects are known.
   useEffect(() => {
@@ -913,48 +959,68 @@ function NewSession({
         const want = settings.favoriteAgent || cur
         return a[want] ? want : (Object.keys(a) as AgentId[]).find((id) => a[id]) ?? want
       })
-    })
+    }, (e) => setError(cleanError(e)))
   }, [])
 
   // A profile belongs to Claude Code (and Ollama, which runs it); a deleted one is forgotten.
   const profile = usesClaude(agent) ? profiles.find((p) => p.id === profileId) : undefined
 
   // The models to offer, and the agent's default model.
+  // One you typed stays until you pick another agent, or a profile that has its own.
+  const [ownModel, setOwnModel] = useState(false)
   useEffect(() => {
-    setModel(defaults[agent] ?? '')
+    setOwnModel(false)
+    setModel(profile?.model || defaults[agent] || '')
+  }, [agent])
+  useEffect(() => {
+    if (!ownModel && !profile?.model) setModel((cur) => defaults[agent] || (usesLocalModel(agent) ? cur : ''))
+  }, [defaults])
+  useEffect(() => {
+    let stale = false
     setModels([])
-    if (agent === 'shell') return
-    void window.api.models(agent).then((m) => {
-      setModels(m)
-      if (usesLocalModel(agent)) setModel((cur) => cur || m[0] || '')
-    })
-  }, [agent, defaults])
+    if (agent !== 'shell')
+      void window.api.models(agent).then((m) => {
+        if (stale) return
+        setModels(m)
+        if (usesLocalModel(agent)) setModel((cur) => cur || m[0] || '')
+      }, () => {})
+    return () => void (stale = true)
+  }, [agent])
   useEffect(() => {
-    if (profile?.model) setModel(profile.model)
+    if (profile?.model) (setModel(profile.model), setOwnModel(false))
     else setModel((cur) => (profiles.some((p) => p.model && p.model === cur) ? (defaults[agent] ?? '') : cur))
-  }, [profile?.id, agent, defaults])
+  }, [profile?.id])
 
   const saveDefaults = async (patch: Partial<Settings>) => {
-    const r = await window.api.setSettings(patch)
-    setFavorite(r.favoriteAgent)
-    setRemoteDefault(r.remoteControlDefault)
-    setDefaults(r.agentModels)
+    try {
+      const r = await window.api.setSettings(patch)
+      setFavorite(r.favoriteAgent)
+      setRemoteDefault(r.remoteControlDefault)
+      setDefaults(r.agentModels)
+    } catch (e) {
+      setError(cleanError(e))
+    }
   }
 
   useEffect(() => {
     if (!repo) return
+    let stale = false
+    setRepoError('')
     window.api
       .listBranches(repo)
       .then((b) => {
+        if (stale) return
         setBranches(b)
         setBase((cur) => (b.includes(cur) ? cur : b.includes('main') ? 'main' : b[0] ?? ''))
-        setError(b.length ? '' : 'This repository has no commits yet. Make a first commit, then start a session.')
+        setRepoError(b.length ? '' : 'This repository has no commits yet. Make a first commit, then start a session.')
       })
       .catch(() => {
+        if (stale) return
         setBranches([])
         setBase('')
-        setError('Not a git repository')
+        setRepoError('This folder is not a git repository. Choose another, or make a project with New.')
       })
+    return () => void (stale = true)
   }, [repo])
 
   useEffect(() => {
@@ -969,9 +1035,12 @@ function NewSession({
   useEffect(() => setCheck(checks[repo] ?? ''), [repo, checks])
 
   const submit = async () => {
+    if (busy) return
     setBusy(true)
+    setError('')
+    let s: Session
     try {
-      const s = await window.api.createSession({
+      s = await window.api.createSession({
         repo,
         agent,
         title: title.trim() || (ticket ? `${ticket.identifier} ${ticket.title}` : ''),
@@ -986,30 +1055,40 @@ function NewSession({
         teamId: teamId || undefined,
         ...(ticket && { ticket: ticket.identifier, startTicket })
       })
-      if (ticket) {
-        localStorage.setItem('agentdeck.startTicket', String(startTicket))
-        rememberTicketRepo(ticket, repo)
-      }
-      rememberRepo(repo)
-      const extra = queued.split('\n').map((l) => l.trim()).filter(Boolean)
-      if (extra.length && agent !== 'shell') {
+    } catch (e) {
+      setError(cleanError(e))
+      setBusy(false)
+      return
+    }
+    // The session runs now: whatever fails from here on is reported there, never by starting it again.
+    if (ticket) {
+      localStorage.setItem('agentdeck.startTicket', String(startTicket))
+      rememberTicketRepo(ticket, repo)
+    }
+    rememberRepo(repo)
+    localStorage.setItem('agentdeck.agent', agent)
+    localStorage.setItem('agentdeck.profile', profileId)
+    const problem: { text?: string; tasks?: Prefill } = {}
+    const extra = queued.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (extra.length && agent !== 'shell')
+      try {
         await window.api.setSettings({ maxParallel: parallel ? atOnce : 1 })
         const chosen = model.trim() || defaults[agent]
         await window.api.queueAdd(extra.map((l) => ({ repo: s.repo, agent, ...(chosen && { model: chosen }), ...(profile && { profile: profile.id }), title: l.slice(0, 120), prompt: l })))
+      } catch (e) {
+        problem.tasks = { repo, agent, model: model.trim(), profile: profile?.id, text: queued, solo: true, error: `The session was started, but these tasks were not queued: ${cleanError(e)}` }
       }
-      if (check.trim() !== (checks[repo] ?? '')) void window.api.setSettings({ repoCheck: { ...checks, [repo]: check.trim() } })
-      if (setup.trim() !== (setups[repo] ?? '')) void window.api.setSettings({ repoSetup: { ...setups, [repo]: setup.trim() } })
-      localStorage.setItem('agentdeck.agent', agent)
-      localStorage.setItem('agentdeck.profile', profileId)
-      onCreated(s)
+    try {
+      if (check.trim() !== (checks[repo] ?? '')) await window.api.setSettings({ repoCheck: { ...checks, [repo]: check.trim() } })
+      if (setup.trim() !== (setups[repo] ?? '')) await window.api.setSettings({ repoSetup: { ...setups, [repo]: setup.trim() } })
     } catch (e) {
-      setError((e as Error).message)
-      setBusy(false)
+      problem.text = `The setup and check commands were not remembered for next time: ${cleanError(e)}`
     }
+    onCreated(s, problem)
   }
 
   return (
-    <div className="modal-bg" {...backdrop(onClose, !!(title.trim() || queued.trim() || from.trim()))}>
+    <div className="modal-bg" {...backdrop(onClose, typed || !!title.trim())}>
       <form
         ref={dialog}
         className="modal"
@@ -1026,7 +1105,7 @@ function NewSession({
         <p className="modal-sub">One agent, working on its own branch of your project.</p>
         <div className="tabs" role="group" aria-label="What to start">
           <button type="button" className="on" aria-pressed="true"><Icon name="terminal" size={14} />One session</button>
-          <button type="button" aria-pressed="false" onClick={() => onPlan({ repo, agent, model: model.trim(), profile: profile?.id, text: title, solo: true })}><Icon name="list" size={14} />Several tasks</button>
+          <button type="button" aria-pressed="false" onClick={() => onPlan({ repo, agent, model: model.trim(), profile: profile?.id, text: [title.trim(), queued.trim()].filter(Boolean).join('\n'), solo: true })}><Icon name="list" size={14} />Several tasks</button>
           {sources.length > 0 && <button type="button" aria-pressed="false" onClick={() => setChoosing(true)}><Icon name="ticket" size={14} />From a ticket</button>}
         </div>
         <section className="form-step" aria-label="Where">
@@ -1040,7 +1119,7 @@ function NewSession({
         <label htmlFor="ns-task">
           Name it <span className="optional">optional · you can rename it later</span>
         </label>
-        <input id="ns-task" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ticket ? 'Session name' : 'e.g. Fix login redirect'} />
+        <input id="ns-task" dir="auto" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ticket ? 'Session name' : 'e.g. Fix login redirect'} />
         {sources.length > 0 ? (
           <>
             <label>Ticket <span className="optional">optional · the agent starts with it</span></label>
@@ -1048,9 +1127,9 @@ function NewSession({
               <div className="ticket picked">
                 <Icon name="ticket" size={15} className="accent" />
                 <span className="mono">{ticket.identifier}</span>
-                <span className="ticket-title">{ticket.title}</span>
+                <span className="ticket-title" dir="auto">{ticket.title}</span>
                 <button type="button" className="ghost" onClick={() => setChoosing(true)}>Change</button>
-                <button type="button" className="ghost" onClick={() => (setTicket(null), setTitle(''))}>Remove</button>
+                <button type="button" className="ghost" onClick={() => (setTicket(null), title === ticketName && setTitle(''))}>Remove</button>
               </div>
             ) : (
               <button type="button" onClick={() => setChoosing(true)}><Icon name="ticket" size={14} /> Choose a ticket or issue…</button>
@@ -1068,11 +1147,12 @@ function NewSession({
         {choosing && (
           <TicketBrowser
             sources={sources}
-            onConnect={onConnect}
+            onConnect={() => (setChoosing(false), leave(onConnect))}
             sessions={sessions}
-            onClose={() => setChoosing(false)}
-            onOpenSession={onOpenSession}
-            onStart={(i) => (setTicket(i), setTitle(`${i.identifier} ${i.title}`), setChoosing(false))}
+            // Queued from here, and nothing else typed: there is no session left to start.
+            onClose={(queued) => (setChoosing(false), queued && !typed && !ticket && onClose())}
+            onOpenSession={(id) => (setChoosing(false), leave(() => onOpenSession(id)))}
+            onStart={(i) => (setTicket(i), (!title.trim() || title === ticketName) && setTitle(`${i.identifier} ${i.title}`), setChoosing(false))}
           />
         )}
         </section>
@@ -1100,7 +1180,7 @@ function NewSession({
           </button>
         </div>
         {usesClaude(agent) && !(first && !profiles.length) && (
-          <ProfilePicker id="ns-profile" profiles={profiles} value={profileId} onChange={setProfileId} onManage={onManageProfiles} />
+          <ProfilePicker id="ns-profile" profiles={profiles} value={profileId} onChange={setProfileId} onManage={() => leave(onManageProfiles)} />
         )}
         {agent !== 'shell' && myAgents.length > 0 && (
           <>
@@ -1126,14 +1206,14 @@ function NewSession({
           <>
             <label htmlFor="ns-team">Share with</label>
             <select id="ns-team" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
-              <option value="">Same team as last time (Personal for a new repository)</option>
+              <option value="">{repoTeam === null ? 'As last time' : repoTeam === 'personal' ? 'Nobody, unless you choose a team' : `As last time: ${teams.teams.find((t) => t.id === repoTeam)?.name ?? 'the same team'}`}</option>
               {teams.teams.map((t) => (
                 <option key={t.id} value={t.id}>{t.id === 'personal' ? 'Nobody (Personal)' : t.name}</option>
               ))}
             </select>
           </>
         )}
-        {(teamId || repoTeam) !== 'personal' && (
+        {(teamId || repoTeam || 'personal') !== 'personal' && (
           <label className="check-row">
             <input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />
             Hide from teammates <span className="optional">they don't see this session; team lessons still apply</span>
@@ -1175,7 +1255,7 @@ function NewSession({
                 <input
                   id="ns-model"
                   value={model}
-                  onChange={(e) => setModel(e.target.value)}
+                  onChange={(e) => (setModel(e.target.value), setOwnModel(true))}
                   list="ns-models"
                   placeholder={usesLocalModel(agent) ? 'qwen3-coder' : agent === 'claude' ? 'Default (or opus, sonnet, a model id)' : 'Default (or a model name)'}
                   spellCheck={false}
@@ -1219,7 +1299,7 @@ function NewSession({
             </summary>
             <div className="more-body">
               <label htmlFor="ns-queue">Tasks <span className="optional">one per line</span></label>
-              <textarea id="ns-queue" rows={3} value={queued} onChange={(e) => setQueued(e.target.value)} />
+              <textarea id="ns-queue" dir="auto" rows={3} value={queued} onChange={(e) => setQueued(e.target.value)} />
               <label className="check-row">
                 <input type="checkbox" checked={parallel} onChange={(e) => setParallel(e.target.checked)} />
                 Run in parallel
@@ -1228,12 +1308,13 @@ function NewSession({
             </div>
           </details>
         )}
-        {error && <div className="error">{error}</div>}
+        {(error || repoError) && <div className="error" role="alert">{error || repoError}</div>}
         <div className="row end">
           {!repo && <span className="form-hint">Choose a project to start.</span>}
-          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="button" onClick={close}>Cancel</button>
           <button className="primary" disabled={!repo || !base || busy || (installed !== null && !installed[agent])}>{busy ? 'Starting…' : 'Start session'}</button>
         </div>
+        {ask}
       </form>
     </div>
   )

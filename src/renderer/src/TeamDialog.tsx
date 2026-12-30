@@ -1,10 +1,12 @@
 import { useDialog } from './dialog'
 import { Icon, type IconName } from './Icon'
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { teamSetupPrompt } from './prompts'
 import { ConnectAgent } from './ConnectAgent'
 import { Copy } from './Copy'
 import { cleanError } from './errors'
+import { backdrop } from './backdrop'
+import { useDiscard } from './Discard'
 import { ConfirmDialog } from './Confirm'
 import type { ReviewAsk } from '../../shared/asks'
 import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView, LessonLimit, TeamLimits, TeamLimitsChange } from '../../shared/types'
@@ -13,57 +15,99 @@ type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string; section?: Section } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
 
 /** Your teams: see each one, add more (join with an invite code or create one), invite and remove people. */
-export function TeamDialog({ onClose, initial }: { onClose: () => void; initial?: Screen }) {
+export function TeamDialog({ onClose: closed, onHelp, initial }: { onClose: () => void; /** Shows this team on the app's Help screen. */ onHelp?: (teamId: string) => void; initial?: Screen }) {
   const [view, setView] = useState<TeamsView | null>(null)
   const [screen, setScreen] = useState<Screen>(initial ?? { name: 'home' })
-  const reload = () => void window.api.teams().then(setView)
+  const [failed, setFailed] = useState('')
+  const reload = () => (setFailed(''), void window.api.teams().then(setView, (e) => setFailed(cleanError(e))))
   useEffect(reload, [])
+  // The fields you typed in. A field that was saved is empty again, or gone, and no longer counts.
+  const fields = useRef(new Set<HTMLInputElement | HTMLTextAreaElement>())
+  const typed = () => [...fields.current].some((f) => f.isConnected && f.value.trim())
+  // A code or token is shown once: neither a click outside nor Escape takes it away unasked.
+  const [holding, setHolding] = useState(false)
+  const { close: onClose, leave, ask } = useDiscard(() => holding || typed(), closed, holding ? 'The invite code is shown only once. Copy it first, or you will need to make a new one.' : undefined)
   // Escape goes back a step first; on the window itself (or with no team yet) it closes.
   const dialog = useDialog(() => {
     const outermost = screen.name === 'home' || screen.name === 'team' || (screen.name === 'add' && !view?.teams.some((t) => t.id !== 'personal'))
     if (outermost) onClose()
-    else setScreen(screen.name === 'add' ? { name: 'home' } : { name: 'add' })
+    else leave(() => setScreen(screen.name === 'add' ? { name: 'home' } : { name: 'add' }))
   })
-  if (!view) return null
+  if (!view)
+    return failed ? (
+      <div className="modal-bg" {...backdrop(closed)}>
+        <div ref={dialog} className="modal" role="dialog" aria-modal="true" aria-label="Teams">
+          <h2>Teams</h2>
+          <div className="error" role="alert">Your teams could not be read: {failed}</div>
+          <div className="row end">
+            <button onClick={closed}>Close</button>
+            <button className="primary" onClick={reload}>Try again</button>
+          </div>
+        </div>
+      </div>
+    ) : null
   const done = () => {
     reload()
     setScreen({ name: 'home' })
   }
   const shared = view.teams.filter((t) => t.id !== 'personal')
   // Your teams are one window; adding one, and its forms, are steps on top of it.
-  const inWindow = shared.length > 0 && (screen.name === 'home' || screen.name === 'team')
-  const team = shared.find((t) => screen.name === 'team' && t.id === screen.id) ?? shared[0]
+  const team = screen.name === 'team' ? shared.find((t) => t.id === screen.id) : screen.name === 'home' ? shared[0] : undefined
+  const gone = screen.name === 'team' && !team && shared.length > 0
   const back: Screen | null =
     screen.name === 'team' || screen.name === 'home' || (screen.name === 'add' && !shared.length) ? null : screen.name === 'add' ? { name: 'home' } : { name: 'add' }
 
   const form = screen.name === 'join' || screen.name === 'sso' || screen.name === 'manual' || (screen.name === 'create' && !!screen.where)
   return (
-    <div className="modal-bg" onClick={onClose}>
-      <div ref={dialog} className={`modal wide${inWindow ? ' team-window' : ''}`} role="dialog" aria-modal="true" aria-label="Teams" onClick={(e) => e.stopPropagation()}>
-        {inWindow ? (
-          <TeamWindow key={team.id} start={screen.name === 'team' ? screen.section : undefined} teams={shared} team={team} onPick={setScreen} onLeave={done} onClose={onClose} />
+    <CloseForm.Provider value={onClose}>
+    <div className="modal-bg" {...backdrop(closed, () => holding || typed())}>
+      <div
+        ref={dialog}
+        className={`modal wide${team ? ' team-window' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Teams"
+        onInput={(e) => {
+          const f = e.target as HTMLInputElement
+          if ((f.tagName === 'TEXTAREA' || (f.tagName === 'INPUT' && !['checkbox', 'radio', 'number'].includes(f.type))) && !f.closest('.confirm-bg')) fields.current.add(f)
+        }}
+      >
+        {team ? (
+          <TeamWindow onHold={setHolding} onRetry={reload} onHelp={onHelp} key={team.id} start={screen.name === 'team' ? screen.section : undefined} teams={shared} team={team} onPick={(s) => leave(() => setScreen(s))} onLeave={done} onClose={onClose} />
+        ) : gone ? (
+          <>
+            <h2>This team is not on this computer</h2>
+            <div className="row end">
+              <button onClick={onClose}>Close</button>
+              <button className="primary" onClick={() => setScreen({ name: 'home' })}>Show your teams</button>
+            </div>
+          </>
         ) : (
           <>
-            {back && <button className="link back" onClick={() => setScreen(back)}>← Back</button>}
+            {back && <button className="link back" onClick={() => leave(() => setScreen(back))}>← Back</button>}
             {(screen.name === 'add' || screen.name === 'home' || screen.name === 'team') && <Start onPick={setScreen} />}
             {screen.name === 'join' && <Join user={view.user} onJoined={done} />}
             {screen.name === 'sso' && <CompanySignIn onJoined={done} />}
             {screen.name === 'create' && <Create user={view.user} where={screen.where} onPick={(w) => setScreen({ name: 'create', where: w })} onDone={done} />}
             {screen.name === 'manual' && <Manual config={{ backend: 'selfhosted', user: view.user }} onSaved={done} />}
-            {/* A form has its own button row: a second one under it just for closing looked like a mistake. */}
-            {form ? (
-              <button className="link dialog-close" onClick={onClose}>Close</button>
-            ) : (
+            {/* A form has Close in its own button row. */}
+            {!form && (
               <div className="row end">
                 <button onClick={onClose}>Close</button>
               </div>
             )}
           </>
         )}
+        {ask}
       </div>
     </div>
+    </CloseForm.Provider>
   )
 }
+
+/** What Close does in the button row of each form here. */
+const CloseForm = createContext<() => void>(() => {})
+const CloseButton = () => <button type="button" onClick={useContext(CloseForm)}>Close</button>
 
 function Start({ onPick }: { onPick: (s: Screen) => void }) {
   return (
@@ -115,6 +159,7 @@ export function CompanySignIn({ onJoined }: { onJoined: () => void }) {
       {busy && <p className="muted" role="status">Waiting for you to finish in the browser…</p>}
       {error && <div className="error">{error}</div>}
       <div className="row end">
+        <CloseButton />
         <button className="primary" disabled={busy || !server.trim()}>Sign in</button>
       </div>
     </form>
@@ -153,6 +198,7 @@ function Join({ user, onJoined }: { user: string; onJoined: () => void }) {
       <input aria-label="Your name, as teammates will see it" value={name} onChange={(e) => setName(e.target.value)} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
+        <CloseButton />
         <button className="primary" disabled={busy || !code.trim() || !name.trim()}>{busy ? 'Joining…' : 'Join'}</button>
       </div>
     </form>
@@ -164,17 +210,19 @@ const WHERE_ICON: Record<Where, IconName> = { local: 'laptop', remote: 'server',
 const WHERE: Record<Where, { title: string; blurb: string }> = {
   local: { title: 'This computer', blurb: 'One click with Docker. Teammates on the same network can join if you allow it. Best for trying it out.' },
   remote: { title: 'Your remote computer', blurb: 'A Mac or Linux machine you reach over SSH, with Docker. Everything is stored there; AgentDeck connects through an encrypted tunnel.' },
-  gcp: { title: 'Google Cloud', blurb: 'Cloud Run + Cloud SQL in your project. HTTPS, reachable from anywhere. A few dollars a month.' },
-  aws: { title: 'AWS', blurb: 'ECS + RDS behind CloudFront in your account. HTTPS, reachable from anywhere. Around $30 a month.' },
+  gcp: { title: 'Google Cloud', blurb: 'Cloud Run + Cloud SQL in your project. HTTPS, reachable from anywhere. About $10 a month.' },
+  aws: { title: 'AWS', blurb: 'ECS + RDS behind CloudFront in your account. HTTPS, reachable from anywhere. About $60 a month.' },
   railway: { title: 'Railway', blurb: 'Server + Postgres in a Railway project, HTTPS. Fastest cloud setup; usage-based, about $5 a month.' }
 }
 
 function Create({ user, where, onPick, onDone }: { user: string; where?: Where; onPick: (w: Where) => void; onDone: () => void }) {
   const [pre, setPre] = useState<Prerequisites | null>(null)
   const [dir, setDir] = useState('')
+  // Back to "…" while it looks, so pressing Check again shows that something happened.
+  const check = () => (setPre(null), void window.api.prerequisites().then(setPre, () => setPre({} as Prerequisites)))
   useEffect(() => {
-    void window.api.prerequisites().then(setPre)
-    void window.api.projectDir().then(setDir)
+    check()
+    void window.api.projectDir().then(setDir, () => {})
   }, [])
   if (!where) {
     return (
@@ -197,7 +245,7 @@ function Create({ user, where, onPick, onDone }: { user: string; where?: Where; 
   return (
     <>
       <h2>Create a team: {WHERE[where].title}</h2>
-      {where === 'local' && <CreateLocal user={user} pre={pre} onDone={onDone} />}
+      {where === 'local' && <CreateLocal user={user} pre={pre} onCheck={check} onDone={onDone} />}
       {where === 'remote' && <CreateRemote user={user} onDone={onDone} />}
       {(where === 'gcp' || where === 'aws' || where === 'railway') && <CreateCloud where={where} pre={pre} dir={dir} user={user} onDone={onDone} />}
     </>
@@ -258,6 +306,7 @@ function CreateRemote({ user, onDone }: { user: string; onDone: () => void }) {
       )}
       {error && <div className="error">{error}</div>}
       <div className="row end">
+        <CloseButton />
         <button className="primary" disabled={busy || !host.trim() || !team.trim() || !name.trim()}>
           {busy ? 'Setting up…' : 'Set up on that computer'}
         </button>
@@ -266,7 +315,7 @@ function CreateRemote({ user, onDone }: { user: string; onDone: () => void }) {
   )
 }
 
-function CreateLocal({ user, pre, onDone }: { user: string; pre: Prerequisites | null; onDone: () => void }) {
+function CreateLocal({ user, pre, onCheck, onDone }: { user: string; pre: Prerequisites | null; onCheck: () => void; onDone: () => void }) {
   const [team, setTeam] = useState('My team')
   const [name, setName] = useState(user)
   const [lan, setLan] = useState(false)
@@ -300,7 +349,8 @@ function CreateLocal({ user, pre, onDone }: { user: string; pre: Prerequisites |
       </label>
       {error && <div className="error">{error}</div>}
       <div className="row end">
-        <button type="button" onClick={() => void window.api.prerequisites()}>Check again</button>
+        <CloseButton />
+        <button type="button" onClick={onCheck}>Check again</button>
         <button className="primary" disabled={busy || !pre?.dockerRunning || !team.trim() || !name.trim()}>
           {busy ? 'Starting the server (about a minute the first time)…' : 'Start team server'}
         </button>
@@ -430,6 +480,7 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
       <input aria-label={config.backend === 'cloud' ? 'anon key' : 'Token'} type="password" value={config.token ?? ''} onChange={(e) => set({ token: e.target.value.trim() })} />
       {error && <div className="error">{error}</div>}
       <div className="row end">
+        <CloseButton />
         <button className="primary" disabled={busy || !config.user.trim() || !config.url || !config.token}>
           {busy ? 'Connecting…' : 'Connect'}
         </button>
@@ -439,15 +490,18 @@ function Manual({ config: initial, onSaved, fixed }: { config: TeamConfig; onSav
 }
 
 /** Agents helping each other: asked for and approved on the team's Help page. */
-function Help({ teamId }: { teamId: string }) {
+function Help({ teamId, onHelp }: { teamId: string; onHelp?: (teamId: string) => void }) {
   const [error, setError] = useState('')
   return (
     <section aria-label="Team help">
       <h3>Team help</h3>
-      <p className="muted">Ask teammates’ agents for help, and approve their requests, in your browser. Sign in there with an invite code or passkey.</p>
+      <p className="muted">Ask teammates’ agents for help, and approve their requests, on the app’s Help screen. The same page is on the web, for when you are away.</p>
+      <div className="row">
+      {onHelp && <button type="button" onClick={() => onHelp(teamId)}>Show Help</button>}
       <button type="button" onClick={() => (setError(''), void window.api.openHelp(teamId).catch((e) => setError(cleanError(e))))}>
-        Open team Help
+        Open team Help in the browser
       </button>
+      </div>
       {error && <p className="warn" role="alert">{error}</p>}
     </section>
   )
@@ -457,7 +511,7 @@ function Help({ teamId }: { teamId: string }) {
 function Board({ teamId }: { teamId: string }) {
   const [share, setShare] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => void window.api.settings().then((s) => setShare(s.settings.shareTokens)), [])
+  useEffect(() => void window.api.settings().then((s) => setShare(s.settings.shareTokens), () => {}), [])
   return (
     <section aria-label="Team board">
       <h3>Team board</h3>
@@ -469,7 +523,12 @@ function Board({ teamId }: { teamId: string }) {
         <input
           type="checkbox"
           checked={share}
-          onChange={(e) => (setShare(e.target.checked), void window.api.setSettings({ shareTokens: e.target.checked }))}
+          onChange={(e) => {
+            const on = e.target.checked
+            setShare(on)
+            setError('')
+            void window.api.setSettings({ shareTokens: on }).catch((err) => (setShare(!on), setError(cleanError(err))))
+          }}
         />
         Share my token counts from ticket sessions
       </label>
@@ -489,7 +548,52 @@ const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'setup', label: 'Connect and data', icon: 'link' }
 ]
 
-function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: Section; teams: TeamSummary[]; team: TeamSummary; onPick: (s: Screen) => void; onLeave: () => void; onClose: () => void }) {
+const UPDATE_STEPS = 'https://github.com/AmitNakash95/agentdeck/blob/main/docs/hosting.md#updating-a-server'
+
+/** A server this app set up is updated here; whoever runs any other one follows the steps. */
+function UpdateServer({ teamId, info, onDone }: { teamId: string; info: TeamInfo; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => void (here.current = false)
+  }, [])
+  const update = async () => {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await window.api.updateServer(teamId)
+      if (here.current) onDone()
+    } catch (e) {
+      setError(cleanError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!info.updatable)
+    return (
+      <>
+        Whoever runs it can follow the{' '}
+        <a href={UPDATE_STEPS} target="_blank" rel="noreferrer">
+          update steps
+        </a>
+        .
+      </>
+    )
+  return (
+    <>
+      Updating backs it up, then restarts it. The team is offline for a few minutes.{' '}
+      <button type="button" disabled={busy} onClick={() => void update()}>
+        {busy ? 'Updating… this takes a few minutes' : 'Update server'}
+      </button>
+      {error && <span className="error-text" role="alert">{error}</span>}
+    </>
+  )
+}
+
+function TeamWindow({ onHold, onRetry, onHelp, start, teams, team, onPick, onLeave, onClose }: { onHold: (on: boolean) => void; onRetry: () => void; onHelp?: (teamId: string) => void; start?: Section; teams: TeamSummary[]; team: TeamSummary; onPick: (s: Screen) => void; onLeave: () => void; onClose: () => void }) {
   const [section, setSection] = useState<Section>(start ?? 'now')
   const [info, setInfo] = useState<TeamInfo | null>(null)
   const [members, setMembers] = useState<Member[]>([])
@@ -498,14 +602,24 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
   const [error, setError] = useState('')
   /** What is waiting for a yes: leaving the team, a role change or removing someone. */
   const [asking, setAsking] = useState<{ kind: 'leave' } | { kind: 'role'; m: Member } | { kind: 'remove'; m: Member } | { kind: 'erase'; m: Member } | null>(null)
+  const [failed, setFailed] = useState('')
   const load = () => {
-    void window.api.teamInfo(team.id).then((i) => {
+    setFailed('')
+    void (async () => {
+      const i = await window.api.teamInfo(team.id)
       setInfo(i)
-      if (i?.role === 'admin') void window.api.members(team.id).then(setMembers)
-    })
+      if (i?.role === 'admin') setMembers(await window.api.members(team.id))
+    })().catch((e) => setFailed(cleanError(e)))
   }
   useEffect(load, [team.id])
+  useEffect(() => {
+    onHold(!!invited)
+    return () => onHold(false)
+  }, [invited])
+  const [giving, setGiving] = useState(false)
   const give = async (name: string, make: () => Promise<string>) => {
+    if (giving) return
+    setGiving(true)
     setError('')
     try {
       setInvited({ name, code: await make() })
@@ -513,6 +627,8 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
       load()
     } catch (e) {
       setError(cleanError(e))
+    } finally {
+      setGiving(false)
     }
   }
   const leave = async () => {
@@ -548,7 +664,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
         {teams.map((t) => (
           <button key={t.id} className="team-pick" aria-current={t.id === team.id || undefined} onClick={() => onPick({ name: 'team', id: t.id })}>
             <span className={`dot ${t.ok ? 'running static' : 'waiting'}`} />
-            <span>{t.name}</span>
+            <span dir="auto">{t.name}</span>
           </button>
         ))}
         <hr />
@@ -566,7 +682,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
       <div className="team-main">
         <header className="team-head">
           <div>
-            <h2>{info?.team ?? team.name}</h2>
+            <h2 dir="auto">{info?.team ?? team.name}</h2>
             <p className="muted">
               {KIND_LABEL[team.backend]} · you are <strong>{team.user}</strong>
               {admin && (info.owner ? ' (creator and admin)' : ' (admin)')} · {team.ok ? 'connected' : <span className="warn">offline: {team.error}</span>}
@@ -574,7 +690,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
             </p>
             {info?.behind && (
               <p className="warn">
-                This team server is older than the app{info.version ? ` (${info.version})` : ''}. To update it, run <code>server/upgrade.sh</code> where it runs, or your deploy script again.
+                This team server is older than the app{info.version ? ` (${info.version})` : ''}. <UpdateServer key={team.id} teamId={team.id} info={info} onDone={load} />
               </p>
             )}
           </div>
@@ -587,14 +703,20 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           <button onClick={onClose}>Close</button>
         </header>
 
+        {(!team.ok || failed) && (
+          <div className="warn" role="status">
+            {team.ok ? `This team could not be read: ${failed}` : 'Cannot reach the team server. Inviting, members and sharing rules are here again once it is back.'}{' '}
+            <button type="button" className="link" onClick={() => (onRetry(), load())}>Try again</button>
+          </div>
+        )}
         {info && !isSupabase && team.backend !== 'local' && !info.features?.includes('claims') && (
-          <p className="warn" role="status">This team's server is older than the app: ticket claims, work history and old versions need it updated. Re-run its setup or deploy script.</p>
+          <p className="warn" role="status">This team's server is older than the app: ticket claims, work history and old versions need it updated. {!info.behind && <UpdateServer key={team.id} teamId={team.id} info={info} onDone={load} />}</p>
         )}
 
         {section === 'now' && (
           <>
-            <TeamNow teamId={team.id} />
-            {info?.features?.includes('help') && info.boardPage !== false && <Help teamId={team.id} />}
+            <TeamNow teamId={team.id} offline={!team.ok} />
+            {info?.features?.includes('help') && info.boardPage !== false && <Help teamId={team.id} onHelp={onHelp} />}
             {info?.features?.includes('board') && info.boardPage !== false && <Board teamId={team.id} />}
             {info?.features?.includes('claims') && !info.features.includes('board') && <p className="muted">Update the team server to get the team board.</p>}
           </>
@@ -607,7 +729,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                 <h3>Invite someone</h3>
                 <form className="row" onSubmit={(e) => (e.preventDefault(), void give(invitee.trim(), () => window.api.inviteMember(team.id, invitee.trim())))}>
                   <input autoFocus aria-label="Their name" value={invitee} onChange={(e) => setInvitee(e.target.value)} placeholder="Their name" />
-                  <button className="primary" disabled={!invitee.trim()}>Create invite</button>
+                  <button className="primary" disabled={giving || !invitee.trim()}>Create invite</button>
                 </form>
                 {!rotating && <p className="warn">This team's server makes invite codes that never expire. Update it to get one-time codes.</p>}
               </>
@@ -616,7 +738,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
               <>
                 <h3>Invite someone</h3>
                 <p className="muted">Supabase teams share one key, so everyone gets the same code. To remove someone, rotate the key in Supabase.</p>
-                {!invited && <button onClick={() => void window.api.shareCode(team.id).then((c) => setInvited({ name: '', code: c }))}>Show invite code</button>}
+                {!invited && <button onClick={() => void window.api.shareCode(team.id).then((c) => setInvited({ name: '', code: c }), (e) => setError(cleanError(e)))}>Show invite code</button>}
               </>
             )}
             {code}
@@ -628,7 +750,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                 {!info.hostMembers && members.every((m) => m.revoked) && <p className="muted">Nobody yet. Invite your first teammate above.</p>}
                 {members.filter((m) => !m.revoked).map((m) => (
                   <div key={m.id} className="member">
-                    <span>
+                    <span dir="auto">
                       {m.name}
                       {m.role === 'admin' && <span className="badge">Admin</span>}
                     </span>
@@ -640,7 +762,7 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
                         <summary aria-label={`Actions for ${m.name}`}>⋯</summary>
                         <div onClick={(e) => e.currentTarget.closest('details')!.removeAttribute('open')}>
                           {rotating && (info.owner || m.neverJoined) && (
-                            <button title="A new one-time code: for a new computer, or a sign-in that ran out" onClick={() => void give(m.name, () => window.api.reinviteMember(team.id, m.id))}>
+                            <button disabled={giving} title="A new one-time code: for a new computer, or a sign-in that ran out" onClick={() => void give(m.name, () => window.api.reinviteMember(team.id, m.id))}>
                               New code
                             </button>
                           )}
@@ -718,8 +840,8 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           confirmLabel={asking.m.role === 'admin' ? 'Remove admin' : 'Make admin'}
           onConfirm={async () => {
             const m = asking.m
+            await window.api.setMemberRole(team.id, m.id, m.role === 'admin' ? 'member' : 'admin')
             setAsking(null)
-            await window.api.setMemberRole(team.id, m.id, m.role === 'admin' ? 'member' : 'admin').catch((e) => setError(cleanError(e)))
             load()
           }}
           onCancel={() => setAsking(null)}
@@ -741,8 +863,8 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           danger
           onConfirm={async () => {
             const m = asking.m
+            await window.api.revokeMember(team.id, m.id)
             setAsking(null)
-            await window.api.revokeMember(team.id, m.id).catch((e) => setError(cleanError(e)))
             load()
           }}
           onCancel={() => setAsking(null)}
@@ -757,8 +879,8 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
           danger
           onConfirm={async () => {
             const m = asking.m
+            await window.api.eraseMember(team.id, m.id)
             setAsking(null)
-            await window.api.eraseMember(team.id, m.id).catch((e) => setError(cleanError(e)))
             load()
           }}
           onCancel={() => setAsking(null)}
@@ -774,14 +896,25 @@ function TeamWindow({ start, teams, team, onPick, onLeave, onClose }: { start?: 
 }
 
 /** Who is working in this team right now, and what its people asked of you. */
-function TeamNow({ teamId }: { teamId: string }) {
+function TeamNow({ teamId, offline }: { teamId: string; offline: boolean }) {
   const [live, setLive] = useState<Presence[] | null>(null)
   const [asks, setAsks] = useState<ReviewAsk[]>([])
+  const [unread, setUnread] = useState(false)
+  const [error, setError] = useState('')
+  const done = async (a: ReviewAsk) => {
+    setError('')
+    try {
+      await window.api.reviewDone(a.teamId, a.id)
+      setAsks((l) => l.filter((x) => x.id !== a.id))
+    } catch (e) {
+      setError(cleanError(e))
+    }
+  }
   useEffect(() => {
     let alive = true
     const load = () => {
-      void window.api.teamPresence().then((p) => alive && setLive(p.filter((x) => x.teamId === teamId))).catch(() => alive && setLive([]))
-      void window.api.reviewAsks().then((a) => alive && setAsks(a.filter((x) => x.teamId === teamId))).catch(() => {})
+      void window.api.teamPresence().then((p) => alive && (setUnread(false), setLive((p ?? []).filter((x) => x.teamId === teamId)))).catch(() => alive && setUnread(true))
+      void window.api.reviewAsks().then((a) => alive && setAsks((a ?? []).filter((x) => x.teamId === teamId))).catch(() => {})
     }
     load()
     const t = setInterval(load, 15_000)
@@ -797,20 +930,22 @@ function TeamNow({ teamId }: { teamId: string }) {
           <h3>Reviews asked of you</h3>
           {asks.map((a) => (
             <div key={a.id} className="member">
-              <a href={a.pr} target="_blank" rel="noreferrer">{a.title}</a>
+              <a href={a.pr} target="_blank" rel="noreferrer" dir="auto">{a.title}</a>
               <span className="muted">{a.from}</span>
-              <button onClick={() => (setAsks((l) => l.filter((x) => x !== a)), void window.api.reviewDone(a.teamId, a.id))}>Done</button>
+              <button onClick={() => void done(a)}>Done</button>
             </div>
           ))}
         </>
       )}
+      {error && <p className="warn" role="alert">{error}</p>}
       <h3>Working right now</h3>
-      {live && !live.length && <p className="muted">No teammate has a session running. Theirs show here while they work.</p>}
+      {(offline || unread) && <p className="muted">Cannot check who is working: the team server is out of reach.</p>}
+      {!offline && !unread && live && !live.length && <p className="muted">No teammate has a session running. Theirs show here while they work.</p>}
       {live?.map((p) => (
         <div key={p.id} className="member">
           <span>
-            {p.user}
-            <span className="muted team-doing">{p.repo.split('/').pop()} · {p.title}</span>
+            <bdi>{p.user}</bdi>
+            <span className="muted team-doing" dir="auto">{p.repo.split('/').pop()} · {p.title}</span>
           </span>
           <span className="muted">{p.status === 'waiting' ? 'Waiting' : p.status === 'running' ? 'Working' : 'Stopped'}</span>
         </div>
@@ -836,7 +971,7 @@ export function ExportActivity({ teamId }: { teamId: string }) {
         onClick={() =>
           void window.api.exportActivity(teamId).then(
             (file) => setSaid(file ? `Saved to ${file}` : ''),
-            (e: Error) => setSaid(e.message)
+            (e) => setSaid(cleanError(e))
           )
         }
       >
@@ -874,7 +1009,7 @@ function RepoLock({ teamId, admin }: { teamId: string; admin: boolean }) {
   const [rules, setRules] = useState<string[] | null>(null)
   const [pattern, setPattern] = useState('')
   const [error, setError] = useState('')
-  useEffect(() => void window.api.repoRules(teamId).then(setRules), [teamId])
+  useEffect(() => void window.api.repoRules(teamId).then(setRules, (e) => setError(cleanError(e))), [teamId])
   const run = async (fn: () => Promise<string[]>) => {
     setError('')
     try {
@@ -884,7 +1019,7 @@ function RepoLock({ teamId, admin }: { teamId: string; admin: boolean }) {
       setError(cleanError(e))
     }
   }
-  if (!rules) return null
+  if (!rules) return error ? <div className="error" role="alert">{error}</div> : null
   return (
     <>
       <h3>

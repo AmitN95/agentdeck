@@ -13,7 +13,7 @@ import { MAX_LISTED, MIN_HISTORY_DAYS, TICKET, forgetOlder, historyDaysOf, liste
 import { serverRoutes } from './teams.mjs'
 import { board } from './board.mjs'
 import { ContextError, TEAM_SCOPE, contextInput, contextRow } from './context.mjs'
-import { decisionRow, historyEntry, norm, record, replacedAs, takeLesson, verdict, visible, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
+import { LABELS, decisionRow, details, historyEntry, norm, record, replacedAs, takeLesson, verdict, visible, LIMITS, lessonLimits, lessonMaximums, wholeIn } from './review.mjs'
 import { lessonMeta, lessonRoutes } from './lessons.mjs'
 import { askRoutes } from './asks.mjs'
 import { helpDesk, helpRoutes } from './help.mjs'
@@ -21,7 +21,7 @@ import { passkeys, passkeyRoutes } from './passkeys.mjs'
 import { sso } from './sso.mjs'
 import { oauth, sameOrigin } from './oauth.mjs'
 import { ACCESS_PREFIX, lifetimes, sessionStore } from './sessions.mjs'
-import { badValue, downloadsAndRuns, oneLine, noSlash, pathsClash, requestUrl, stored } from './input.mjs'
+import { badValue, downloadsAndRuns, hiddenIn, oneLine, noSlash, pathsClash, readBody, requestUrl, stored } from './input.mjs'
 
 const AGENTS = new Set(['claude', 'codex', 'gemini', 'ollama', 'atomic', 'shell', 'mcp'])
 const STATUSES = new Set(['running', 'waiting', 'exited'])
@@ -44,16 +44,11 @@ const sha256 = (t) => createHash('sha256').update(t).digest('hex')
 export const ownerOf = (who) => who.id ?? 'admin'
 
 async function body(req) {
-  let size = 0
-  const chunks = []
-  for await (const c of req) {
-    size += c.length
-    if (size > MAX_BODY) throw new HttpError(413, 'body too large')
-    chunks.push(c)
-  }
+  const text = await readBody(req, MAX_BODY)
+  if (text === null) throw new HttpError(413, 'body too large')
   let data
   try {
-    data = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    data = JSON.parse(text)
   } catch {
     throw new HttpError(400, 'invalid JSON')
   }
@@ -142,6 +137,12 @@ const presenceRow = (r) => ({
   ...(r.tickets?.length ? { tickets: r.tickets } : {})
 })
 
+/** What an admin approves is kept exactly as sent, so it is refused when part of it cannot be seen. */
+const seenWhole = (text, name) => {
+  const why = hiddenIn(text, name)
+  if (why) throw new HttpError(400, why)
+}
+
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/
 const SKILL_PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
 const SKILL_MAX_FILES = 40
@@ -158,6 +159,7 @@ function skillInput(s) {
     const path = str(f?.path, 'path', 200)
     if (!SKILL_PATH.test(path) || path.split('/').some((p) => p.startsWith('.'))) throw new HttpError(400, `bad file path ${path}`)
     if (typeof f.content !== 'string') throw new HttpError(400, 'file content must be text')
+    seenWhole(f.content, path)
     chars += f.content.length
     return { path, content: f.content }
   })
@@ -187,6 +189,7 @@ function toolInput(t) {
   const name = str(t?.name, 'name', 64)
   if (!TOOL_NAME.test(name)) throw new HttpError(400, 'name: lowercase letters, digits, dots, dashes and underscores')
   const content = str(t?.content, 'content', 100_000)
+  seenWhole(content, name)
   if (type === 'command' && downloadsAndRuns(content)) throw new HttpError(400, 'a command may not download and run code')
   return {
     type,
@@ -223,7 +226,8 @@ const tickets = (v) => {
 const AGENT_PREFIX = 'agent_'
 const FEED_PREFIX = 'feed_'
 
-const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events'])
+// Reading the board, and signing out of it.
+const BOARD_ROUTES = new Set(['GET /v1/board', 'GET /v1/events', 'DELETE /v1/session'])
 // Besides /mcp: what the hook reporter calls. Everything else, saving an approved lesson above all, needs a person's token.
 const AGENT_ROUTES = new Set(['GET /v1/repos', 'PUT /v1/presence', 'DELETE /v1/presence', 'GET /v1/claims', 'PUT /v1/work', 'POST /v1/lessons/give', 'POST /v1/lessons/mark'])
 // The web console: the board, lesson review and the member list, and nothing an app or an agent does.
@@ -515,7 +519,7 @@ export function teamServer({
 
   const life = { ...lifetimes(), ...lifeSettings }
   const adminHashes = () => tokens.map((t) => sha256(t))
-  const signIns = sessionStore({ pool, HttpError, life, adminHashes })
+  const signIns = sessionStore({ pool, HttpError, life, adminHashes, ssoDays: oidc?.days })
   // Where the host decides who is in the team, there are no invite codes to sign in with.
   if (browserUser && !hostMembers) throw new Error('browserUser is for a host that decides who is in the team (hostMembers)')
   if (!wholeIn(browserDays, 1, 30)) throw new Error('browserDays must be a whole number from 1 to 30')
@@ -531,7 +535,7 @@ export function teamServer({
   // Where the host decides who is in the team, it signs its own browsers in.
   const keys = passkeys({ pool, HttpError, adminHashes, elsewhere: furtherTeam, ownerRemoved })
   const passkeysHere = !hostMembers && Object.hasOwn(pages, '/passkey.js')
-  const assistants = (!hostMembers || browserUser) && oauth({ keys: passkeysHere ? keys : null, pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, ssoDays: oidc?.days, browser: browserUser && inBrowser, browserDays })
+  const assistants = (!hostMembers || browserUser) && oauth({ keys: passkeysHere ? keys : null, pool, HttpError, signIns, teamName, redirects: oauthRedirects, adminHashes, attempts, challenges, browser: browserUser && inBrowser, browserDays })
   const single = oidc && sso({ pool, config: oidc, HttpError, signIns, ...(oidcFetch ? { fetch: oidcFetch } : {}) })
 
   /** Admin tokens come from the host (TEAM_TOKEN); members get their own tokens from an admin (stored hashed). */
@@ -560,8 +564,10 @@ export function teamServer({
     return mode === 'block' ? { refused: personalRefusal(personal) } : mode === 'warn' ? { warning: personalWarning(personal) } : {}
   }
 
+  const bearer = (req) => (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
+
   async function identify(req, address) {
-    const raw = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim()
+    const raw = bearer(req)
     // A valid token always works: the limit below is only for wrong ones, so one bad client cannot lock out the others.
     const who = raw ? await lookup(raw) : null
     if (who) return who
@@ -641,6 +647,11 @@ export function teamServer({
    */
   async function putInForce(what, id, by) {
     const [table, same] = APPROVED[what]
+    // Looked at again: one that waited since before hidden characters were refused.
+    const row = (await pool.query(`select * from ${table} where id = $1`, [id])).rows[0]
+    if (row?.content) seenWhole(row.content, row.name)
+    if (row?.prompt) seenWhole(row.prompt, 'prompt')
+    for (const f of row?.files ?? []) seenWhole(f.content, f.path ?? f.name)
     const [done] = await pool.batch(
       [
         [`update ${table} set status = 'approved', decided_by = $2, decided_at = now() where id = $1 returning id`, [id, by]],
@@ -676,6 +687,26 @@ export function teamServer({
   const teamBoard = board({ pool, log, body, HttpError, teamName, tokens: adminTokens, keyStands, hostMembers, helpers: { listedUnder, line, str, oneOf, tickets, acceptRepo, acceptedOnly, within, ownerOf, AGENTS } })
 
   const lessons = lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, within, lessonsFor, log, tickets, uid })
+
+  /**
+   * Somebody is no longer in the team: every way in, and what would go on showing them at work. What they made stays, until an
+   * admin erases it. Answers whether they were in the team; asked again, it clears what a failure left.
+   */
+  async function removeMember(id) {
+    const { rowCount } = await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [id])
+    const listed = [
+      // Whose these were, for erasing their activity later: a session from before that was kept has no other trace of it.
+      ['insert into session_members (session, member) select id, $1 from presence where owner = $1 on conflict do nothing', [id]],
+      ['insert into session_members (session, member) select session, $1 from ticket_claims where member = $1 on conflict do nothing', [id]],
+      ['delete from presence where owner = $1 returning *', [id]]
+    ]
+    const ways = ['invites', 'oauth_codes', 'agent_tokens', 'board_keys'].map((table) => [`delete from ${table} where member_id = $1`, [id]])
+    const devices = ['passkeys', 'help_notify', 'help_approvers'].map((table) => [`delete from ${table} where member = $1`, [id]])
+    const done = await pool.batch([...listed, ...ways, ...devices, ['delete from review_asks where from_id = $1 or to_id = $1', [id]], ['delete from team_queue_claims where member = $1', [id]]])
+    await log.ended(done[2].rows)
+    await log.releaseAll(id)
+    return rowCount > 0
+  }
 
   /** Takes sessions off the list: your own, or anyone's for the admin. */
   async function unlist(ids, who) {
@@ -924,14 +955,14 @@ export function teamServer({
       for (const [name, { key }] of Object.entries(LIMITS)) {
         const value = given[name]
         if (value === undefined) continue
-        if (value !== null && !wholeIn(value, 1, maximums[name])) throw new HttpError(400, `${name} must be a whole number from 1 to ${maximums[name]}`)
+        if (value !== null && !wholeIn(value, 1, maximums[name])) throw new HttpError(400, `${LABELS[name]}: a whole number from 1 to ${maximums[name]}`)
         changes.push([key, value])
       }
       const days = given.historyDays
       if (days !== undefined) {
         if (!who.owner) throw new HttpError(403, "only the team's creator can change how long history is kept")
         const most = mostDays ?? MOST_HISTORY_DAYS
-        if (days !== null && !wholeIn(days, MIN_HISTORY_DAYS, most)) throw new HttpError(400, `historyDays must be a whole number from ${MIN_HISTORY_DAYS} to ${most}`)
+        if (days !== null && !wholeIn(days, MIN_HISTORY_DAYS, most)) throw new HttpError(400, `${LABELS.historyDays}: a whole number from ${MIN_HISTORY_DAYS} to ${most}`)
         changes.push(['history_days', days])
       }
       if (!changes.length) throw new HttpError(400, 'nothing to change')
@@ -970,8 +1001,8 @@ export function teamServer({
     'POST /v1/members/invite': async (req, _url, who) => {
       admin(who)
       ownMembers()
-      const { id } = await body(req)
-      const { rows } = await pool.query('select name, role from members where id = $1 and revoked_at is null', [uid(id)])
+      const id = uid((await body(req)).id)
+      const { rows } = await pool.query('select name, role from members where id = $1 and revoked_at is null', [id])
       if (!rows.length) throw new HttpError(404, 'no active member with that id')
       // The code signs its holder in as that person.
       if (rows[0].role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can make a new code for an admin")
@@ -992,8 +1023,9 @@ export function teamServer({
     },
 
     // Signing out: leaving a team ends the sign-in, not only forgets it.
-    'DELETE /v1/session': async (_req, _url, who) => {
-      if (who.session) await signIns.end(who.session)
+    'DELETE /v1/session': async (req, _url, who) => {
+      if (who.board) await teamBoard.end(bearer(req))
+      else if (who.session) await signIns.end(who.session)
       return { ok: true }
     },
 
@@ -1004,24 +1036,24 @@ export function teamServer({
       )
       const unused = await pool.query('select member_id, expires_at, first_join from invites')
       const codes = new Map(unused.rows.map((r) => [r.member_id, { inviteExpires: r.expires_at.toISOString(), ...(r.first_join ? { neverJoined: true } : {}) }]))
-      return rows.map((r) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at, ...codes.get(r.id) }))
+      // Whose sign-in only reads, where the host says so.
+      const readers = await Promise.all(rows.map((r) => !r.revoked_at && onlyReads({ id: r.id, name: r.name, role: r.role })))
+      return rows.map((r, i) => ({ id: r.id, name: r.name, role: r.role, createdAt: r.created_at.toISOString(), revoked: !!r.revoked_at, ...(readers[i] ? { readOnly: true } : {}), ...codes.get(r.id) }))
     },
 
     'POST /v1/members/revoke': async (req, _url, who) => {
       admin(who)
       ownMembers()
-      const { id } = await body(req)
+      const id = uid((await body(req)).id)
       // An admin removes members; removing another admin is up to the team's creator.
-      const { rows } = await pool.query('select role from members where id = $1 and revoked_at is null', [uid(id)])
+      const { rows } = await pool.query('select role from members where id = $1', [id])
       if (rows[0]?.role === 'admin' && !who.owner) throw new HttpError(403, "only the team's creator can remove an admin")
-      await pool.query('update members set revoked_at = now() where id = $1 and revoked_at is null', [uid(id)])
-      await pool.query('delete from invites where member_id = $1', [uid(id)])
-      await pool.query('delete from passkeys where member = $1', [uid(id)])
+      if (rows[0]) await removeMember(id)
       return { ok: true }
     },
 
     // What a removed member's account leaves that is about them: their sign-in email, the private copies of their agents
-    // and profiles, and the record of their activity. Their name stays on lessons and in the history.
+    // and profiles, their work plans with what others reported on them, and the record of their activity. Their name stays on lessons and in the history.
     'POST /v1/members/erase': async (req, _url, who) => {
       admin(who)
       ownMembers()
@@ -1038,7 +1070,15 @@ export function teamServer({
         ['delete from agent_defs where owner = $1', [id]],
         ['delete from profile_defs where owner = $1', [id]],
         ['delete from work_events where session in (select session from session_work where member = $1)', [id]],
+        // Also what their app listed under another name.
+        ['delete from work_events where session in (select session from session_members where member = $1)', [id]],
+        ['delete from work_events where session in (select id from presence where owner = $1)', [id]],
+        ['delete from work_events where session in (select session from ticket_claims where member = $1)', [id]],
         ...(namesake ? [] : [['delete from work_events where user_name = $1', [name]]]),
+        ['delete from session_members where member = $1', [id]],
+        ['delete from team_queue_replies where member = $1 or queue_id in (select id from team_queues where owner = $1)', [id]],
+        ['delete from team_queue_claims where member = $1 or queue_id in (select id from team_queues where owner = $1)', [id]],
+        ['delete from team_queues where owner = $1', [id]],
         ['delete from session_work where member = $1', [id]],
         ['delete from lesson_given where member = $1', [id]],
         ['delete from presence where owner = $1', [id]],
@@ -1096,7 +1136,8 @@ export function teamServer({
       // Suggested: kept, but no session reads it until an admin approves. Only a restore may bring back a rejected one.
       const sent = l.status === undefined || l.status === null ? null : oneOf(l.status, new Set(l.replace === true ? ['suggested', 'rejected'] : ['suggested']), 'status')
       // Where the team asks for a second person, a person's own lesson waits too. A restore keeps what it had.
-      const status = sent ?? (l.replace !== true && (await secondPerson()) ? 'suggested' : null)
+      const second = await secondPerson()
+      let status = sent ?? (l.replace !== true && second ? 'suggested' : null)
       const meta = await metaOf(l, who)
       const text = l.replace === true ? str(l.text, 'text', 4000) : str(visible(str(l.text, 'text', 4000)), 'text', 4000)
       const lesson = {
@@ -1110,6 +1151,12 @@ export function teamServer({
       }
       // Read first, for the history: what a restore writes over.
       const before = (await pool.query('select repo, text, author, status, meta from learnings where id = $1', [lesson.id])).rows[0]
+      // A restore can approve, so where a second person has to it is the creator's alone. An admin's brings back what is approved
+      // as it is; anything it would add or change waits, under their name, for somebody else.
+      const held = second && l.replace === true && !who.owner && status === null && !(before && before.status === null && replacedAs(before, { ...lesson, status, meta }) === null)
+      if (held) status = 'suggested'
+      // Whoever writes over a lesson, or adds one that waits, is its latest author: they cannot be the one who approves it.
+      const theirs = held || (second && l.replace === true && !who.owner && replacedAs(before, { ...lesson, status, meta }) !== null)
       // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
       if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
       // Erased stays erased: a restored backup does not bring the text back.
@@ -1128,8 +1175,8 @@ export function teamServer({
         const { rowCount } = await pool.query(
           `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
            values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
-           on conflict (id) do ${l.replace === true ? 'update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta' : 'nothing'}`,
-          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true ? null : ownerOf(who)]
+           on conflict (id) do ${l.replace === true ? `update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta${theirs ? ', author_id = excluded.author_id' : ''}` : 'nothing'}`,
+          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true && !theirs ? null : ownerOf(who)]
         )
         stored = rowCount > 0
       } finally {
@@ -1138,7 +1185,7 @@ export function teamServer({
       // The history: who saved, suggested or overwrote it. Written here, from the token, so it cannot be made up by the sender.
       if (stored) {
         const entry = { repo: lesson.repo, subject: lesson.id, text: lesson.text, agent: lesson.agent, session: lesson.session }
-        if (l.replace !== true) await record(pool, { ...entry, kind: status ? 'suggested' : 'saved', actor: author, by: status ? 'agent' : 'person' })
+        if (l.replace !== true) await record(pool, { ...entry, kind: status ? 'suggested' : 'saved', actor: author, by: sent ? 'agent' : 'person' })
         else {
           const kind = replacedAs(before, { ...lesson, status, meta })
           if (kind) await record(pool, { ...entry, kind, ...(before && before.text !== lesson.text ? { before: before.text } : {}), actor: who.name, by: 'person' })
@@ -1153,6 +1200,10 @@ export function teamServer({
       if (who.role !== 'admin' && (await reviewBy()) !== 'members') throw new HttpError(403, 'only the team admin can approve or reject suggested lessons')
       const sent = await body(req)
       const { id, action, text } = sent
+      // The text the approver had in front of them, from a page that says so: another one is not approved in its place.
+      const opened = typeof sent.read === 'string' ? sent.read : null
+      // And its details, which they would otherwise approve, or replace, unseen.
+      const openedDetails = sent.readDetails && typeof sent.readDetails === 'object' ? details(sent.readDetails) : null
       // Details sent with an approval replace the lesson's; without them they stay as they are.
       const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta, who)
       const second = await secondPerson()
@@ -1171,25 +1222,31 @@ export function teamServer({
         if (seen.includes(false)) throw new HttpError(403, 'this lesson is also for a repository you have no access to in this team; ask one of its admins to decide')
         await acceptRepo(row.repo, who)
         if (action === 'approve' && row.status && second && row.author_id === ownerOf(who)) throw new HttpError(409, 'someone else has to approve your own lesson')
+        if (action === 'approve' && ((opened !== null && opened !== row.text) || (openedDetails !== null && openedDetails !== details(row.meta)))) throw new HttpError(409, 'this lesson was changed after you opened it: read it again')
         let kind = null
+        const reworded = action === 'approve' && edited !== null && norm(edited) !== norm(row.text)
+        const redetailed = action === 'approve' && meta !== undefined && details(meta) !== details(row.meta)
+        // Whoever changes a lesson is its latest author, so where a second person approves, somebody else does that.
+        const waits = second && (reworded || redetailed)
         if (action === 'reject') {
           if (row.status !== 'rejected') kind = row.status ? 'rejected' : 'removed'
-        } else if (edited !== null && norm(edited) !== norm(row.text)) kind = 'edited'
+        } else if (reworded || waits) kind = 'edited'
         else if (row.status) kind = 'approved'
+        else if (redetailed) kind = 'edited'
         const text = action === 'approve' && edited !== null ? edited : row.text
         const asRead = 'id = $1 and text = $2 and status is not distinct from $3'
         const read = [row.id, row.text, row.status]
         const statements = [[`select id from learnings where ${asRead} for update`, read]]
         if (action === 'approve' && meta !== undefined) statements.push([`update learnings set meta = $4 where ${asRead}`, [...read, meta]])
         // Approving again says the lesson is right, whatever sessions marked it.
-        if (action === 'approve') statements.push([`update lesson_given set kept = true where lesson = (select id from learnings where ${asRead})`, read])
+        if (action === 'approve' && !waits) statements.push([`update lesson_given set kept = true where lesson = (select id from learnings where ${asRead})`, read])
         if (kind) {
-          const entry = { repo: row.repo, kind, subject: row.id, text, ...(kind === 'edited' ? { before: row.text } : {}), actor: who.name, by: 'person', agent: row.agent, session: row.session }
+          const entry = { repo: row.repo, kind, subject: row.id, text, ...(reworded ? { before: row.text } : {}), actor: who.name, by: 'person', agent: row.agent, session: row.session }
           statements.push(historyEntry(entry, row))
-          statements.push([`update learnings set status = $4, text = $5 where ${asRead}`, [...read, action === 'reject' ? 'rejected' : null, text]])
+          statements.push([`update learnings set status = $4, text = $5${waits ? ', author_id = $6' : ''} where ${asRead}`, [...read, action === 'reject' ? 'rejected' : waits ? 'suggested' : null, text, ...(waits ? [ownerOf(who)] : [])]])
         }
         const [still] = await pool.batch(statements)
-        if (still.rows.length) return { ok: true, kind }
+        if (still.rows.length) return { ok: true, kind, ...(waits ? { waiting: true } : {}) }
       }
       throw new HttpError(409, 'this lesson is being changed by someone else; try again')
     },
@@ -1367,6 +1424,7 @@ export function teamServer({
   const handleMcp = mcp({ screen: (args) => screen(args, { remotes: true }),
     pool,
     desk,
+    removeMember,
     maximums: inForce,
     signIns,
     log,
@@ -1417,6 +1475,8 @@ export function teamServer({
       if (page) return { status: 200, headers: { ...PAGE_HEADERS, 'content-type': page.type }, body: hostMembers ? withoutInvites(page.text.replace('<body>', browserUser ? '<body data-browser-signin>' : '<body data-host-members>')) : page.text }
       // This server's own address, as the person reaching it knows it.
       const base = noSlash(publicUrl || call.base || `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`)
+      // Made from the Host header, which anybody can write anything in.
+      if (!publicUrl && !call.base && !URL.canParse(base)) return send(400, { error: 'bad request: the Host header is not an address' })
       if (assistants) {
         const out = await assistants.handle(req, url, { base, address })
         if (out) return out
@@ -1445,6 +1505,7 @@ export function teamServer({
       // Signing in with a passkey: a challenge, then the browser's signature of it, for the same half day a code gives.
       if (url.pathname === '/v1/web/passkeys/challenge' && req.method === 'POST' && !hostMembers) {
         if (await attempts.limited(address)) return send(429, { error: 'too many failed sign-ins; try again in a minute' })
+        // Asked and counted in one go: with a wait in between, many at once would all pass.
         if (challenges.limited(address)) return send(429, { error: 'too many sign-in attempts; try again in a minute' })
         challenges.failed(address)
         return send(200, { challenge: await keys.challenge(null), rpId: new URL(base).hostname })

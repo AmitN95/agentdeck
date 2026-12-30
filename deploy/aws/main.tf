@@ -366,7 +366,8 @@ resource "aws_ecs_service" "server" {
   depends_on = [aws_lb_listener_rule.from_cloudfront]
 }
 
-# No WAF: it is billed monthly. Every request but /health and the empty board page needs a token.
+# No WAF: it is billed monthly. Without a token only /health, the web pages (which hold no data) and the sign-in
+# routes answer, and failed sign-ins are limited per address.
 #trivy:ignore:AVD-AWS-0011
 resource "aws_cloudfront_distribution" "server" {
   enabled         = true

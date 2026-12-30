@@ -62,7 +62,29 @@ function ago(iso) {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000)
   return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`
 }
+/** How long ago, kept true by `freshTimes`. */
+function timeAgo(iso, className = '') {
+  const t = el('time', className, ago(iso))
+  t.dateTime = iso
+  return t
+}
+function freshTimes() {
+  for (const t of document.querySelectorAll('time[datetime]')) t.textContent = ago(t.dateTime)
+}
+/** Text a person wrote, in whichever direction its language runs. */
+function written(tag, className, text) {
+  const e = el(tag, className, text)
+  e.dir = 'auto'
+  return e
+}
+const nameOf = (name) => el('bdi', '', name)
 const repoName = (repo) => repo.split('/').filter(Boolean).slice(-2).join('/')
+/** The short name on the page, the whole one on hover. */
+function repoLine(repo, ...before) {
+  const line = el('span', 'card-repo', ...before, repoName(repo))
+  line.title = repo
+  return line
+}
 /** A GitHub issue's number is enough on a card that names its repository underneath. */
 const shortId = (t) => (t.ticket.startsWith(`${repoName(t.repo)}#`) ? t.ticket.slice(repoName(t.repo).length) : t.ticket)
 const avatarClass = (name) => `avatar c${[...name].reduce((n, c) => n + c.codePointAt(0), 0) % 6}`
@@ -80,6 +102,7 @@ let me = null
 let kind = sessionStorage.getItem(key('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
+/** What somebody typed into a lesson and has not sent, with the lesson's text and details as they were when they began. */
 const edits = new Map()
 let members = null
 let timer
@@ -92,12 +115,16 @@ let layout = 'board'
 let teams = null
 let view = 'board'
 let opened = 0
+// Goes up at each sign-out, so an answer still on its way cannot bring the last person's page back.
+let epoch = 0
 
 const failure = (r, answer) => Object.assign(new Error(answer.error || `The server answered ${r.status}`), { status: r.status })
 
 // Addresses are relative, so a server published under a path still works.
 async function send(path, method, bearer, body) {
-  const r = await fetch(path, { method, headers: { ...(bearer && { authorization: `Bearer ${bearer}` }), ...(body && { 'content-type': 'application/json' }) }, ...(body && { body: JSON.stringify(body) }), cache: 'no-store' })
+  const r = await fetch(path, { method, headers: { ...(bearer && { authorization: `Bearer ${bearer}` }), ...(body && { 'content-type': 'application/json' }) }, ...(body && { body: JSON.stringify(body) }), cache: 'no-store' }).catch(() => {
+    throw new Error('Cannot reach the server. Check your connection.')
+  })
   const answer = await r.json().catch(() => ({}))
   if (!r.ok) throw failure(r, answer)
   return answer
@@ -112,10 +139,18 @@ function keep(pair) {
 }
 
 async function api(path, method = 'GET', body) {
+  const at = epoch
+  const used = token
+  const current = (answer) => {
+    if (at !== epoch) throw new Error('Signed out.')
+    return answer
+  }
   try {
-    return await send(path, method, token, body)
+    return current(await send(path, method, token, body))
   } catch (e) {
-    if (e.status !== 401 || (!refreshToken && !hostSignsIn())) throw e
+    if (e.status !== 401 || at !== epoch || (!refreshToken && !hostSignsIn())) throw e
+    // Another call renewed it while this one was on its way.
+    if (token !== used) return current(await send(path, method, token, body))
     // The hour-long token ran out: renew once, however many calls found out together. When the whole sign-in has
     // ended, a browser the host knows gets a new one.
     renewing ??= (refreshToken ? send('v1/session/refresh', 'POST', null, { refreshToken }) : Promise.reject(e))
@@ -123,10 +158,26 @@ async function api(path, method = 'GET', body) {
         if (!hostSignsIn()) throw over
         return send('v1/web/session', 'POST')
       })
-      .then(keep)
+      .then((pair) => {
+        // Signed out while this was on its way: what it opened ends too.
+        if (at !== epoch) void send('v1/session', 'DELETE', pair.token).catch(() => {})
+        keep(current(pair))
+      })
       .finally(() => (renewing = null))
     await renewing
-    return send(path, method, token, body)
+    return current(await send(path, method, token, body))
+  }
+}
+
+/** Ends a sign-in on the server, also one whose hour-long token ran out: it is renewed once, to be ended. `at`: the team's address. */
+async function endSignIn(bearer, refreshToken, at = '') {
+  try {
+    await send(`${at}v1/session`, 'DELETE', bearer)
+  } catch (e) {
+    if (e.status !== 401 || !refreshToken) return
+    await send(`${at}v1/session/refresh`, 'POST', null, { refreshToken })
+      .then((pair) => send(`${at}v1/session`, 'DELETE', pair.token))
+      .catch(() => {})
   }
 }
 
@@ -134,7 +185,13 @@ async function api(path, method = 'GET', body) {
 function tokenFrom(typed) {
   const code = typed.trim().replace(/^agentdeck:\/\/join\/?\??(code=)?/i, '')
   if (!code.startsWith('adk1_')) return code
-  return JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/'))).t
+  try {
+    const { t } = JSON.parse(atob(code.slice(5).replace(/-/g, '+').replace(/_/g, '/')))
+    if (typeof t === 'string' && t) return t
+  } catch {
+    // Said below.
+  }
+  throw new Error('That code is not complete. Copy all of it and try again.')
 }
 
 /** The one-time code from the app's link: a read-only board. */
@@ -156,42 +213,141 @@ async function signIn(given) {
   }
 }
 
+// What a sign-out empties: nothing of one person stays in the page for the next.
+const LISTS = ['tiles', 'people-filter', 'people-menu', 'columns', 'list', 'empty', 'repos', 'repo-menu', 'totals', 'lessons', 'members', 'code-box', 'help-new', 'help-mine', 'help-status', 'help-chips', 'help-askers', 'help-reported', 'help-saved', 'notify-token', 'notify-state', 'apps', 'app-code', 'app-name', 'passkeys', 'passkey-added', 'team-cards', 'all-columns', 'team-switch', 'teams', 'repo-rules', 'savers', 'sheet-title', 'sheet-repo', 'sheet-facts', 'events', 'team', 'who', 'avatar', 'crumb', 'subtitle', 'announce']
+
 function showSignIn(message) {
   clearInterval(timer)
-  badge(0)
-  // An app asking to approve keeps its place: sign in first, then answer it.
+  epoch++
+  clearSaid()
+  // An app asking to approve keeps its place: sign in first, then answer it. A used code never stays in the address.
   const forApp = location.hash.startsWith('#approve=')
   $('signin-app').hidden = !forApp
-  if (location.hash && !forApp && !location.hash.startsWith('#code=')) history.replaceState(null, '', location.pathname)
-  token = null
-  data = null
-  drawn = ''
-  refreshToken = null
-  me = lessons = members = settings = help = null
-  helpDrawn = ''
-  view = 'board'
-  face = ''
-  teams = null
-  for (const id of ['help-reported', 'notify-token', 'team-cards', 'all-columns', 'list', 'people-filter']) $(id).replaceChildren()
-  $('notify-new').hidden = true
-  for (const id of ['help-mine', 'help-askers', 'passkeys']) $(id).replaceChildren()
-  edits.clear()
+  if (location.hash && !forApp) history.replaceState(null, '', location.pathname)
+  if (data) asked = forApp ? location.hash.slice(1) : ''
+  token = refreshToken = null
+  data = me = lessons = members = settings = help = teams = null
+  drawn = helpDrawn = overviewDrawn = ''
+  view = layout = 'board'
+  helpLost = false
+  lessonKind = 'suggested'
+  repo = face = ''
+  mine = false
+  appAsking = undefined
+  capabilities = []
+  filled = {}
+  serverFilled = {}
+  for (const kept of [edits, rows, unfolded, seen]) kept.clear()
+  for (const id of LISTS) $(id).replaceChildren()
+  for (const id of ['repo-menu', 'people-menu', 'team-switch']) delete $(id).dataset.drawn
+  for (const id of ['search', 'invitee', 'help-add', 'repo-pattern', 'team-name', 'team-slug']) $(id).value = ''
+  for (const id of ['limits', 'server-settings']) $(id).reset()
+  for (const id of ['code-box', 'notify-new', 'app-ask', 'app-done']) $(id).hidden = true
   sessionStorage.removeItem(key('board'))
   sessionStorage.removeItem(key('refresh'))
-  $('code-box').replaceChildren()
-  $('code-box').hidden = true
   if ($('sheet').open) $('sheet').close()
+  // Which of these the next person has is theirs to find out.
+  for (const name of ['lessons', 'help', 'people', 'settings', 'account', 'teams', 'server']) document.querySelector(`[data-view="${name}"]`).hidden = true
+  $('server-title').hidden = $('team-switch').hidden = true
   $('app').hidden = true
   $('signin').hidden = false
   $('signin-error').textContent = message || ''
   $('signin-error').hidden = !message
+  badge(0)
+  ;($('code').hidden ? $('signin').querySelector('[type="submit"]') : $('code')).focus()
 }
 
+/** The board cannot be read: said at the top until it can. What an action was refused for is `refuse`. */
 function fail(message) {
   $('error').textContent = message || ''
   $('error').hidden = !message
   $('live').className = message ? 'live off' : 'live'
   $('live').lastElementChild.textContent = message ? 'Not updating' : 'Live'
+}
+
+/** Why an action was refused, or what it left to do: beside what it was about, until the next action. */
+let said
+function clearSaid() {
+  said?.line.remove()
+  said = undefined
+}
+function refuse(control, message) {
+  // Read now: the list may be drawn again, and the control with it.
+  sayBeside(message, control?.closest('[data-id]')?.dataset.id, control)
+}
+/** `control`: what was pressed, when it was refused. Without one it is news, not a problem. */
+function sayBeside(message, id, control) {
+  if (!data) return
+  clearSaid()
+  const line = el('p', control === undefined ? 'said' : 'error said', message)
+  line.setAttribute('role', control === undefined ? 'status' : 'alert')
+  said = { line, control, id }
+  placeSaid()
+  line.scrollIntoView?.({ block: 'nearest' })
+}
+function placeSaid() {
+  if (!said || said.line.isConnected) return
+  const { line, control, id } = said
+  const row = id && document.querySelector(`#app [data-id="${CSS.escape(id)}"]`)
+  const near = control?.isConnected && control.closest('.row, .save, .copy, form, .panel')
+  if (row) row.append(line)
+  else if (near) near.after(line)
+  else $('error').after(line)
+}
+
+/** For people who hear the page rather than see it. */
+function announce(text) {
+  $('announce').textContent = $('announce').textContent === text ? `${text}\u00a0` : text
+}
+
+const CONTROLS = 'button, summary, input, select, textarea, a[href]'
+function focusOn(e) {
+  if (!e.matches(CONTROLS)) e.tabIndex = -1
+  e.focus()
+}
+
+/**
+ * Draws a list again without taking the keyboard away: it goes back to the same control in the same row, else to that
+ * row, else to the row now in its place. Never to a different button, which a second press would set off.
+ */
+function redraw(box, drawAgain) {
+  const had = box.contains(document.activeElement) ? document.activeElement : null
+  const row = had?.closest('[data-id]')
+  const all = () => [...box.querySelectorAll('[data-id]')]
+  const label = (e) => e.dataset.label ?? e.textContent
+  const place = row && all().indexOf(row)
+  const alike = (r) => [...r.querySelectorAll(had.tagName)].filter((e) => had.tagName !== 'BUTTON' || label(e) === label(had))
+  const nth = row && alike(row).indexOf(had)
+  const caret = typeof had?.selectionStart === 'number' && [had.selectionStart, had.selectionEnd, had.scrollTop]
+  drawAgain()
+  placeSaid()
+  if (!had || had.isConnected) return
+  const now = all()
+  const same = row && now.find((r) => r.dataset.id === row.dataset.id)
+  if (!same) return focusOn((row && now[Math.min(place, now.length - 1)]) || $('title'))
+  let next = had === row ? same : (alike(same)[nth] ?? same.querySelector('summary') ?? same)
+  if (next.closest('details:not([open])')) next = same.querySelector('summary')
+  focusOn(next)
+  if (caret && next.setSelectionRange) {
+    next.setSelectionRange(caret[0], caret[1])
+    next.scrollTop = caret[2]
+  }
+}
+
+/** Fills a menu, unless it already says the same: an open one would close. */
+function fillMenu(select, options, value) {
+  const text = JSON.stringify(options)
+  if (select.dataset.drawn !== text) {
+    select.dataset.drawn = text
+    select.replaceChildren(
+      ...options.map(([v, name]) => {
+        const option = el('option', '', name)
+        option.value = v
+        return option
+      })
+    )
+  }
+  select.value = value
 }
 
 /** Why a session waits, when its agent said. */
@@ -200,7 +356,7 @@ const WAITS = { approval: 'waiting for approval', question: 'waiting for an answ
 function person(name, detail, status) {
   const a = el('span', avatarClass(name), initials(name))
   a.setAttribute('aria-hidden', 'true')
-  return el('span', `person ${status || ''}`, a, el('span', '', el('span', '', name), el('small', '', detail)))
+  return el('span', `person ${status || ''}`, a, el('span', '', nameOf(name), el('small', '', detail)))
 }
 
 function chip(tone, iconName, text) {
@@ -216,17 +372,31 @@ function prChip(pr) {
   return c
 }
 
+const working = (s) => s.status === 'running'
+/** Who is on a ticket and what each agent is doing. */
+const peopleLines = (t) => t.sessions.map((s) => person(s.user, `${s.agent}${s.model ? ` · ${s.model}` : ''} · ${working(s) ? 'working' : (WAITS[s.reason] ?? 'waiting')}`, s.status))
+/** An agent that waits while a colleague's works: the ticket is in another column, so it says so itself. */
+const alsoWaits = (t) => (t.column === 'working' || t.column === 'review') && t.sessions.some((s) => !working(s))
+const waitsChip = (t) => alsoWaits(t) && chip('amber', 'clock', 'needs a person')
+
+/** Cards already shown: only a new one moves in. */
+const seen = new Set()
+function arrives(card, id) {
+  if (!seen.has(id)) card.classList.add('fresh')
+  seen.add(id)
+  return card
+}
+
 function card(t) {
-  const people = t.sessions.map((s) => person(s.user, `${s.agent}${s.model ? ` · ${s.model}` : ''} · ${s.status === 'running' ? 'working' : (WAITS[s.reason] ?? 'waiting')}`, s.status))
+  const people = peopleLines(t)
   if (!people.length && t.holder) people.push(person(t.holder.user, t.holder.mine ? 'yours' : 'on it', ''))
-  const time = el('time', '', ago(t.lastAt))
-  time.dateTime = t.lastAt
-  const chips = [t.pr && prChip(t.pr), t.myTokens && chip('gray', 'tokens', `${short(t.myTokens)} yours`)].filter(Boolean)
-  const b = el('button', 'card', el('span', 'card-head', el('strong', '', shortId(t)), time), el('span', 'card-repo', repoName(t.repo)), ...people, chips.length ? el('span', 'chips', ...chips) : null)
+  if (!people.length && t.people?.length) people.push(el('span', 'card-repo', ...joined(t.people)))
+  const chips = [waitsChip(t), t.pr && prChip(t.pr), t.myTokens && chip('gray', 'tokens', `${short(t.myTokens)} yours`)].filter(Boolean)
+  const b = el('button', 'card', el('span', 'card-head', el('strong', '', shortId(t)), timeAgo(t.lastAt)), repoLine(t.repo), ...people, chips.length ? el('span', 'chips', ...chips) : null)
   b.type = 'button'
-  b.dataset.ticket = t.ticket
+  b.dataset.ticket = b.dataset.id = t.ticket
   b.addEventListener('click', () => openSheet(t))
-  return b
+  return arrives(b, t.ticket)
 }
 
 const EVENT = {
@@ -243,7 +413,19 @@ function eventRow(e) {
   if (e.type === 'session.status') [name, tone, text] = e.status === 'running' ? ['bolt', 'green', 'is working'] : ['clock', 'amber', e.reason in WAITS ? `${e.reason === 'error' ? '' : 'is '}${WAITS[e.reason]}` : 'is waiting for a person']
   if (e.type === 'pr.updated' && e.pr) text = `pull request #${Number(e.pr.number)} is ${e.pr.state}${e.pr.checks === 'none' ? '' : `, checks ${e.pr.checks}`}`
   const time = el('small', '', when(e.at))
-  return el('li', '', el('span', `mark ${tone}`, icon(name, 14)), el('span', '', el('span', '', el('strong', '', e.user), ` ${text}`), time))
+  return el('li', '', el('span', `mark ${tone}`, icon(name, 14)), el('span', '', el('span', '', el('strong', '', nameOf(e.user)), ` ${text}`), time))
+}
+
+/** The newest thousand events of a ticket, newest first. The server gives them oldest first, a page at a time. */
+async function pastOf(ticket) {
+  let events = []
+  for (let after = 0, page = 0; page < 50; page++) {
+    const got = await api(`v1/events?limit=1000&ticket=${encodeURIComponent(ticket)}${after ? `&after=${after}` : ''}`)
+    events = [...events, ...got.events].slice(-1000)
+    if (!got.next || got.next === after) break
+    after = got.next
+  }
+  return events.reverse()
 }
 
 async function openSheet(t) {
@@ -254,6 +436,8 @@ async function openSheet(t) {
   const column = COLUMNS.find((c) => c.id === t.column)
   const facts = [el('span', 'chips', chip(column.tone, column.icon, column.name), t.pr && prChip(t.pr))]
   if (t.holder) facts.push(person(t.holder.user, t.holder.mine ? 'You hold this ticket' : 'Holds this ticket', ''))
+  facts.push(...peopleLines(t))
+  if (!t.sessions.length && t.people?.length) facts.push(el('p', 'muted', 'Worked on it: ', ...joined(t.people)))
   if (t.pr && /^github\.com\/[\w.-]+\/[\w.-]+$/.test(t.repo)) {
     const a = el('a', '', icon('popout'), `Open pull request #${Number(t.pr.number)} on GitHub`)
     a.href = `https://${t.repo}/pull/${Number(t.pr.number)}`
@@ -265,35 +449,51 @@ async function openSheet(t) {
   $('events').replaceChildren(el('li', 'skeleton'))
   $('sheet').showModal()
   try {
-    const { events } = await api(`v1/events?limit=1000&ticket=${encodeURIComponent(t.ticket)}`)
+    const events = await pastOf(t.ticket)
     if (mineToFill !== opened) return
     // Newest first: what just happened is what you opened this for.
-    $('events').replaceChildren(...(events.length ? events.reverse().map(eventRow) : [el('li', '', el('span', 'mark', icon('clock', 14)), 'Nothing recorded yet.')]))
+    $('events').replaceChildren(...(events.length ? events.map(eventRow) : [el('li', '', el('span', 'mark', icon('clock', 14)), 'Nothing recorded yet.')]))
   } catch (e) {
     if (mineToFill !== opened) return
     $('events').replaceChildren(el('li', '', el('span', 'mark amber', icon('clock', 14)), e.message))
   }
 }
 
-const peopleOn = (t) => [...new Set([t.holder?.user, ...t.sessions.map((s) => s.user)].filter(Boolean))]
+/** Also who worked on it before: a pull request outlives the session that made it. */
+const peopleOn = (t) => [...new Set([t.holder?.user, ...t.sessions.map((s) => s.user), ...(t.people ?? [])].filter(Boolean))]
+
+const joined = (names) => names.flatMap((name, i) => [i ? ', ' : null, nameOf(name)])
+/** More people than this and their initials stop telling them apart: a menu with names instead. */
+const FACES = 8
+
+function filterBy(change) {
+  change()
+  draw()
+  const n = view === 'lessons' ? $('lessons').querySelectorAll('.lesson').length : shown().length
+  announce(`${n} ${view === 'lessons' ? 'lesson' : 'ticket'}${n === 1 ? '' : 's'}`)
+}
 
 /** The people with work on the board, to show one of them at a time. */
 function drawFaces() {
   const names = [...new Set(data.tickets.flatMap(peopleOn))].sort()
   if (!names.includes(face)) face = ''
-  $('people-filter').replaceChildren(
-    ...names.map((name) => {
-      const b = el('button', '', el('span', avatarClass(name), initials(name)))
-      b.type = 'button'
-      b.title = name
-      b.setAttribute('aria-label', name)
-      b.setAttribute('aria-pressed', String(face === name))
-      b.addEventListener('click', () => {
-        face = face === name ? '' : name
-        draw()
+  const menu = names.length > FACES
+  $('people-menu').hidden = !menu
+  $('people-filter').hidden = menu
+  if (menu) fillMenu($('people-menu'), [['', 'Everyone'], ...names.map((n) => [n, n])], face)
+  redraw($('people-filter'), () =>
+    $('people-filter').replaceChildren(
+      ...(menu ? [] : names).map((name) => {
+        const b = el('button', '', el('span', avatarClass(name), initials(name)))
+        b.type = 'button'
+        b.title = name
+        b.dataset.id = `face:${name}`
+        b.setAttribute('aria-label', name)
+        b.setAttribute('aria-pressed', String(face === name))
+        b.addEventListener('click', () => filterBy(() => (face = face === name ? '' : name)))
+        return b
       })
-      return b
-    })
+    )
   )
 }
 
@@ -301,46 +501,58 @@ function drawList(list) {
   const head = el('tr', '', ...['Ticket', 'Status', 'Who', 'Repository', 'Updated'].map((t) => el('th', '', t)))
   const rows = list.map((t) => {
     const column = COLUMNS.find((c) => c.id === t.column)
-    const row = el('tr', '', el('td', '', el('strong', '', t.ticket)), el('td', '', chip(column.tone, column.icon, column.name)), el('td', '', peopleOn(t).join(', ')), el('td', 'muted', repoName(t.repo)), el('td', 'muted', ago(t.lastAt)))
-    row.tabIndex = 0
+    // The whole row opens the ticket; the button in it is what the keyboard and a screen reader find.
+    const open = el('button', 'open', t.ticket)
+    open.type = 'button'
+    open.dataset.ticket = t.ticket
+    const row = el('tr', '', el('td', '', open), el('td', '', el('span', 'chips', chip(column.tone, column.icon, column.name), waitsChip(t))), el('td', '', ...joined(peopleOn(t))), el('td', 'muted', repoLine(t.repo)), el('td', 'muted', timeAgo(t.lastAt)))
+    row.dataset.id = t.ticket
     row.addEventListener('click', () => openSheet(t))
-    row.addEventListener('keydown', (e) => e.key === 'Enter' && openSheet(t))
     return row
   })
-  $('list').replaceChildren(el('table', 'list', el('thead', '', head), el('tbody', '', ...rows)))
+  return el('table', 'list', el('thead', '', head), el('tbody', '', ...rows))
 }
+
+let overviewDrawn = ''
 
 /** Every team at once, for the server's owner. */
 async function loadOverview() {
   teams = (await api('v1/server/overview')).teams
+  const text = JSON.stringify(teams)
+  if (text === overviewDrawn) return freshTimes()
+  overviewDrawn = text
   drawOverview()
 }
 
 function drawOverview() {
   if (!teams) return
   const counted = (t, column) => t.tickets.filter((x) => x.column === column).length
-  $('team-cards').replaceChildren(
-    ...teams.map((t) => {
-      const b = el('button', 'tile team-tile', el('strong', '', t.name), el('small', '', `${counted(t, 'waiting')} ${counted(t, 'waiting') === 1 ? 'needs' : 'need'} a person · ${counted(t, 'working')} working · ${counted(t, 'review')} in review`))
-      b.type = 'button'
-      b.addEventListener('click', () => void enterTeam(t.slug).catch((e) => fail(e.message)))
-      return b
-    })
+  const enter = (b, id, ...to) => {
+    b.type = 'button'
+    b.dataset.id = id
+    b.addEventListener('click', () => void enterTeam(...to).catch((e) => refuse(b, e.message)))
+    return b
+  }
+  redraw($('team-cards'), () =>
+    $('team-cards').replaceChildren(
+      ...teams.map((t) => enter(el('button', 'tile team-tile', written('strong', '', t.name), el('small', '', `${counted(t, 'waiting')} ${counted(t, 'waiting') === 1 ? 'needs' : 'need'} a person · ${counted(t, 'working')} working · ${counted(t, 'review')} in review`)), `team:${t.slug}`, t.slug))
+    )
   )
-  $('all-columns').replaceChildren(
-    ...COLUMNS.filter((c) => c.id !== 'idle').map((c) => {
-      const cards = teams.flatMap((t) =>
-        t.tickets
-          .filter((x) => x.column === c.id)
-          .map((x) => {
-            const b = el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), el('time', '', ago(x.lastAt))), el('span', 'card-repo', `${t.name} · ${repoName(x.repo)}`), el('span', 'card-repo', peopleOn(x).join(', ')))
-            b.type = 'button'
-            b.addEventListener('click', () => void enterTeam(t.slug, x.ticket).catch((e) => fail(e.message)))
-            return b
-          })
-      )
-      return el('section', `column ${c.tone}`, el('h2', '', icon(c.icon), c.name, el('span', 'count', String(cards.length))), ...(cards.length ? cards : [el('p', '', c.none)]))
-    })
+  redraw($('all-columns'), () =>
+    $('all-columns').replaceChildren(
+      ...COLUMNS.filter((c) => c.id !== 'idle').map((c) => {
+        const cards = teams.flatMap((t) =>
+          t.tickets
+            .filter((x) => x.column === c.id)
+            .map((x) => {
+              const id = `${t.slug}:${x.ticket}`
+              const waits = waitsChip(x)
+              return arrives(enter(el('button', 'card', el('span', 'card-head', el('strong', '', x.ticket), timeAgo(x.lastAt)), repoLine(x.repo, nameOf(t.name), ' · '), el('span', 'card-repo', ...joined(peopleOn(x))), waits && el('span', 'chips', waits)), id, t.slug, x.ticket), id)
+            })
+        )
+        return el('section', `column ${c.tone}`, el('h2', '', icon(c.icon), c.name, el('span', 'count', String(cards.length))), ...(cards.length ? cards : [el('p', '', c.none)]))
+      })
+    )
   )
 }
 
@@ -348,15 +560,19 @@ function drawOverview() {
 function drawReported() {
   const decide = (tag, state) => () => helpDo('skill', { tag, state }).then(() => drawReported())
   const listed = help.reported ?? []
-  $('help-reported').replaceChildren(
-    ...(listed.length ? [el('p', 'muted', 'Your agent says it can help with')] : []),
-    ...listed.map((r) =>
-      el(
-        'div',
-        'skill',
-        el('span', '', r.tag, ' ', el('small', 'muted', r.state === 'offered' ? (r.live ? 'offered · a session has it now' : 'offered · when a session has it') : r.state === 'never' ? 'hidden' : 'not offered yet')),
-        el('div', 'row', r.state !== 'offered' && action('Offer', 'primary', decide(r.tag, 'offered')), r.state !== 'never' && action('Hide', '', decide(r.tag, 'never')))
-      )
+  redraw($('help-reported'), () =>
+    $('help-reported').replaceChildren(
+      ...(listed.length ? [el('p', 'muted', 'Your agent says it can help with')] : []),
+      ...listed.map((r) => {
+        const row = el(
+          'div',
+          'skill',
+          el('span', '', r.tag, ' ', el('small', 'muted', r.state === 'offered' ? (r.live ? 'offered · a session has it now' : 'offered · when a session has it') : r.state === 'never' ? 'hidden' : 'not offered yet')),
+          el('div', 'row', r.state !== 'offered' && action('Offer', 'primary', decide(r.tag, 'offered')), r.state !== 'never' && action('Hide', '', decide(r.tag, 'never')))
+        )
+        row.dataset.id = `skill:${r.tag}`
+        return row
+      })
     )
   )
   $('notify-state').textContent = help.notify ? `On until ${when(help.notify.until)}.` : 'Off.'
@@ -387,7 +603,7 @@ function shown() {
       (!repo || t.repo === repo) &&
       (!mine || t.holder?.mine || t.myTokens || t.sessions.some((s) => s.user === data.you)) &&
       (!face || peopleOn(t).includes(face)) &&
-      (!words || `${t.ticket} ${t.repo} ${t.holder?.user ?? ''} ${t.sessions.map((s) => s.user).join(' ')}`.toLowerCase().includes(words))
+      (!words || `${t.ticket} ${t.repo} ${peopleOn(t).join(' ')}`.toLowerCase().includes(words))
   )
 }
 
@@ -396,15 +612,17 @@ function empty(filtered) {
   img.src = 'mark.svg'
   img.alt = ''
   img.width = img.height = 96
-  const parts = [img, el('h2', '', filtered ? 'No tickets match' : 'No tickets yet'), el('p', '', filtered ? 'Try another search, or show every repository.' : 'Work started in AgentDeck or by a connected assistant appears here.')]
+  const parts = [img, el('h2', '', filtered ? 'No tickets match' : 'No tickets yet'), el('p', '', filtered ? 'Try another search, or show everything.' : 'Work started in AgentDeck or by a connected assistant appears here.')]
   if (filtered) {
     const b = el('button', '', 'Clear filters')
     b.type = 'button'
     b.addEventListener('click', () => {
-      repo = ''
-      mine = false
       $('search').value = ''
-      draw()
+      filterBy(() => {
+        repo = face = ''
+        mine = false
+      })
+      $('search').focus()
     })
     parts.push(b)
   }
@@ -420,14 +638,15 @@ function drawRepos() {
     b.type = 'button'
     b.title = value || label
     b.dataset.repo = value
+    b.dataset.id = `repo:${value}`
     b.setAttribute('aria-pressed', String(repo === value))
-    b.addEventListener('click', () => {
-      repo = value
-      draw()
-    })
+    b.addEventListener('click', () => filterBy(() => (repo = value)))
     return b
   }
-  $('repos').replaceChildren(row('', 'All repositories', items.length), ...[...counts].sort().map(([r, n]) => row(r, repoName(r), n)))
+  const listed = [['', 'All repositories', items.length], ...[...counts].sort().map(([r, n]) => [r, repoName(r), n])]
+  redraw($('repos'), () => $('repos').replaceChildren(...listed.map((r) => row(...r))))
+  // A narrow screen has no room for the list.
+  fillMenu($('repo-menu'), listed.map(([value, label, n]) => [value, `${label} (${n})`]), repo)
 }
 
 function drawTotals() {
@@ -452,23 +671,45 @@ function drawTotals() {
 
 const TITLES = { teams: 'All teams', board: 'Board', lessons: 'Lessons', help: 'Help', people: 'People', tokens: 'Tokens', settings: 'Team settings', connect: 'Connect', account: 'My account', server: 'Teams & server' }
 const admin = () => me?.role === 'admin'
+/** An admin whose sign-in may also save. */
+const manages = () => admin() && !me.readOnly
 const reviews = () => !me?.readOnly && (admin() || me?.reviewBy === 'members')
+
+const busy = (b) => b.getAttribute('aria-disabled') === 'true'
+/** Not `disabled`, which would take the keyboard off the button. */
+const setBusy = (b, on) => (on ? b.setAttribute('aria-disabled', 'true') : b.removeAttribute('aria-disabled'))
+
+/** What a button's work answers when it did nothing yet, or already said why it could not. */
+const NOT_DONE = false
+
+/** One press at a time; what went wrong is said beside the button. */
+function wire(b, run, label = b.textContent) {
+  b.dataset.label = label
+  b.addEventListener('click', async () => {
+    if (busy(b)) return
+    clearSaid()
+    setBusy(b, true)
+    try {
+      if ((await run()) !== NOT_DONE) announce(`${label}: done`)
+    } catch (e) {
+      // Closing the browser's own passkey window is not an error.
+      if (e.name !== 'NotAllowedError') refuse(b, e.message)
+    }
+    setBusy(b, false)
+  })
+  return b
+}
 
 function action(label, className, run) {
   const b = el('button', className, label)
   b.type = 'button'
-  b.addEventListener('click', async () => {
-    fail()
-    b.disabled = true
-    try {
-      await run()
-    } catch (e) {
-      fail(e.message)
-    }
-    b.disabled = false
-  })
-  return b
+  return wire(b, run, label)
 }
+
+/** A second press this soon is the end of a double-click, not an answer. */
+const TOO_SOON = 500
+/** How long a button waits for its second press. */
+const ARMED_FOR = 8000
 
 async function loadLessons() {
   const all = []
@@ -492,39 +733,89 @@ async function erase(lesson) {
   draw()
 }
 
+/** What a lesson says besides its text, in the server's words for it. */
+const DETAILS = { title: 'Title', source: 'Learned at', commit: 'Commit', checkedOn: 'Checked on', repos: 'Also for', topics: 'Only for work on' }
+const detailsOf = (l) => Object.fromEntries(Object.keys(DETAILS).filter((k) => l[k] !== undefined).map((k) => [k, l[k]]))
+const saidDetails = (l) => Object.entries(detailsOf(l)).map(([k, v]) => `${DETAILS[k]}: ${[v].flat().join(', ')}`).join(' · ')
+
 async function decide(lesson, decision, text) {
-  await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(text !== undefined && { text }) })
+  let done
+  try {
+    // With the text and details as they were read here, so that one changed meanwhile is not approved unseen.
+    done = await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(decision === 'approve' && { read: lesson.text, readDetails: detailsOf(lesson) }), ...(text !== undefined && { text }) })
+  } catch (e) {
+    // It may have changed: shown as it is now, beside why. What was typed stays.
+    if (e.status === 409) await loadLessons().then(() => draw(), () => {})
+    throw e
+  }
   edits.delete(lesson.id)
   await loadLessons()
   draw()
+  if (!done.waiting) return
+  sayBeside('Your change is saved. Somebody else has to approve it.', lesson.id)
+  return NOT_DONE
+}
+
+/** As tall as its text, so nobody approves what they have not seen. */
+function fit(text) {
+  text.style.height = 'auto'
+  if (text.scrollHeight) text.style.height = `${text.scrollHeight + 2}px`
 }
 
 function lessonCard(l) {
-  const head = el('div', 'card-head', el('span', 'card-repo', `${repoName(l.repo)} · ${l.author}`), el('time', 'muted', ago(l.createdAt)))
-  const box = el('article', 'panel lesson', head)
+  const by = repoLine(l.repo)
+  by.append(' · ', nameOf(l.author))
+  const box = el('article', 'panel lesson', el('div', 'card-head', by, timeAgo(l.createdAt, 'muted')))
+  box.dataset.id = l.id
   if (l.status === 'suggested' && reviews()) {
-    const text = el('textarea')
-    text.value = edits.get(l.id) ?? l.text
+    const text = written('textarea', '')
+    const edit = edits.get(l.id)
+    text.value = edit?.text ?? l.text
     text.rows = 3
     text.maxLength = 4000
     text.setAttribute('aria-label', 'Lesson text')
-    text.addEventListener('input', () => edits.set(l.id, text.value))
+    text.addEventListener('input', () => {
+      edits.set(l.id, { text: text.value, read: edits.get(l.id)?.read ?? l.text, details: edits.get(l.id)?.details ?? saidDetails(l) })
+      fit(text)
+    })
+    // An edit stays in its box, so what somebody else wrote meanwhile is shown above it: approving replaces their words.
+    if (edit && edit.read !== l.text) box.append(el('p', 'muted', 'Changed since you opened it. It now says:'), written('p', 'now-says', l.text))
+    if (edit && edit.details !== saidDetails(l)) box.append(el('p', 'muted', 'Its details changed since you opened it. They now say:'), written('p', 'now-says', saidDetails(l) || 'Nothing'))
+    else if (saidDetails(l)) box.append(written('p', 'muted', saidDetails(l)))
     box.append(text, el('div', 'row', action('Approve', 'primary', () => decide(l, 'approve', text.value)), action('Reject', '', () => decide(l, 'reject'))))
   } else {
-    box.append(el('p', '', l.text))
-    if (!l.status && admin()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
+    box.append(written('p', '', l.text))
+    if (saidDetails(l)) box.append(written('p', 'muted', saidDetails(l)))
+    if (!l.status && manages()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
+    if (l.status === 'rejected' && manages() && !erased(l)) box.append(el('div', 'row', action('Approve after all', '', () => decide(l, 'approve'))))
   }
-  if (admin() && !erased(l)) box.append(el('div', 'row', confirmed('Erase text', () => erase(l), 'Erase for good?')))
+  if (manages() && !erased(l)) box.append(el('div', 'row', confirmed('Erase text', () => erase(l), 'Erase for good?')))
   return box
 }
 
 /** A button that asks once more before it does something that cannot be taken back. */
 function confirmed(label, run, ask = `${label}: sure?`) {
-  let sure = false
+  let armed = 0
+  let later
+  const calm = () => {
+    clearTimeout(later)
+    armed = 0
+    b.textContent = label
+  }
   const b = action(label, 'danger', async () => {
-    if (sure) return run()
-    sure = true
-    b.textContent = ask
+    if (armed && Date.now() - armed < TOO_SOON) return NOT_DONE
+    if (!armed) {
+      armed = Date.now()
+      b.textContent = ask
+      announce(ask)
+      later = setTimeout(calm, ARMED_FOR)
+      return NOT_DONE
+    }
+    try {
+      return await run()
+    } finally {
+      calm()
+    }
   })
   return b
 }
@@ -535,7 +826,10 @@ function drawLessons() {
   for (const b of document.querySelectorAll('[data-kind]')) b.setAttribute('aria-pressed', String(b.dataset.kind === lessonKind))
   const none = { suggested: 'Nothing is waiting. What an assistant suggests shows up here, and reaches nobody until approved.', approved: 'No approved lessons yet.', rejected: 'Nothing was rejected or removed.' }[lessonKind]
   document.querySelector('[data-kind="rejected"]').hidden = !admin()
-  $('lessons').replaceChildren(...(list.length ? list.map(lessonCard) : [el('p', 'note', lessons ? none : 'Loading…')]))
+  redraw($('lessons'), () => {
+    $('lessons').replaceChildren(...(list.length ? list.map(lessonCard) : [el('p', 'note', lessons ? none : 'Loading…')]))
+    for (const text of $('lessons').querySelectorAll('textarea')) fit(text)
+  })
 }
 
 async function loadMembers() {
@@ -545,12 +839,15 @@ async function loadMembers() {
 function showCode(name, invite) {
   const code = 'adk1_' + btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify({ u: new URL('.', location.href).href.replace(/\/$/, ''), t: invite.token, k: kind, n: data.team })))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   const message = `Join ${data.team} on AgentDeck: open ${new URL('connect', location.href).href} and use this code (works once, until ${when(invite.expiresAt)}):\n${code}`
-  const copy = action('Copy message', 'primary', async () => {
-    await navigator.clipboard?.writeText(message)
-    copy.textContent = 'Copied'
-  })
-  $('code-box').replaceChildren(el('h2', '', `Invite for ${name}`), el('p', 'muted', 'Send it privately. It is shown only now.'), el('div', 'copy tall', el('code', '', message), copy))
+  const text = el('code', '', message)
+  const copy = el('button', 'primary', 'Copy message')
+  copy.type = 'button'
+  copy.addEventListener('click', () => void window.copyFrom(copy, text))
+  $('code-box').replaceChildren(el('h2', '', 'Invite for ', nameOf(name)), el('p', 'muted', 'Send it privately. It is shown only now.'), el('div', 'copy tall', text, copy))
   $('code-box').hidden = false
+  // Above the list, and so perhaps above the screen.
+  focusOn($('code-box'))
+  $('code-box').scrollIntoView?.({ block: 'nearest' })
 }
 
 async function change(path, body) {
@@ -560,9 +857,11 @@ async function change(path, body) {
 }
 
 function memberRow(m) {
-  const state = m.revoked ? 'removed' : m.neverJoined ? 'invited, not joined yet' : m.role
-  const row = el('div', 'member', el('span', avatarClass(m.name), initials(m.name)), el('span', 'who', el('span', '', m.name), el('small', 'muted', state)))
-  if (m.revoked) return row
+  const code = m.inviteExpires && (Date.parse(m.inviteExpires) > Date.now() ? `code works until ${when(m.inviteExpires)}` : 'code ran out')
+  const state = m.revoked ? 'removed' : [m.neverJoined ? 'invited, not joined yet' : m.role, m.readOnly && 'read-only', code].filter(Boolean).join(' · ')
+  const row = el('div', 'member', el('span', avatarClass(m.name), initials(m.name)), el('span', 'who', nameOf(m.name), el('small', 'muted', state)))
+  row.dataset.id = m.id
+  if (m.revoked || me.readOnly) return row
   // The server decides who may; these only keep what it would refuse out of sight.
   if (me.owner || (m.role !== 'admin' && m.neverJoined))
     row.append(
@@ -576,20 +875,28 @@ function memberRow(m) {
 }
 
 function drawPeople() {
-  $('members').replaceChildren(...(members?.length ? members.map(memberRow) : [el('p', 'note', members ? 'Nobody has been invited yet.' : 'Loading…')]))
+  $('invite').hidden = !!me?.readOnly
+  redraw($('members'), () => $('members').replaceChildren(...(members?.length ? members.map(memberRow) : [el('p', 'note', members ? 'Nobody has been invited yet.' : 'Loading…')])))
 }
 
 // The token savers are built into the app; the server keeps only their ids.
 const SAVER_TITLES = { github: 'GitHub pull requests', files: 'Files and context', linear: 'Linear issues' }
 const LIMIT_NAMES = ['lessonsPerMinute', 'lessonsPerDay', 'suggestionsWaiting']
+const LIMIT_LABELS = { lessonsPerMinute: 'Lessons a person can add a minute', lessonsPerDay: 'Lessons a person can add a day', suggestionsWaiting: 'Suggestions waiting for review', historyDays: 'Days of activity history' }
+/** The server names a limit as the code does; the page calls it something else. */
+const inWords = (message) => message.replace(new RegExp(`\\b(${Object.keys(LIMIT_LABELS).join('|')})\\b`, 'g'), (name) => `“${LIMIT_LABELS[name]}”`)
 let settings
 
-/** Its own line, which the board's refresh leaves alone; it stays until the next change. */
-function refused(message = '') {
-  const line = $(view === 'server' ? 'server-error' : 'settings-error')
-  line.textContent = message
+/** Its own line, which the board's refresh leaves alone; it stays until the next change. `near`: what was refused. */
+function refused(message = '', near = null) {
+  const server = view === 'server'
+  const line = $(server ? 'server-error' : 'settings-error')
+  line.textContent = inWords(message)
   line.hidden = !message
-  if (message) line.scrollIntoView?.({ block: 'nearest' })
+  if (!message) return
+  if (near) near.after(line)
+  else $(server ? 'view-server' : 'view-settings').prepend(line)
+  line.scrollIntoView?.({ block: 'nearest' })
 }
 
 async function loadSettings() {
@@ -609,7 +916,7 @@ async function loadSettings() {
  * Sends one change and shows what is in force afterwards. The limits form is left as typed. Offline or refused, the page
  * goes back to what was last read and says why.
  */
-async function set(path, body) {
+async function set(path, body, near) {
   refused()
   let done = false
   try {
@@ -617,7 +924,7 @@ async function set(path, body) {
     done = true
     await loadSettings()
   } catch (e) {
-    refused(e.message)
+    refused(e.message, near)
     await loadSettings().catch(() => {})
   }
   drawSettings()
@@ -633,14 +940,16 @@ function drawSettings(limitsToo = false) {
   $('repo-note').textContent = rules.length
     ? 'The team accepts only these repositories: sessions, lessons and tickets on any other stay off the server.'
     : 'The team accepts any repository. List the ones it may hold to keep the rest off the server.'
-  $('repo-rules').replaceChildren(
-    ...rules.map((r) => {
-      const remove = () => set('v1/repos/remove', { pattern: r })
+  const ruleRows = () =>
+    rules.map((r) => {
+      const remove = () => set('v1/repos/remove', { pattern: r }, $('repo-rules'))
       // Removing the last one opens the team to every repository, so it asks first.
       const button = rules.length === 1 ? confirmed('Remove', remove, 'Accept any repository?') : action('Remove', '', remove)
-      return el('div', 'member', el('span', 'who', el('span', '', r), el('small', 'muted', r.endsWith('/*') ? 'every repository of this owner' : '')), button)
+      const row = el('div', 'member', el('span', 'who', el('span', '', r), el('small', 'muted', r.endsWith('/*') ? 'every repository of this owner' : '')), button)
+      row.dataset.id = `rule:${r}`
+      return row
     })
-  )
+  redraw($('repo-rules'), () => $('repo-rules').replaceChildren(...ruleRows()))
 
   $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change who approves lessons.'
   $('review-by').value = me.reviewBy
@@ -689,7 +998,7 @@ function drawSavers() {
         const box = el('input')
         box.type = 'checkbox'
         box.value = id
-        box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }))
+        box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }, $('savers')))
         return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
       })
     )
@@ -704,18 +1013,21 @@ function drawServer(keepTyped) {
   const { server } = settings
   $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
   if (!server?.teams) return
-  $('teams').replaceChildren(
-    ...server.teams.map((t) => {
-      const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed })
+  drawTeamMenu(server)
+  const teamRows = () =>
+    server.teams.map((t) => {
+      const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed }, $('teams'))
       const open = el('a', '', 'Manage')
       open.href = `${t.path}/board`
       open.addEventListener('click', (e) => {
         e.preventDefault()
-        void enterTeam(t.slug).catch((err) => refused(err.message))
+        void enterTeam(t.slug).catch((err) => refused(err.message, $('teams')))
       })
-      return el('div', 'member', el('span', 'who', el('span', '', t.name), t.closed ? el('small', 'muted', 'closed, its data is kept') : open), t.closed ? action('Reopen', '', close) : confirmed('Close', close, 'Stop this team: sure?'))
+      const row = el('div', 'member', el('span', 'who', nameOf(t.name), t.closed ? el('small', 'muted', 'closed, its data is kept') : open), t.closed ? action('Reopen', '', close) : confirmed('Close', close, 'Stop this team: sure?'))
+      row.dataset.id = `team:${t.slug}`
+      return row
     })
-  )
+  redraw($('teams'), () => $('teams').replaceChildren(...teamRows()))
   const form = $('server-settings').elements
   for (const kind of ['defaults', 'maximums']) {
     for (const name of [...LIMIT_NAMES, 'historyDays']) {
@@ -744,10 +1056,10 @@ function serverChange() {
 }
 
 /** Setting a number of days for every team deletes history, so it takes a second press. */
-let sureForAll = false
+let sureForAll = 0
 
 function serverChanged() {
-  sureForAll = false
+  sureForAll = 0
   const change = serverChange()
   // Only a shorter time than before deletes anything: raising it, or emptying the box, keeps more.
   const days = ['defaults', 'maximums'].flatMap((kind) => {
@@ -771,10 +1083,10 @@ function limitsChange() {
 }
 
 /** Saving a number that deletes history takes a second press. */
-let sureToDelete = false
+let sureToDelete = 0
 
 function limitsChanged() {
-  sureToDelete = false
+  sureToDelete = 0
   const change = limitsChange()
   const { historyDays, hostHistoryDays, minHistoryDays, standardHistoryDays } = settings.limits
   // An emptied box falls back to the server's standard, which can be shorter than what the team keeps now.
@@ -799,8 +1111,10 @@ function subtitle() {
   if (view === 'help') return 'What your agent asked for, and what teammates ask of you.'
   if (view === 'connect') return 'Add this team to Claude. No app needed.'
   const live = data.tickets.flatMap((t) => t.sessions)
-  const people = new Set(live.map((s) => s.user)).size
-  return `${data.tickets.length} ticket${data.tickets.length === 1 ? '' : 's'} in the last ${data.days} days · ${people} ${people === 1 ? 'person' : 'people'} working now`
+  const at = new Set(live.filter(working).map((s) => s.user))
+  // Somebody with one agent at work and one waiting is counted once, as working.
+  const waiting = new Set(live.map((s) => s.user).filter((user) => !at.has(user))).size
+  return `${data.tickets.length} ticket${data.tickets.length === 1 ? '' : 's'} in the last ${data.days} days · ${at.size} ${at.size === 1 ? 'person' : 'people'} working now${waiting ? `, ${waiting} waiting` : ''}`
 }
 
 // Asking the team for help. Everything others wrote is put on the page as text, never as HTML.
@@ -814,13 +1128,13 @@ async function loadHelp(fill) {
 }
 
 async function helpDo(path, body) {
-  try {
-    await api(`v1/help/${path}`, 'POST', body)
-  } finally {
-    // Also after a refusal: what changed meanwhile has to be read again. Not empty, so the buttons that moved wait.
-    helpDrawn = 'again'
-    await loadHelp()
-  }
+  let why
+  await api(`v1/help/${path}`, 'POST', body).catch((e) => (why = e))
+  // Also after a refusal: what changed meanwhile has to be read again. Not empty, so the buttons that moved wait.
+  helpDrawn = 'again'
+  // Reading it again can fail by itself: what was asked for is done all the same, and the next refresh reads it.
+  await loadHelp().catch(() => {})
+  if (why) throw why
 }
 
 let capabilities = []
@@ -834,6 +1148,8 @@ function drawChips() {
       chip.addEventListener('click', () => {
         capabilities = capabilities.filter((c) => c !== name)
         drawChips()
+        // The keyboard goes to the next one, or to Add.
+        focusOn($('help-chips').querySelector('button') ?? $('help-add-button'))
         autosave()
       })
       return chip
@@ -841,10 +1157,22 @@ function drawChips() {
   )
 }
 
+/** What the server takes as a skill's name (`TAG` and `cleanTags` in server/help.mjs). */
+const SKILL = /^[a-z0-9][a-z0-9.+-]{0,39}$/
+const MOST_SKILLS = 20
+
+/** Adds what was typed. A name the server would refuse stays in the box, with the reason. */
 function addCapability() {
-  for (const name of $('help-add').value.split(',').map((c) => c.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean)) if (!capabilities.includes(name)) capabilities.push(name)
-  $('help-add').value = ''
+  const names = $('help-add').value.split(',').map((c) => c.trim().toLowerCase().replace(/\s+/g, '-')).filter(Boolean)
+  const bad = names.filter((n) => !SKILL.test(n))
+  const good = [...new Set([...capabilities, ...names.filter((n) => SKILL.test(n))])]
+  if (good.length > MOST_SKILLS) return helpSaid(`You can list up to ${MOST_SKILLS}.`, true)
+  const added = good.length > capabilities.length
+  capabilities = good
+  $('help-add').value = bad.join(', ')
   drawChips()
+  if (added) autosave()
+  if (bad.length) helpSaid(`Not added: ${bad.join(', ')}. Use up to 40 letters, digits, “.”, “+” and “-”.`, true)
 }
 
 function helpStatus() {
@@ -860,7 +1188,6 @@ function fillHelpSettings() {
   const s = help.settings
   capabilities = [...s.capabilities]
   drawChips()
-  $('help-add').value = ''
   drawReported()
   $('help-reads').checked = s.reads
   $('help-prompts').checked = s.prompts
@@ -873,40 +1200,72 @@ function fillHelpSettings() {
       box.type = 'checkbox'
       box.value = p.id
       box.checked = !!s.askers?.includes(p.id)
-      return el('label', 'pick', box, el('span', '', p.name))
+      return el('label', 'pick', box, el('span', '', nameOf(p.name)))
     })
   )
 }
 
-const autosave = () => void saveHelpSettings().catch((e) => fail(e.message))
+/** Beside the form. A problem is louder than "Saved", and scrolled to. */
+function helpSaid(text, problem = false) {
+  const line = $('help-saved')
+  line.textContent = text
+  line.className = problem ? 'warn' : 'muted'
+  if (problem) line.scrollIntoView?.({ block: 'nearest' })
+}
 
-async function saveHelpSettings() {
-  // Something typed and not yet added counts.
-  addCapability()
+let saving = false
+let changedMeanwhile = false
+
+/** One save at a time, always of what the form says now; the form itself is refilled only when a save was refused. */
+async function autosave() {
   // Nobody ticked would mean nobody can ask: said, not saved.
-  if ($('help-some').checked && !$('help-askers').querySelector('input:checked')) return void ($('help-saved').textContent = 'Pick at least one person.')
-  $('help-saved').textContent = ''
-  await helpDo('settings', {
-    capabilities,
-    // Everyone also means people who join later.
-    askers: $('help-some').checked ? [...$('help-askers').querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value) : null,
-    reads: $('help-reads').checked,
-    prompts: $('help-prompts').checked
-  })
-  fillHelpSettings()
-  $('help-saved').textContent = 'Saved'
+  if ($('help-some').checked && !$('help-askers').querySelector('input:checked'))
+    return helpSaid(`Not saved yet: ${help.settings.askers ? 'the people you chose before' : 'everyone'} can still ask. Pick at least one person.`, true)
+  changedMeanwhile = true
+  if (saving) return
+  saving = true
+  const at = epoch
+  helpSaid('Saving…')
+  try {
+    while (changedMeanwhile) {
+      changedMeanwhile = false
+      await helpDo('settings', {
+        capabilities,
+        // Everyone also means people who join later.
+        askers: $('help-some').checked ? [...$('help-askers').querySelectorAll('input')].filter((b) => b.checked).map((b) => b.value) : null,
+        reads: $('help-reads').checked,
+        prompts: $('help-prompts').checked
+      })
+    }
+    drawReported()
+    if ($('help-saved').textContent === 'Saving…') helpSaid('Saved')
+  } catch (e) {
+    if (at !== epoch) return
+    // Shown as they are on the server, so nothing looks saved that is not.
+    fillHelpSettings()
+    helpSaid(`Not saved: ${e.message}`, true)
+  } finally {
+    saving = changedMeanwhile = false
+  }
 }
 
 /** Rows the person opened or closed, so a refresh does not undo it. */
 const rows = new Map()
 
+/** By the calendar: ten hours from now can be tomorrow. */
+function expiry(iso) {
+  const at = new Date(iso)
+  if (at <= Date.now()) return 'Expired'
+  const day = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
+  const days = Math.round((day(at) - day(new Date())) / 86_400_000)
+  return days === 0 ? 'Expires today' : days === 1 ? 'Expires tomorrow' : `Expires in ${days} days`
+}
+
 /** One request as a row you can scan, opening to what exactly, where it stands, and what you can do about it. */
 function helpCard({ who, name = who, says, status: [tone, status], r, text, full }, ...body) {
-  const days = Math.ceil((new Date(r.expiresAt) - Date.now()) / 86_400_000)
-  const due = days <= 0 ? 'Expired' : days === 1 ? 'Expires today' : `Expires in ${days} days`
   const head = el('summary', 'ticket-head', el('span', avatarClass(who), initials(who)),
-    el('span', 'ticket-who', el('span', '', el('strong', '', name), ' ', el('small', '', says)), text && el('small', 'preview', text)),
-    chip(tone, '', status), el('time', '', ['Report sent', 'Answered', 'Cancelled'].includes(status) ? '' : due), el('span', 'chev', '›'))
+    el('span', 'ticket-who', el('span', '', el('strong', '', nameOf(name)), ' ', el('small', '', says)), text && written('small', 'preview', text)),
+    chip(tone, '', status), el('time', '', ['Report sent', 'Answered', 'Cancelled'].includes(status) ? '' : expiry(r.expiresAt)), el('span', 'chev', '›'))
   const chips = el('span', 'chips quiet', ...r.tags.map((t) => chip('blue', '', t)), chip('gray', '', repoName(r.repo)))
   const card = el('article', `ticket ${tone}`, el('details', '', head, el('div', 'ticket-body', chips, text && words(text, full, r.id), ...body.filter(Boolean))))
   card.dataset.id = r.id
@@ -918,7 +1277,7 @@ const unfolded = new Set()
 
 /** Exactly what was written. Before an approval all of it shows; otherwise a long one folds until asked. */
 function words(text, full, id) {
-  const pre = el('pre', 'exact', text)
+  const pre = written('pre', 'exact', text)
   if (full || (text.length < 140 && text.split('\n').length < 4)) return pre
   const key = `${id} ${text}`
   const more = el('button', 'more')
@@ -937,10 +1296,13 @@ function words(text, full, id) {
 function tell(text) {
   const copy = el('button', '', 'Copy')
   copy.type = 'button'
-  copy.addEventListener('click', () => void navigator.clipboard?.writeText(text).then(() => (copy.textContent = 'Copied'), () => {}))
-  return el('div', 'tell', el('small', 'muted', 'Tell your agent:'), el('div', 'copy', el('code', '', text), copy))
+  copy.setAttribute('aria-label', 'Copy what to tell your agent')
+  const code = el('code', '', text)
+  copy.addEventListener('click', () => void window.copyFrom(copy, code))
+  return el('div', 'tell', el('small', 'muted', 'Tell your agent:'), el('div', 'copy', code, copy))
 }
 
+const CANNOT_APPROVE = 'Your sign-in can only read, so you cannot approve this.'
 const note = (text) => el('p', 'muted', text)
 
 /** Offering yourself: only a name and how sure you are reach the asker. */
@@ -959,18 +1321,19 @@ function toHelpCard(r) {
   const stop = () => helpDo('cancel', { id: r.id })
   // A written report is lost by declining, so that asks twice.
   const decline = r.state === 'drafted' ? confirmed('Discard report', stop) : action(r.state === 'open' ? 'Not for me' : 'Decline', '', stop)
+  const reader = !!me?.readOnly
   const card = (says, status, text, full, ...body) => helpCard({ who: r.from, says, status, r, text, full }, ...body)
   if (r.state === 'chosen')
-    return card('asks for your help', ['amber', 'Needs your approval'], r.need, true, note('Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
-      el('div', 'row', action('Approve', 'primary', () => helpDo('approve', { id: r.id, what: 'task', hash: r.hash })), decline))
+    return card('asks for your help', ['amber', 'Needs your approval'], r.need, true, reader ? note(CANNOT_APPROVE) : note('Approving lets your agent do this, on your account and with your tools. It sends nothing back without asking you again.'),
+      el('div', 'row', !reader && action('Approve', 'primary', () => helpDo('approve', { id: r.id, what: 'task', hash: r.hash })), decline))
   if (r.state === 'drafted')
-    return card('is waiting for your report', ['amber', 'Check your report'], r.need, false, el('small', 'muted', 'Your report'), words(r.report, true, r.id), note(`Approving sends this text to ${r.from}.`),
-      el('div', 'row', action('Send report', 'primary', () => helpDo('approve', { id: r.id, what: 'report', hash: r.reportHash })), decline))
+    return card('is waiting for your report', ['amber', 'Check your report'], r.need, false, el('small', 'muted', 'Your report'), words(r.report, true, r.id), note(reader ? CANNOT_APPROVE : `Approving sends this text to ${r.from}.`),
+      el('div', 'row', !reader && action('Send report', 'primary', () => helpDo('approve', { id: r.id, what: 'report', hash: r.reportHash })), decline))
   const [status, next] = {
-    approved: [['green', 'Approved'], tell(`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`)],
+    approved: [['green', 'Approved'], !reader && tell(`Do the help I approved for ${r.from}: help_task ${r.id}, in a subagent.`)],
     sent: [['violet', 'Report sent'], null],
     offered: [['blue', 'You offered'], note(`Waiting for ${r.from} to choose.`)],
-    open: [['blue', 'Open'], offering(r)]
+    open: [['blue', 'Open'], !reader && offering(r)]
   }[r.state] ?? [['blue', 'Open'], null]
   return card('asks the team', status, r.need, false, next, r.state !== 'sent' && el('div', 'row', decline))
 }
@@ -978,52 +1341,70 @@ function toHelpCard(r) {
 const OFFER = { offered: ['blue', 'offered'], chosen: ['amber', 'waiting for their approval'], approved: ['green', 'working on it'], sent: ['violet', 'reported'], declined: ['gray', 'declined'], unavailable: ['gray', 'no longer available'] }
 
 function askedCard(r) {
+  const reader = !!me?.readOnly
   const answered = r.offers.some((o) => o.state === 'sent')
   const offers = r.offers.map((o) =>
     el('div', 'offer',
-      el('div', 'offer-head', el('span', avatarClass(o.name), initials(o.name)), el('strong', '', o.name), chip(OFFER[o.state][0], '', OFFER[o.state][1]), o.confidence && el('small', 'muted', `${o.confidence} confidence`)),
+      el('div', 'offer-head', el('span', avatarClass(o.name), initials(o.name)), el('strong', '', nameOf(o.name)), chip(OFFER[o.state][0], '', OFFER[o.state][1]), o.confidence && el('small', 'muted', `${o.confidence} confidence`)),
       // Once answered, the page stops suggesting another helper.
-      r.state === 'open' && !answered && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
+      !reader && r.state === 'open' && !answered && o.state === 'offered' && action(`Ask ${o.name}`, 'primary', () => helpDo('choose', { id: r.id, member: o.member_id })),
       o.report && words(o.report, false, r.id)))
   // Once answered there is still something to cancel while another chosen helper has not reported.
   const cancel = r.state !== 'closed' && (!answered || r.offers.some((o) => o.state === 'chosen' || o.state === 'approved')) && confirmed('Cancel request', () => helpDo('cancel', { id: r.id }))
   const card = (says, status, full, ...body) => helpCard({ who: me?.name ?? 'You', name: 'You', says, status, r, text: r.need, full }, ...body)
   if (r.state === 'waiting')
-    return card('Your agent wants to ask the team', ['amber', 'Needs your approval'], true, note('Teammates with these skills see this text once you approve it.'),
-      el('div', 'row', action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
-  const live = r.offers.filter((o) => o.state !== 'declined' && o.state !== 'unavailable').length
-  const status = r.state === 'closed' ? ['gray', 'Cancelled'] : answered ? ['violet', 'Answered'] : pickable(r) ? ['amber', 'Pick a helper'] : live ? ['green', 'Working'] : r.nobody ? ['gray', 'Nobody can help'] : ['blue', 'Waiting for offers']
-  return card('Your request', status, false, ...offers, cancel && el('div', 'row', cancel))
+    return card('Your agent wants to ask the team', ['amber', 'Needs your approval'], true, note(reader ? CANNOT_APPROVE : 'Teammates with these skills see this text once you approve it.'),
+      el('div', 'row', !reader && action('Show the team', 'primary', () => helpDo('open', { id: r.id, hash: r.hash })), cancel))
+  const has = (state) => r.offers.some((o) => o.state === state)
+  const status = answered ? ['violet', 'Answered']
+    : r.state === 'closed' ? ['gray', 'Cancelled']
+    : pickable(r) ? ['amber', 'Pick a helper']
+    : has('approved') ? ['green', 'Working']
+    : has('chosen') ? ['blue', 'Waiting for their approval']
+    : refusedByAll(r) ? ['amber', 'Nobody can help']
+    : ['blue', 'Waiting for offers']
+  return card('Your request', status, false, refusedByAll(r) && note('Everyone with these skills said no or is not available. Cancel this one, and ask your agent to try other skills.'), ...offers, cancel && el('div', 'row', cancel))
 }
 
 /** Offers came in and nobody is chosen yet. */
 const pickable = (r) => r.state === 'open' && !!r.offers && r.offers.some((o) => o.state === 'offered') && r.offers.every((o) => o.state === 'offered' || o.state === 'declined' || o.state === 'unavailable')
+const refusedByAll = (r) => r.state === 'open' && !!r.nobody && !r.offers.some((o) => o.state === 'sent')
 
 /** The count beside Help in the menu and in the tab's title. */
 const PAGE_TITLE = document.title
+let waiting = 0
 function badge(n) {
   document.querySelector('[data-view="help"]').dataset.count = String(n)
-  document.title = n ? `(${n}) ${PAGE_TITLE}` : PAGE_TITLE
+  waiting = n
+  drawTitle()
+}
+/** The view's name too, so the browser's own history and tabs can tell them apart. */
+function drawTitle() {
+  document.title = `${waiting ? `(${waiting}) ` : ''}${data ? `${TITLES[view]} · ` : ''}${PAGE_TITLE}`
 }
 
 function drawHelp() {
   const changed = !!helpDrawn
   helpDrawn = JSON.stringify(help)
   // What waits for you comes first.
-  const waits = (r) => r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted' || pickable(r) || (!!r.from && (r.state === 'open' || r.state === 'approved'))
+  const waits = (r) => !me?.readOnly && (r.state === 'waiting' || r.state === 'chosen' || r.state === 'drafted' || pickable(r) || (!!r.offers && refusedByAll(r)) || (!!r.from && (r.state === 'open' || r.state === 'approved')))
   const done = (r) => r.state === 'closed' || r.state === 'sent' || r.offers?.some((o) => o.state === 'sent')
   const group = (r) => (waits(r) ? 'Needs you' : done(r) ? 'Done' : 'In progress')
   const cards = [...help.asked.map((r) => [group(r), askedCard(r)]), ...help.toHelp.map((r) => [group(r), toHelpCard(r)])]
   badge(cards.filter((c) => c[0] === 'Needs you').length)
   const fresh = (help.reported ?? []).filter((r) => r.state === 'new')
   $('help-new').hidden = !fresh.length || !!me?.readOnly
-  $('help-new').replaceChildren(
-    ...fresh.map((r) => el('div', 'skill', el('span', '', 'Your agent can also help with ', el('strong', '', r.tag)), el('div', 'row', action('Offer', 'primary', () => helpDo('skill', { tag: r.tag, state: 'offered' })), action('Hide', '', () => helpDo('skill', { tag: r.tag, state: 'never' }))))))
+  const skillRow = (r) => {
+    const row = el('div', 'skill', el('span', '', 'Your agent can also help with ', el('strong', '', r.tag)), el('div', 'row', action('Offer', 'primary', () => helpDo('skill', { tag: r.tag, state: 'offered' })), action('Hide', '', () => helpDo('skill', { tag: r.tag, state: 'never' }))))
+    row.dataset.id = `new:${r.tag}`
+    return row
+  }
+  redraw($('help-new'), () => $('help-new').replaceChildren(...fresh.map(skillRow)))
   const start = el('button', 'primary', 'Choose what you help with')
   start.type = 'button'
-  start.addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
-  $('help-mine').replaceChildren(
-    ...(!cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), !me?.readOnly && el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), !me?.readOnly && start)] : ['Needs you', 'In progress', 'Done'].map((name) => {
+  start.addEventListener('click', () => go('account', start))
+  const sections = !cards.length ? [el('div', 'panel start', el('h2', '', 'No requests yet'), !me?.readOnly && el('p', 'muted', 'To get help, tell your agent: “Ask the team to help with…”. To give help, choose what you can do.'), !me?.readOnly && start)]
+    : ['Needs you', 'In progress', 'Done'].map((name) => {
       const these = cards.filter((c) => c[0] === name).map((c) => c[1])
       for (const card of these) {
         const details = card.querySelector('details')
@@ -1032,17 +1413,21 @@ function drawHelp() {
         card.querySelector('summary').addEventListener('click', () => rows.set(card.dataset.id, !details.open))
       }
       return these.length ? el('section', '', el('h2', '', name, el('span', 'count', String(these.length))), el('div', 'panel help-rows', ...these)) : null
-    }).filter(Boolean))
-  )
-  if (cards.length) $('help-mine').prepend(tell('Ask the team to help with…'))
+    }).filter(Boolean)
+  if (cards.length && !me?.readOnly) sections.unshift(tell('Ask the team to help with…'))
+  redraw($('help-mine'), () => $('help-mine').replaceChildren(...sections))
   $('help-status').textContent = helpStatus()
   $('apps-panel').hidden = !help.apps?.length
-  $('apps').replaceChildren(...(help.apps ?? []).map((a) => el('div', 'row passkey', el('span', '', `${a.name} · allowed ${when(a.createdAt)}`), confirmed('Remove', () => helpDo('app/remove', { id: a.id })))))
+  redraw($('apps'), () => $('apps').replaceChildren(...(help.apps ?? []).map((a) => {
+    const row = el('div', 'row passkey', el('span', '', `${a.name} · allowed ${when(a.createdAt)}`), confirmed('Remove', () => helpDo('app/remove', { id: a.id })))
+    row.dataset.id = `app:${a.id}`
+    return row
+  })))
   // Cards that moved or changed under the pointer cannot be approved by a click already on its way.
   if (!changed) return
   const buttons = [...$('help-mine').querySelectorAll('button.primary')]
-  for (const b of buttons) b.disabled = true
-  setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 1500)
+  for (const b of buttons) setBusy(b, true)
+  setTimeout(() => buttons.forEach((b) => setBusy(b, false)), 1500)
 }
 
 // Passkeys: only where the server has its own members, and the browser can.
@@ -1051,15 +1436,20 @@ const passkeysHere = () => !!window.passkeys?.here() && !document.body.hasAttrib
 async function loadPasskeys() {
   $('passkeys-panel').hidden = !passkeysHere()
   if (!passkeysHere()) return
+  // On a further team's page the server refuses the owner a passkey: theirs is on the first one.
+  const elsewhere = !!SLUG && !!me?.owner
+  $('add-passkey').hidden = elsewhere
+  $('passkeys-note').textContent = elsewhere ? 'Add your passkey on the first team’s page. You can switch to this team from there.' : 'Sign in to this page with Touch ID, your phone or a security key, with no invite code.'
   const mine = await api('v1/web/passkeys')
-  $('passkeys').replaceChildren(
-    ...mine.map((k) =>
-      el('div', 'row passkey', el('span', '', `${k.name} · ${k.site} · added ${when(k.createdAt)}`), confirmed('Remove', async () => {
+  const keyRow = (k) => {
+    const row = el('div', 'row passkey', el('span', '', `${k.name} · ${k.site} · added ${when(k.createdAt)}`), confirmed('Remove', async () => {
         await api('v1/web/passkeys/remove', 'POST', { id: k.id })
         await loadPasskeys()
       }))
-    )
-  )
+    row.dataset.id = `passkey:${k.id}`
+    return row
+  }
+  redraw($('passkeys'), () => $('passkeys').replaceChildren(...mine.map(keyRow)))
 }
 
 async function addPasskey() {
@@ -1104,7 +1494,7 @@ function endOtherTeams() {
     if (slug === SLUG) continue
     const at = slug ? `${slug}:` : ''
     const held = sessionStorage.getItem(`${at}board`)
-    if (held) void send(`${ROOT}${slug ? `t/${slug}/` : ''}v1/session`, 'DELETE', held).catch(() => {})
+    if (held) void endSignIn(held, sessionStorage.getItem(`${at}refresh`), `${ROOT}${slug ? `t/${slug}/` : ''}`)
     for (const name of ['board', 'refresh', 'kind']) sessionStorage.removeItem(at + name)
     sessionStorage.setItem(`${at}signed-out`, '1')
   }
@@ -1132,31 +1522,48 @@ async function enterTeam(slug, ticket) {
 
 /** The team menu, and the server's own page: only for its owner, on a server that holds several teams. */
 async function loadTeams() {
-  let list = null
-  if (!SLUG && me.owner) {
-    const server = await api('v1/server').catch(() => null)
-    if (server?.teams) {
-      list = [{ slug: '', name: me.team ?? 'First team' }, ...server.teams.filter((t) => !t.closed).map((t) => ({ slug: t.slug, name: t.name }))]
-      // Names only, so a further team's console can offer the same menu.
-      sessionStorage.setItem('teams', JSON.stringify(list))
-    }
-  } else if (SLUG && me.owner) list = JSON.parse(sessionStorage.getItem('teams') || 'null')
-  document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = !list
-  $('team-switch').hidden = !list || list.length < 2
-  $('team-switch').replaceChildren(
-    ...(list ?? []).map((t) => {
-      const option = el('option', '', t.name)
-      option.value = t.slug
-      option.selected = t.slug === SLUG
-      return option
-    })
-  )
+  if (!SLUG && me.owner) return drawTeamMenu(await api('v1/server').catch(() => null))
+  const list = SLUG && me.owner ? JSON.parse(sessionStorage.getItem('teams') || 'null') : null
+  // A team made since the menu was last read: it is the one on screen, so it is in the menu.
+  if (list && !list.some((t) => t.slug === SLUG)) list.push({ slug: SLUG, name: data.team || SLUG })
+  fillTeamMenu(list)
 }
 
-async function show(next) {
-  if (next !== view) history.replaceState(null, '', next === 'board' ? location.pathname : `#${next}`)
+/** The first team's menu, from what the server says now: also after a team is added, closed or opened again. */
+function drawTeamMenu(server) {
+  if (!server?.teams) return fillTeamMenu(null)
+  const list = [{ slug: '', name: me.team ?? 'First team' }, ...server.teams.filter((t) => !t.closed).map((t) => ({ slug: t.slug, name: t.name }))]
+  // Names only, so a further team's console can offer the same menu.
+  sessionStorage.setItem('teams', JSON.stringify(list))
+  fillTeamMenu(list)
+}
+
+function fillTeamMenu(list) {
+  document.querySelector('[data-view="server"]').hidden = document.querySelector('[data-view="teams"]').hidden = $('server-title').hidden = !list
+  $('team-switch').hidden = !list || list.length < 2
+  fillMenu($('team-switch'), (list ?? []).map((t) => [t.slug, t.name]), SLUG)
+}
+
+/** Where this address opens: `/review` is the lessons, for who may read them. */
+const home = () => (me && location.pathname.endsWith('/review') ? 'lessons' : 'board')
+const addressOf = (v) => (v === home() ? location.pathname : `#${v}`)
+
+/** Opens a view because `control` was pressed, which is where a problem is said. */
+const go = (next, control) => void show(next).catch((e) => refuse(control, e.message))
+
+async function show(next, how = 'pushState') {
+  asked = ''
+  clearSaid()
+  if (next !== view) {
+    // Each view is a step for the Back button, unless the address already says it.
+    if (new URL(addressOf(next), location.href).href !== location.href) history[how](null, '', addressOf(next))
+    // On a phone the page scrolls, elsewhere its panel does.
+    document.querySelector('.content').scrollTop = document.documentElement.scrollTop = 0
+    if (next !== 'account') $('app-ask').hidden = $('app-done').hidden = true
+  }
   view = next
   repo = ''
+  if ($('sheet').open) $('sheet').close()
   draw()
   if (next === 'lessons') await loadLessons()
   else if (next === 'people') await loadMembers()
@@ -1168,8 +1575,9 @@ async function show(next) {
     $('notify-new').hidden = true
     $('notify-token').textContent = ''
     $('notify-panel').hidden = !me.features?.includes('help')
-    $('help-settings').hidden = !me.features?.includes('help')
-    $('help-saved').textContent = ''
+    $('help-settings').hidden = !me.features?.includes('help') || !!me.readOnly
+    $('help-add').value = ''
+    helpSaid('')
     await loadPasskeys()
     if (me.features?.includes('help')) await loadHelp(true)
   }
@@ -1189,17 +1597,18 @@ async function show(next) {
   draw()
 }
 
-function draw() {
+/** `refreshed`: the board changed by itself, which is no reason to redraw a lesson being edited. */
+function draw(refreshed = false) {
   const list = shown()
-  const filtered = !!(repo || mine || $('search').value.trim())
-  const focused = document.activeElement?.dataset?.ticket
-  const focusedRepo = document.activeElement?.dataset?.repo
+  const filtered = !!(repo || mine || face || $('search').value.trim())
   // Where the host decides who is in the team there are no invite codes, and so nothing to connect with here.
   document.querySelector('[data-view="connect"]').hidden = !!data.hostMembers
   drawRepos()
   drawTotals()
   $('mine').setAttribute('aria-pressed', String(mine))
-  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === view))
+  for (const b of document.querySelectorAll('[data-view]')) b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')
+  if (!refreshed) showCurrent()
+  drawTitle()
   for (const name of Object.keys(TITLES)) $(`view-${name}`).hidden = view !== name
   $('title').textContent = TITLES[view]
   $('crumb').textContent = view === 'teams' || view === 'server' ? 'Server' : `Teams / ${data.team}`
@@ -1207,52 +1616,65 @@ function draw() {
   // Search and the repository list belong to the board and the lessons.
   const searches = view === 'board' || view === 'lessons'
   $('search').parentElement.hidden = !searches
-  $('search').placeholder = view === 'lessons' ? 'Search lessons' : 'Search tickets'
+  $('search').placeholder = document.querySelector('label[for="search"]').textContent = view === 'lessons' ? 'Search lessons' : 'Search tickets'
   $('mine').hidden = view !== 'board'
-  $('repos-title').hidden = $('repos').hidden = !searches
-  if (view === 'lessons') drawLessons()
-  if (view === 'people') drawPeople()
+  $('repos-title').hidden = $('repos').hidden = $('repo-menu').hidden = !searches
+  if (view === 'lessons' && !refreshed) drawLessons()
+  if (view === 'people' && !refreshed) drawPeople()
 
   const columns = COLUMNS.map((c) => ({ ...c, tickets: list.filter((t) => t.column === c.id) }))
-  $('tiles').replaceChildren(...columns.slice(0, 4).map((c) => el('div', `tile ${c.tone} ${c.tickets.length ? 'some' : ''}`, el('b', '', String(c.tickets.length)), el('strong', '', c.name), el('small', '', c.hint))))
+  const others = list.filter(alsoWaits).length
+  const hint = (c) => (c.id === 'waiting' && others ? `${c.hint}, and ${others} more in other columns` : c.hint)
+  $('tiles').replaceChildren(...columns.slice(0, 4).map((c) => el('div', `tile ${c.tone} ${c.tickets.length ? 'some' : ''}`, el('b', '', String(c.tickets.length)), el('strong', '', c.name), el('small', '', hint(c)))))
   drawFaces()
   for (const b of document.querySelectorAll('[data-layout]')) b.setAttribute('aria-pressed', String(b.dataset.layout === layout))
   $('list').hidden = layout !== 'list' || !list.length
-  if (layout === 'list') drawList(list)
+  // Only the layout in use is drawn.
+  redraw($('list'), () => $('list').replaceChildren(...(layout === 'list' && list.length ? [drawList(list)] : [])))
   $('columns').hidden = layout !== 'board' || !list.length
   $('empty').hidden = !!list.length
   if (!list.length) $('empty').replaceChildren(...empty(filtered && !!data.tickets.length))
   // "No one on it" is shown only when it holds something.
-  $('columns').replaceChildren(
-    ...columns
-      .filter((c) => c.id !== 'idle' || c.tickets.length)
-      .map((c) => {
-        const s = el('section', `column ${c.tone}`, el('h2', '', icon(c.icon), c.name, el('span', 'count', String(c.tickets.length))), ...(c.tickets.length ? c.tickets.map(card) : [el('p', '', c.none)]))
-        s.setAttribute('aria-label', c.name)
-        return s
-      })
-  )
-  // A refresh must not take the keyboard away from where it was.
-  if (focused) document.querySelector(`[data-ticket="${CSS.escape(focused)}"]`)?.focus()
-  else if (focusedRepo !== undefined) document.querySelector(`[data-repo="${CSS.escape(focusedRepo)}"]`)?.focus()
+  const drawColumn = (c) => {
+    const s = el('section', `column ${c.tone}`, el('h2', '', icon(c.icon), c.name, el('span', 'count', String(c.tickets.length))), ...(c.tickets.length ? c.tickets.map(card) : [el('p', '', c.none)]))
+    s.setAttribute('aria-label', c.name)
+    return s
+  }
+  redraw($('columns'), () => $('columns').replaceChildren(...(layout === 'board' ? columns : []).filter((c) => c.id !== 'idle' || c.tickets.length).map(drawColumn)))
 }
 
+/** On a phone the menu is one row that scrolls: the current view is brought into it, and an edge with more behind it fades. */
+function showCurrent() {
+  const nav = document.querySelector('.nav')
+  const now = nav.querySelector('[aria-current]')
+  if (now && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = now.offsetLeft - (nav.clientWidth - now.offsetWidth) / 2
+  fadeEdges()
+}
+function fadeEdges() {
+  const nav = document.querySelector('.nav')
+  nav.classList.toggle('more-before', nav.scrollLeft > 4)
+  nav.classList.toggle('more-after', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4)
+}
+
+/** Signed in just now with the form: the keyboard starts at the title. */
+let arriving = false
+/** Whether the page says that the requests could not be read. */
+let helpLost = false
+
 async function load() {
-  if (refreshToken && !me) {
-    me = await api('v1/whoami')
+  const at = epoch
+  const first = !!refreshToken && !me
+  // The board first, by itself: the rest can take its time.
+  const [who, next] = await Promise.all([first ? api('v1/whoami') : me, api('v1/board')])
+  if (at !== epoch) return
+  if (first) {
+    me = who
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
-    document.querySelector('[data-view="settings"]').hidden = !admin()
+    document.querySelector('[data-view="settings"]').hidden = !manages()
     document.querySelector('[data-view="help"]').hidden = !me.features?.includes('help')
     document.querySelector('[data-view="account"]').hidden = !me.features?.includes('help')
-    await loadTeams()
-    if (location.pathname.endsWith('/review')) view = 'lessons'
-    await loadLessons()
-    drawn = ''
+    view = home()
   }
-  // Help's own failure must not stop the board.
-  if (me?.features?.includes('help')) await loadHelp().catch((e) => view === 'help' && fail(e.message))
-  if (view === 'teams') await loadOverview()
-  const next = await api('v1/board')
   data = next
   $('signin').hidden = true
   $('app').hidden = false
@@ -1263,11 +1685,32 @@ async function load() {
   $('avatar').textContent = initials(data.you)
   // Redraw only when something changed, so nothing jumps under the pointer every few seconds.
   const text = JSON.stringify(next)
-  if (text !== drawn) {
+  if (text !== drawn || first) {
     drawn = text
-    draw()
+    draw(!first)
   }
-  await goWhereAsked()
+  freshTimes()
+  if (arriving) {
+    arriving = false
+    focusOn($('title'))
+    announce(`Signed in to ${data.team || 'the team board'}`)
+  }
+  await Promise.all([
+    first && loadTeams().then(showCurrent),
+    // Not read again on each refresh: somebody may be editing one.
+    me && !lessons && loadLessons().then(() => view === 'lessons' && draw()),
+    // Help's own failure must not stop the board.
+    me?.features?.includes('help') && loadHelp().then(
+      () => helpLost && ((helpLost = false), clearSaid()),
+      (e) => {
+        if (at !== epoch || view !== 'help' || helpLost) return
+        helpLost = true
+        refuse(null, e.message)
+      }
+    ),
+    view === 'teams' && loadOverview()
+  ])
+  if (at === epoch) await goWhereAsked()
 }
 
 /** A reload, or a link from the all-teams view, lands where the address says. */
@@ -1280,7 +1723,10 @@ async function goWhereAsked() {
     // The address is anyone's to write: compared encoded, so a broken one simply matches nothing.
     const t = data.tickets.find((x) => encodeURIComponent(x.ticket) === at.slice(7))
     if (t) await openSheet(t)
-  } else if (at && at !== 'board' && document.querySelector(`[data-view="${CSS.escape(at)}"]:not([hidden])`)) await show(at)
+  } else if (at && at !== view) {
+    if (document.querySelector(`[data-view="${CSS.escape(at)}"]:not([hidden])`)) await show(at)
+    else history.replaceState(null, '', addressOf(view))
+  }
 }
 
 /** The app asks to approve. The code is the start of what it sent, to compare with what the app itself shows. */
@@ -1288,17 +1734,23 @@ let appAsking
 async function askAboutApp(at) {
   const hash = at.get('approve')
   if (!/^[0-9a-f]{64}$/.test(hash)) return
-  await show('account')
+  await show('account', 'replaceState')
+  $('app-done').hidden = true
+  if (me?.readOnly) return refuse(null, 'Your sign-in can only read, so the app cannot approve for you.')
   appAsking = { hash, name: (at.get('name') || 'this computer').slice(0, 60) }
   $('app-code').textContent = hash.slice(0, 16).toUpperCase().replace(/(.{4})(?!$)/g, '$1-')
   $('app-name').textContent = appAsking.name
   $('app-ask').hidden = false
 }
-function answerApp(allow) {
-  const asking = appAsking
+async function answerApp(allow) {
+  if (!appAsking) return NOT_DONE
+  // Refused, it stays to be tried again: the app would have to ask from the start.
+  if (allow) await helpDo('app', appAsking)
   appAsking = undefined
   $('app-ask').hidden = true
-  if (allow && asking) void helpDo('app', asking).catch((e) => fail(e.message))
+  $('app-done').textContent = allow ? 'Allowed. Go back to AgentDeck.' : 'Not allowed. The app cannot approve for you.'
+  $('app-done').hidden = false
+  focusOn($('app-done'))
 }
 
 const THEMES = ['system', 'dark', 'light']
@@ -1324,7 +1776,8 @@ async function start() {
       $('tiles').replaceChildren(...[0, 1, 2, 3].map(() => el('div', 'skeleton')))
     }
   } catch (e) {
-    return showSignIn(e.status === 401 ? SIGNED_OUT : e.message)
+    // A used or old link does not end a sign-in that still works.
+    if (!token) return showSignIn(e.status === 401 ? SIGNED_OUT : e.message)
   }
   clearInterval(timer)
   timer = setInterval(() => document.hidden || refresh(), 15_000)
@@ -1333,7 +1786,9 @@ async function start() {
 
 /** A server that cannot be reached keeps the session: only its refusal signs you out. */
 function refresh() {
+  const at = epoch
   return load().catch((e) => {
+    if (at !== epoch) return
     if (e.status === 401) return showSignIn(SIGNED_OUT)
     if (!data) $('tiles').replaceChildren()
     fail(e.message)
@@ -1344,8 +1799,29 @@ applyTheme(theme)
 window.matchMedia?.('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme(theme))
 for (const [name, glyph] of [['board', 'board'], ['lessons', 'lesson'], ['help', 'helping'], ['people', 'people'], ['tokens', 'tokens'], ['settings', 'settings'], ['connect', 'link'], ['account', 'people'], ['server', 'settings'], ['teams', 'board']]) document.querySelector(`[data-view="${name}"]`).append(icon(glyph), el('span', '', TITLES[name]))
 $('passkey-signin').hidden = !passkeysHere()
-$('passkey-signin').addEventListener('click', () => void signInWithPasskey().catch((e) => showSignIn(e.name === 'NotAllowedError' ? '' : e.message)))
-$('add-passkey').addEventListener('click', () => void addPasskey().catch((e) => e.name !== 'NotAllowedError' && fail(e.message)))
+
+/** One sign-in at a time: a code works once, so a second press would be refused and end what the first one opened. */
+let signingIn = false
+async function signingInWith(run) {
+  if (signingIn) return
+  signingIn = arriving = true
+  const submit = $('signin').querySelector('[type="submit"]')
+  const both = [submit, $('passkey-signin')]
+  for (const b of both) setBusy(b, true)
+  submit.textContent = 'Signing in…'
+  $('signin-error').hidden = true
+  try {
+    await run()
+  } catch (e) {
+    showSignIn(e.name === 'NotAllowedError' ? '' : e.message)
+  } finally {
+    signingIn = arriving = false
+    for (const b of both) setBusy(b, false)
+    submit.textContent = 'Sign in'
+  }
+}
+$('passkey-signin').addEventListener('click', () => void signingInWith(signInWithPasskey))
+wire($('add-passkey'), addPasskey)
 for (const b of document.querySelectorAll('[data-layout]'))
   b.addEventListener('click', () => {
     layout = b.dataset.layout
@@ -1353,63 +1829,103 @@ for (const b of document.querySelectorAll('[data-layout]'))
   })
 /** A button that says what will stop working first, and acts on the second press. */
 function twice(id, warn, run) {
-  $(id).addEventListener('click', () => {
-    if (help?.notify && $(id).textContent !== warn) return void ($(id).textContent = warn)
-    void run().catch((e) => fail(e.message))
+  const b = $(id)
+  let armed = 0
+  let later
+  let label
+  const calm = () => {
+    clearTimeout(later)
+    armed = 0
+    if (b.textContent === warn) b.textContent = label
+  }
+  wire(b, async () => {
+    if (help?.notify && !armed) {
+      label = b.textContent
+      armed = Date.now()
+      b.textContent = warn
+      announce(warn)
+      later = setTimeout(calm, ARMED_FOR)
+      return NOT_DONE
+    }
+    if (armed && Date.now() - armed < TOO_SOON) return NOT_DONE
+    try {
+      await run()
+    } finally {
+      calm()
+    }
   })
 }
 twice('notify-on', 'The old token stops: sure?', newNotifyToken)
 twice('notify-off', 'Notifications stop: sure?', async () => {
   await helpDo('notify/off', {})
   $('notify-new').hidden = true
-  $('notify-off').textContent = 'Turn off'
   drawReported()
+  $('notify-on').focus()
 })
-$('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => fail(e.message)))
-$('app-yes').addEventListener('click', () => answerApp(true))
-$('app-no').addEventListener('click', () => answerApp(false))
-$('help-change').addEventListener('click', () => void show('account').catch((e) => fail(e.message)))
-$('help-add-button').addEventListener('click', () => (addCapability(), autosave()))
-for (const id of ['help-everyone', 'help-some', 'help-askers', 'help-reads', 'help-prompts']) $(id).addEventListener('change', autosave)
+/** A form sends once at a time. */
+function onSubmit(id, run) {
+  const button = $(id).querySelector('[type="submit"]')
+  let running = false
+  $(id).addEventListener('submit', async (e) => {
+    e.preventDefault()
+    if (running) return
+    running = true
+    clearSaid()
+    setBusy(button, true)
+    try {
+      await run()
+    } catch (error) {
+      refuse(button, error.message)
+    }
+    running = false
+    setBusy(button, false)
+  })
+}
+$('team-switch').addEventListener('change', () => void enterTeam($('team-switch').value).catch((e) => {
+  // Still on this team's page, so the menu says so.
+  $('team-switch').value = SLUG
+  refuse(null, e.message)
+}))
+wire($('app-yes'), () => answerApp(true))
+wire($('app-no'), () => answerApp(false))
+$('help-change').addEventListener('click', () => go('account', $('help-change')))
+$('help-add-button').addEventListener('click', addCapability)
+for (const id of ['help-everyone', 'help-some', 'help-askers', 'help-reads', 'help-prompts']) $(id).addEventListener('change', () => void autosave())
 $('help-add').addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return
   e.preventDefault()
   addCapability()
-  autosave()
 })
 for (const id of ['help-everyone', 'help-some']) $(id).addEventListener('change', () => ($('help-askers').hidden = !$('help-some').checked))
 $('help-settings').addEventListener('submit', (e) => {
   e.preventDefault()
-  fail()
-  void saveHelpSettings().catch((err) => fail(err.message))
+  addCapability()
 })
-$('add-repo').addEventListener('submit', async (e) => {
-  e.preventDefault()
-  if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() })) $('repo-pattern').value = ''
+onSubmit('add-repo', async () => {
+  if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() }, $('add-repo'))) $('repo-pattern').value = ''
 })
-$('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }))
-$('personal-data').addEventListener('change', () => void set('v1/settings/review', { personalData: $('personal-data').value }))
-$('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }))
-$('add-team').addEventListener('submit', async (e) => {
-  e.preventDefault()
-  if (await set('v1/server/teams', { slug: $('team-slug').value.trim(), name: $('team-name').value.trim() })) $('add-team').reset()
+$('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }, $('review-by').closest('.setting')))
+$('personal-data').addEventListener('change', () => void set('v1/settings/review', { personalData: $('personal-data').value }, $('personal-data').closest('.setting')))
+$('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }, $('second-person').closest('.setting')))
+onSubmit('add-team', async () => {
+  if (await set('v1/server/teams', { slug: $('team-slug').value.trim(), name: $('team-name').value.trim() }, $('add-team'))) $('add-team').reset()
 })
 $('server-settings').addEventListener('input', () => (($('server-saved').textContent = ''), serverChanged()))
-$('server-settings').addEventListener('submit', async (e) => {
-  e.preventDefault()
+onSubmit('server-settings', async () => {
+  if (sureForAll && Date.now() - sureForAll < TOO_SOON) return
   if (!sureForAll && !$('server-warning').hidden) {
-    sureForAll = true
+    sureForAll = Date.now()
     $('save-server').textContent = 'Delete older activity: sure?'
     return
   }
-  if (await set('v1/server/settings', serverChange())) $('server-saved').textContent = 'Saved.'
+  if (await set('v1/server/settings', serverChange(), $('save-server').parentElement)) $('server-saved').textContent = 'Saved.'
 })
 $('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
-$('limits').addEventListener('submit', async (e) => {
-  e.preventDefault()
+onSubmit('limits', async () => {
   refused()
-  if (sureToDelete === false && $('history-warning').hidden === false) {
-    sureToDelete = true
+  if (sureToDelete && Date.now() - sureToDelete < TOO_SOON) return
+  if (!sureToDelete && !$('history-warning').hidden) {
+    sureToDelete = Date.now()
     $('save-limits').textContent = 'Delete older activity: sure?'
     return
   }
@@ -1420,47 +1936,43 @@ $('limits').addEventListener('submit', async (e) => {
     drawSettings(true)
     $('limits-saved').textContent = 'Saved.'
   } catch (error) {
-    refused(error.message)
+    refused(error.message, $('save-limits').parentElement)
   }
 })
-$('invite').addEventListener('submit', async (e) => {
-  e.preventDefault()
+onSubmit('invite', async () => {
   const name = $('invitee').value.trim()
-  fail()
-  try {
-    showCode(name, await api('v1/members', 'POST', { name }))
-    $('invitee').value = ''
-    await loadMembers()
-    draw()
-  } catch (error) {
-    fail(error.message)
-  }
+  showCode(name, await api('v1/members', 'POST', { name }))
+  $('invitee').value = ''
+  await loadMembers()
+  draw()
 })
-for (const b of document.querySelectorAll('[data-kind]')) b.addEventListener('click', () => ((lessonKind = b.dataset.kind), (repo = ''), draw()))
+for (const b of document.querySelectorAll('[data-kind]')) b.addEventListener('click', () => filterBy(() => ((lessonKind = b.dataset.kind), (repo = ''))))
 $('mine').append(icon('person'), 'Only mine')
 $('theme').append(icon('appearance', 16))
 $('out').append(icon('leave', 16))
 $('close').append(icon('close', 16))
 
-$('signin').addEventListener('submit', async (e) => {
+$('signin').addEventListener('submit', (e) => {
   e.preventDefault()
-  if (document.body.dataset.browserSignin !== undefined) {
-    sessionStorage.removeItem(key('signed-out'))
-    await signInFromHost()
-    if (token) await start()
-    else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
-    return
-  }
-  try {
-    await signIn(tokenFrom($('code').value))
+  void signingInWith(async () => {
+    if (document.body.dataset.browserSignin !== undefined) {
+      sessionStorage.removeItem(key('signed-out'))
+      await signInFromHost()
+      if (token) await start()
+      else showSignIn('Sign in to your team’s service in this browser first, then press Sign in.')
+      return
+    }
+    try {
+      await signIn(tokenFrom($('code').value))
+    } catch (error) {
+      throw error.status === 401 ? new Error('That code or token was not accepted.') : error
+    }
     $('code').value = ''
     await start()
-  } catch (error) {
-    showSignIn(error.status === 401 ? 'That code or token was not accepted.' : error.message)
-  }
+  })
 })
 $('out').addEventListener('click', () => {
-  if (refreshToken) void api('v1/session', 'DELETE').catch(() => {})
+  if (token) void endSignIn(token, refreshToken)
   endOtherTeams()
   // Otherwise a browser the host knows would sign straight back in.
   sessionStorage.setItem(key('signed-out'), '1')
@@ -1476,18 +1988,39 @@ for (const b of document.querySelectorAll('[data-view]'))
     if (!data) return
     // Those two are the server's: from another team's page they are on the first one.
     if (SLUG && (b.dataset.view === 'teams' || b.dataset.view === 'server')) return location.assign(`${ROOT}board#${b.dataset.view}`)
-    void show(b.dataset.view).catch((e) => fail(e.message))
+    go(b.dataset.view, null)
   })
-$('mine').addEventListener('click', () => data && ((mine = !mine), draw()))
+$('mine').addEventListener('click', () => data && filterBy(() => (mine = !mine)))
+$('people-menu').addEventListener('change', () => filterBy(() => (face = $('people-menu').value)))
+$('repo-menu').addEventListener('change', () => filterBy(() => (repo = $('repo-menu').value)))
+document.querySelector('.nav').addEventListener('scroll', fadeEdges)
+window.addEventListener('resize', () => {
+  fadeEdges()
+  for (const text of $('lessons').querySelectorAll('textarea')) fit(text)
+})
 $('search').addEventListener('input', () => data && ((view = view === 'lessons' ? 'lessons' : 'board'), draw()))
 $('close').addEventListener('click', () => $('sheet').close())
 // A click beside the sheet closes it, as Escape does.
 $('sheet').addEventListener('click', (e) => e.target === $('sheet') && e.offsetX < 0 && $('sheet').close())
 document.addEventListener('keydown', (e) => {
-  if (e.key === '/' && data && !$('sheet').open && document.activeElement?.tagName !== 'INPUT') {
-    e.preventDefault()
-    $('search').focus()
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || !data || $('sheet').open || $('search').parentElement.hidden) return
+  // Where something can be typed or chosen, it is only a character.
+  if (document.activeElement?.closest('input, textarea, select, [contenteditable]')) return
+  e.preventDefault()
+  $('search').focus()
+})
+// The Back button, or a link opened in a tab that is already here.
+window.addEventListener('hashchange', () => {
+  const at = location.hash.slice(1)
+  if (at.startsWith('code=')) {
+    // The app's link only reads: somebody signed in with a code already has more.
+    if (data && refreshToken) return history.replaceState(null, '', addressOf(view))
+    return void start()
   }
+  asked = at
+  if (!data) return void ($('signin-app').hidden = !at.startsWith('approve='))
+  asked ||= home()
+  void goWhereAsked().catch((e) => refuse(null, e.message))
 })
 /** The host knows this server's browser users, and this tab has not been signed out. */
 function hostSignsIn() {

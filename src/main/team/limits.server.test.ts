@@ -2,7 +2,7 @@
 // What one person can make a team server store and do (and whose session work is whose): lessons a minute and a day, suggestions waiting, MCP batches, and the
 // history of a lesson an admin writes over.
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: the server is plain JavaScript
 import { teamServer } from '../../../server/core.mjs'
 // @ts-expect-error: the server is plain JavaScript
@@ -385,6 +385,10 @@ describe('team settings from the web console', () => {
 })
 
 describe('restoring over the pace', () => {
+  // The pace is counted by the clock's minute: a run that crossed into the next one found nobody paced.
+  afterEach(() => vi.useRealTimers())
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-06-01T10:00:05Z') }))
+
   it('takes all of an admin’s restored lessons, new ones too, and paces a member who says the same', async () => {
     const t = team()
     const dana = await t.member('Dana')

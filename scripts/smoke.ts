@@ -55,7 +55,7 @@ execFileSync('git', ['-C', s.worktree, 'config', 'user.name', 't'])
 const c = await m.commit(s.id, 'smoke commit')
 check(c.includes('smoke commit'), `committed: ${c}`)
 
-const file = await m.addLearning(s.id, 'Tests live in scripts/')
+const { file } = await m.addLearning(s.id, 'Tests live in scripts/')
 check(readFileSync(file, 'utf8').includes('Tests live in scripts/'), 'learning saved')
 
 // A missing agent ends the session with a clear message instead of a shell error.

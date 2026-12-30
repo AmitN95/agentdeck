@@ -66,6 +66,43 @@ describe('shared task queues', () => {
     expect(local[0].prompt).toContain('from a teammate')
   })
 
+  // The sync that was waiting for the server wrote the old approval back, and the task ran.
+  it('keeps what you answer while it is waiting for the server', async () => {
+    server[0].tasks = [task('a', 'Fix login', '')]
+    server[0].started = true
+    let asked = () => {}
+    let answer = () => {}
+    const waiting = new Promise<void>((r) => (asked = r))
+    const hold = new Promise<void>((r) => (answer = r))
+    const api = (shared as unknown as { deps: Deps }).deps.teams()[0].api
+    const claim = api.claimTask
+    api.claimTask = async (q, t) => (asked(), await hold, claim(q, t))
+    const approving = shared.approve('t', 'q1', hashFor(server[0], 'me', true), folder, { claim: true } as never)
+    await waiting
+    const declining = shared.decline('t', 'q1')
+    await new Promise((r) => setTimeout(r, 5))
+    answer()
+    await Promise.all([approving, declining])
+    expect(local).toEqual([])
+    expect((await shared.view())[0].queues[0].mine).toBe('declined')
+  })
+
+  it('keeps a supervisor you switched on while a task was being picked up', async () => {
+    await approve()
+    server[0].started = true
+    const deps = (shared as unknown as { deps: { repoKey: Deps['repoKey'] } }).deps
+    let go = () => {}
+    const hold = new Promise<void>((r) => (go = r))
+    deps.repoKey = async () => (await hold, 'github.com/acme/app')
+    const syncing = shared.sync()
+    await new Promise((r) => setTimeout(r, 5))
+    const on = shared.supervise('t', 'q1', { agent: 'claude' } as never)
+    go()
+    await Promise.all([syncing, on])
+    expect(local).toHaveLength(1)
+    expect((await shared.view())[0].queues[0].consent.supervisor).toMatchObject({ agent: 'claude' })
+  })
+
   it('does not run a task changed after you approved it, until you approve again', async () => {
     await approve()
     server[0].tasks = [task('a', 'Delete everything')]

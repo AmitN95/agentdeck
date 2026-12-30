@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { existsSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { userEnv } from './safe-path'
 import { readSaved, writeOwnFile, writeWhole } from './safe-write'
 import { join } from 'node:path'
 import type { NewSessionInput, QueueState, QueueTask, Session, Settings, SwarmMemberState, SwarmView } from '../shared/types'
-import { git } from './git'
+import { STATUS, git } from './git'
 import { sessionMetrics, sessionRecap } from './metrics'
 import { drainInbox, overlapsOf, writeView, type HistoryEntry } from './parallel'
 import { EVERYONE, LEAD, messages, NUDGE_EVERY, post, unread, waitingOnPeer, writeRosters } from './swarm'
@@ -52,12 +52,34 @@ export async function changedFiles(worktree: string, base: string): Promise<stri
   return [...new Set(`${tracked}${untracked}`.split('\0').filter(Boolean))].slice(0, 500)
 }
 
-/** Changes when the work changes: the commit, and what is modified on top of it. */
+/** What an untracked file holds; for a very large one, its size and time. */
+function fileMark(path: string): string {
+  // Opened once, then asked and read through that handle, so it cannot change in between. A link is not followed, and a
+  // pipe does not make this wait.
+  let fd: number | undefined
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    const st = fstatSync(fd)
+    return st.isFile() && st.size < 5_000_000 ? createHash('sha256').update(readFileSync(fd)).digest('hex') : `${st.size}:${st.mtimeMs}`
+  } catch {
+    // Not to be opened (a link, say): its own size and time.
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    return st ? `${st.size}:${st.mtimeMs}` : 'gone'
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/** Changes when the work changes: the commit, and the content of what is modified on top of it. */
 export async function fingerprint(worktree: string): Promise<string> {
   const head = await git(worktree, ['rev-parse', 'HEAD'])
-  const status = await git(worktree, ['status', '--porcelain', '-z'])
-  const diff = await git(worktree, ['diff', 'HEAD', '--stat'])
-  return `${head}${status}${diff}`
+  const status = await git(worktree, [...STATUS, '-z'])
+  // A diff too large to read is told apart by its summary.
+  const diff = await git(worktree, ['diff', '--no-ext-diff', 'HEAD']).catch(() => git(worktree, ['diff', 'HEAD', '--stat']))
+  const files = (await git(worktree, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean)
+  const sum = createHash('sha256').update(`${head}${status}${diff}`)
+  for (const f of files) sum.update(`${f}\0${fileMark(join(worktree, f))}\0`)
+  return sum.digest('hex')
 }
 
 export function runCheck(command: string, cwd: string, env: Record<string, string>): Promise<{ ok: boolean; output: string }> {
@@ -70,7 +92,7 @@ export function runCheck(command: string, cwd: string, env: Record<string, strin
 
 /** Work a branch does not have yet. A status that cannot be read counts as none. */
 export async function uncommitted(worktree: string): Promise<boolean> {
-  return !!(await git(worktree, ['status', '--porcelain']).catch(() => '')).trim()
+  return !!(await git(worktree, STATUS).catch(() => '')).trim()
 }
 
 /** How long a worker has to commit after being reminded before its task counts as failed. */
@@ -91,8 +113,10 @@ export class Orchestrator {
   private told = new Set<string>()
   /** When each member was last nudged, and about which messages. */
   private nudged = new Map<string, { at: number; ids: Set<string> }>()
-  /** Finished subtasks a parent has not been told about yet. */
-  private news = new Map<string, number>()
+  /** Sessions whose branch holds no change: their check has nothing to look at. */
+  private unchanged = new Set<string>()
+  /** Finished subtasks a parent has not been told about yet: saved, so a restart does not leave it waiting. */
+  private news: Map<string, number>
   private busy = false
   private lastScan = 0
 
@@ -103,8 +127,10 @@ export class Orchestrator {
     private readonly deps: { changedFiles: typeof changedFiles; fingerprint: typeof fingerprint; runCheck: typeof runCheck; uncommitted?: typeof uncommitted; metrics?: typeof sessionMetrics } = { changedFiles, fingerprint, runCheck }
   ) {
     const saved = readSaved<Partial<QueueState>>(files.queue, {})
-    this.state = { tasks: Array.isArray(saved.tasks) ? saved.tasks : [], paused: saved.paused === true, spentTokens: saved.spentTokens ?? 0, swarms: saved.swarms ?? {} }
-    this.history = readSaved<HistoryEntry[]>(files.history, [])
+    const isTask = (t: unknown): t is QueueTask => !!t && typeof (t as QueueTask).id === 'string' && typeof (t as QueueTask).repo === 'string'
+    this.state = { tasks: Array.isArray(saved.tasks) ? saved.tasks.filter(isTask) : [], paused: saved.paused === true, spentTokens: saved.spentTokens ?? 0, swarms: saved.swarms ?? {} }
+    this.news = new Map(Object.entries(saved.news ?? {}))
+    this.history = readSaved<HistoryEntry[]>(files.history, []).filter((h) => !!h && typeof h.sessionId === 'string')
   }
 
   queue(): QueueState {
@@ -112,13 +138,18 @@ export class Orchestrator {
   }
 
   private save(): void {
+    this.state.news = Object.fromEntries(this.news)
     writeWhole(this.files.queue, JSON.stringify(this.state), 0o600)
   }
 
   add(tasks: Omit<QueueTask, 'id' | 'status' | 'createdAt'>[], status: 'queued' | 'proposed' = 'queued'): void {
     const batch = randomBytes(4).toString('hex')
+    // All or none, and never without a word: what is not queued would be thought to be.
     for (const t of tasks) {
-      if (!t.repo || !t.prompt.trim() || t.agent === 'shell') continue
+      if (t.agent === 'shell') throw new Error('A terminal cannot work through the queue. Choose an agent.')
+      if (!t.repo || !t.prompt.trim()) throw new Error('Each task needs a project and a description.')
+    }
+    for (const t of tasks) {
       this.state.tasks.push({ ...t, batch, id: randomBytes(4).toString('hex'), status, createdAt: Date.now() })
     }
     this.save()
@@ -128,7 +159,8 @@ export class Orchestrator {
     const t = this.state.tasks.find((x) => x.id === id)
     if (t && (t.status === 'proposed' || t.status === 'failed')) {
       t.status = 'queued'
-      delete t.error
+      // It starts over: nothing of the last try counts for this one.
+      for (const k of ['error', 'reminded', 'sessionId', 'startedAt', 'report'] as const) delete t[k]
       this.save()
     }
   }
@@ -382,7 +414,7 @@ export class Orchestrator {
     if (at >= 0) this.history.splice(at, 1)
     this.history.push({ sessionId: s.id, repo: s.repoKey, title: s.title, branch: s.branch, agent: s.agent, report, files: files.slice(0, 50), at: Date.now() })
     this.history = this.history.slice(-HISTORY_LIMIT)
-    writeFileSync(this.files.history, JSON.stringify(this.history), { mode: 0o600 })
+    writeWhole(this.files.history, JSON.stringify(this.history), 0o600)
   }
 
   private takeProposals(): void {
@@ -390,9 +422,9 @@ export class Orchestrator {
     for (const dir of new Set(sessions.map((s) => this.host.teamDir(s.teamId)))) {
       for (const { sessionId, tasks } of drainInbox(dir)) {
         const parent = sessions.find((s) => s.id === sessionId)
-        if (!parent) continue
+        if (!parent || parent.agent === 'shell') continue
         this.add(
-          tasks.map((t) => ({ ...t, repo: parent.repo, agent: parent.agent, model: parent.model, ...(parent.profile && { profile: parent.profile.id }), teamId: parent.teamId, baseBranch: parent.branch, parent: parent.id })),
+          tasks.filter((t) => t.prompt.trim()).map((t) => ({ ...t, repo: parent.repo, agent: parent.agent, model: parent.model, ...(parent.profile && { profile: parent.profile.id }), teamId: parent.teamId, baseBranch: parent.branch, parent: parent.id })),
           'proposed'
         )
       }
@@ -414,8 +446,18 @@ export class Orchestrator {
       if (s.check?.state === 'gave-up') continue
       const mark = await this.deps.fingerprint(s.worktree).catch(() => '')
       if (!mark || this.checked.get(s.id) === mark) continue
-      // Nothing changed since the branch began: nothing to check.
-      if (!(await this.deps.changedFiles(s.worktree, s.baseBranch).catch(() => [])).length) continue
+      // Nothing changed since the branch began: nothing to check. When that cannot be told, it is left alone.
+      const changed = await this.deps.changedFiles(s.worktree, s.baseBranch).catch(() => null)
+      if (!changed) continue
+      if (!changed.length) {
+        this.unchanged.add(s.id)
+        if (s.check) {
+          delete s.check
+          this.host.changed()
+        }
+        continue
+      }
+      this.unchanged.delete(s.id)
       this.checked.set(s.id, mark)
       this.checking.add(s.id)
       const attempts = s.check?.attempts ?? 0
@@ -427,11 +469,21 @@ export class Orchestrator {
           if (ok) s.check = { state: 'passed', attempts: 0 }
           else {
             writeOwnFile(join(s.worktree, CHECK_LOG), `$ ${command}\n${output}`)
-            const n = attempts + 1
+            // An attempt is one the agent hears about: one that ran while it was busy is run again.
+            const telling = this.canTell(s)
+            const n = telling ? attempts + 1 : attempts
             s.check = { state: n >= MAX_CHECK_ATTEMPTS ? 'gave-up' : 'failed', attempts: n }
-            if (this.canTell(s)) await this.tell(s.id, `The check ${s.profileCheck ? 'your profile' : 'this repository'} requires failed (attempt ${n} of ${MAX_CHECK_ATTEMPTS}). Its output is in ${CHECK_LOG}. Fix the cause; do not weaken the check.`)
+            // What the check itself wrote is not new work.
+            const after = await this.deps.fingerprint(s.worktree).catch(() => mark)
+            if (telling) this.checked.set(s.id, after)
+            if (telling) await this.tell(s.id, `The check ${s.profileCheck ? 'your profile' : 'this repository'} requires failed (attempt ${n} of ${MAX_CHECK_ATTEMPTS}). Its output is in ${CHECK_LOG}. Fix the cause; do not weaken the check.`)
             else this.checked.delete(s.id)
           }
+          this.host.changed()
+        })
+        // The worktree was archived meanwhile, or the disk is full: it is tried again after the next turn.
+        .catch(() => {
+          s.check = { state: 'failed', attempts }
           this.host.changed()
         })
         .finally(() => this.checking.delete(s.id))
@@ -456,7 +508,7 @@ export class Orchestrator {
     if (s.status === 'exited') return true
     if (s.status !== 'waiting' || s.attention !== 'done') return false
     const check = this.checkFor(s)
-    return !check || s.check?.state === 'passed' || s.check?.state === 'gave-up'
+    return !check || (this.unchanged.has(s.id) && !s.check) || s.check?.state === 'passed' || s.check?.state === 'gave-up'
   }
 
   /** Closes finished tasks and starts queued ones while there is room and budget. */
@@ -474,6 +526,7 @@ export class Orchestrator {
       const files = s ? await this.deps.changedFiles(s.worktree, s.baseBranch).catch(() => []) : []
       // No exit code means it was stopped, or AgentDeck closed under it: only an agent that said it was done, finished.
       const cut = s?.status === 'exited' && s.exitCode === undefined && s.attention !== 'done'
+      if (!s && !t.sessionId) t.error = 'AgentDeck closed while this was starting. Start it again.'
       t.status = s && !cut && s.check?.state !== 'gave-up' && !(s.status === 'exited' && s.exitCode) ? 'done' : 'failed'
       if (cut) t.error = 'Stopped before it finished.'
       if (commit === 'lost') Object.assign(t, { status: 'failed', error: 'Finished with uncommitted work: it is in its worktree, not on its branch.' })
@@ -486,13 +539,18 @@ export class Orchestrator {
       if (t.parent) this.reportTo(t.parent)
       changed = true
     }
+    if (changed) this.save()
     const { maxParallel, queueTokenBudget } = this.settings()
     const overBudget = queueTokenBudget > 0 && this.state.spentTokens >= queueTokenBudget
     // A lead waiting for its workers gives up its slot to them, or they could never start.
     let running = this.state.tasks.filter((t) => t.status === 'running' && !(t.sessionId && this.awaitingSubtasks(t.sessionId))).length
     for (const t of this.state.tasks) {
       if (this.state.paused || overBudget || running >= maxParallel) break
-      if (t.status !== 'queued' || t.held || (t.parent && this.state.swarms?.[t.parent]?.paused)) continue
+      // Starting one takes a while: the next may have been removed, held or answered meanwhile.
+      if (!this.state.tasks.includes(t) || t.status !== 'queued' || t.held || (t.parent && this.state.swarms?.[t.parent]?.paused)) continue
+      // Saved first: a crash while it starts must not start it twice.
+      Object.assign(t, { status: 'running', startedAt: Date.now() })
+      this.save()
       try {
         const s = await this.host.create(
           { repo: t.repo, agent: t.agent, title: t.title, ...(!t.ticket && { privateTitle: true }), model: t.model, profile: t.profile, teamId: t.teamId, baseBranch: t.baseBranch, setup: this.settings().repoSetup[t.repo], ...(t.ticket && { ticket: t.ticket, startTicket: t.startTicket, moreTickets: t.moreTickets }) },
@@ -504,9 +562,8 @@ export class Orchestrator {
       } catch (e) {
         Object.assign(t, { status: 'failed', error: (e as Error).message })
       }
-      changed = true
+      this.save()
     }
-    if (changed) this.save()
   }
 
   /** Writes the parent's subtask results where it can read them; the note that says so is typed when it is idle. */
@@ -529,6 +586,7 @@ export class Orchestrator {
       const s = this.host.list().find((x) => x.id === id)
       if (s && !this.canTell(s)) continue
       this.news.delete(id)
+      this.save()
       if (s) await this.tell(id, `${n} of the subtasks you proposed finished. Read ${SUBTASKS_FILE}, then merge their branches into yours.`)
     }
   }

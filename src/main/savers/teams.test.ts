@@ -67,3 +67,11 @@ describe('team token savers', () => {
     await expect(setTeamSaver([], m.store, 'nope', 'files', true)).rejects.toThrow('Only a team server')
   })
 })
+
+it('a team server that refuses to say who you are shows as not answering, beside the others', async () => {
+  const m = fakes()
+  const refusing: SaverTeam = { ...m.team('b'), info: async () => { throw new Error('401') } }
+  const { teams } = await saversView([m.team('a'), refusing], m.store)
+  expect(teams).toMatchObject([{ teamId: 'a', admin: true }, { teamId: 'b', admin: false, error: 'the team server did not answer' }])
+  expect(teams[0].error).toBeUndefined()
+})

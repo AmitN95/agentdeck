@@ -1,8 +1,12 @@
 import { useDialog } from './dialog'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useDiscard } from './Discard'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepOrder, useLive } from './useLive'
 import { Icon } from './Icon'
-import { agentLabel, similarLessons } from '../../shared/review'
+import { Ticks } from './Ticks'
+import { cleanError } from './errors'
+import { backdrop } from './backdrop'
+import { agentLabel, detailsOf, similarLessons } from '../../shared/review'
 import type { Learning, LessonDetails as Details, ReviewItem, ReviewView } from '../../shared/types'
 
 type Tab = 'suggested' | 'approved' | 'history'
@@ -54,17 +58,37 @@ function ScrollList({ children }: { children: ReactNode }) {
 
 /** The details as text boxes hold them: lists are typed with commas between. */
 type Form = Record<'title' | 'source' | 'commit' | 'checkedOn' | 'repos' | 'topics', string>
-type Editing = { id: string; text: string; details: Form }
+/**
+ * `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. `had`: the
+ * details last put in the boxes, and `readDetails` the same as the lesson has them. `theirs`: what somebody else wrote in a
+ * box you changed too.
+ */
+type Editing = { id: string; text: string; details: Form; had: Form; read: string; readDetails: Details; changed?: boolean; theirs?: Partial<Form> }
 
-const editingOf = (l: Learning): Editing => ({
-  id: l.id,
-  text: l.text,
-  details: { title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') }
-})
+const formOf = (l: Learning): Form => ({ title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') })
+const editingOf = (l: Learning): Editing => ({ id: l.id, text: l.text, read: l.text, readDetails: detailsOf(l), details: formOf(l), had: formOf(l) })
+/** The details to save: a box you left alone follows the lesson, so what somebody else wrote there stays. */
+const merged = (l: Learning, { details, had }: Editing): Form => {
+  const now = formOf(l)
+  for (const [name] of FIELDS) if (details[name] !== had[name]) now[name] = details[name]
+  return now
+}
+
+/** Your edit beside the lesson as it is now. A box you both changed keeps your words, and shows theirs. */
+const caughtUp = (l: Learning, was: Editing): Editing => {
+  const now = formOf(l)
+  const theirs: Partial<Form> = {}
+  for (const [name] of FIELDS) if (was.details[name] !== was.had[name] && (now[name] !== was.had[name] || was.theirs?.[name] !== undefined)) theirs[name] = now[name]
+  return { ...was, details: merged(l, was), had: now, read: l.text, readDetails: detailsOf(l), changed: was.changed || l.text !== was.read, theirs }
+}
+
+/** In Tools the page goes away with its tab: an edit you have not finished waits here. */
+let unfinished: Editing | null = null
 
 /** What to save, or nothing when the boxes were left as they were. */
-const detailsFrom = (l: Learning, form: Form): Details | undefined => {
-  if (JSON.stringify(form) === JSON.stringify(editingOf(l).details)) return undefined
+const detailsFrom = (l: Learning, edit: Editing): Details | undefined => {
+  const form = merged(l, edit)
+  if (JSON.stringify(form) === JSON.stringify(formOf(l))) return undefined
   const { repos, topics, ...rest } = form
   return { ...rest, repos: repos.split(','), topics: topics.split(',') }
 }
@@ -81,13 +105,24 @@ const FIELDS: [keyof Form, string, string][] = [
 function LessonForm({ value, onChange }: { value: Editing; onChange: (v: Editing) => void }) {
   return (
     <>
-      <textarea aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
-      {FIELDS.map(([name, label, hint]) => (
-        <label key={name}>
-          {label}
-          <input value={value.details[name]} placeholder={hint} onChange={(e) => onChange({ ...value, details: { ...value.details, [name]: e.target.value } })} />
-        </label>
-      ))}
+      {value.changed && <p className="review-text warn" dir="auto">Changed since you opened it. It now says: <Ticks text={value.read} /></p>}
+      <textarea dir="auto" aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
+      {FIELDS.map(([name, label, hint]) => {
+        const theirs = value.theirs?.[name]
+        return (
+          <Fragment key={name}>
+            <label>
+              {label}
+              <input value={value.details[name]} placeholder={hint} onChange={(e) => onChange({ ...value, details: { ...value.details, [name]: e.target.value } })} />
+            </label>
+            {theirs !== undefined && theirs !== value.details[name] && (
+              <p className="review-text warn" dir="auto">
+                Somebody else changed “{label}” too. {theirs ? <>It now says: {theirs}</> : 'It is now empty.'} Saving replaces it with yours.
+              </p>
+            )}
+          </Fragment>
+        )
+      })}
     </>
   )
 }
@@ -134,12 +169,18 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [erasing, setErasing] = useState('')
-  const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(inline ? unfinished : null)
+  useEffect(() => {
+    if (inline) unfinished = editing
+  }, [editing])
   const [removing, setRemoving] = useState('')
+  const [handedOver, setHandedOver] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [only, setOnly] = useState('')
 
   const [loadError, setLoadError] = useState('')
+  // Teams that cannot be reached now: nobody is told they are not the admin when it is only unknown.
+  const [away, setAway] = useState<string[]>([])
   const waiting = useRef<number | null>(null)
   /** Shows a newer view without moving what is already on screen, and keeps the badge in step with it. */
   const show = (next: ReviewView) => {
@@ -152,8 +193,12 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const drop = useLive(
     (fresh) =>
       window.api.reviewList().then(
-        (v) => fresh() && show(v),
-        (e: Error) => fresh() && setLoadError(e.message)
+        (v) => {
+          if (!fresh()) return
+          show(v)
+          if (v.suggested.some((l) => !l.canReview && !l.queued)) void window.api.teams().then((t) => fresh() && setAway((t?.teams ?? []).filter((x) => !x.ok).map((x) => x.id)), () => {})
+        },
+        (e) => fresh() && setLoadError(cleanError(e))
       ),
     5_000
   )
@@ -168,27 +213,47 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       drop()
       show(next)
     } catch (e) {
-      setError((e as Error).message)
+      setError(cleanError(e))
     }
     setBusy(false)
   }
 
-  const run = async (items: ReviewItem[], action: 'approve' | 'reject', text?: string, details?: Details) => {
+  const run = async (items: ReviewItem[], action: 'approve' | 'reject', edit?: Editing) => {
     if (busy || !items.length) return
     setBusy(true)
     setError('')
+    setHandedOver(false)
     try {
       let next: ReviewView | undefined
+      let waits = false
+      const handled = new Set(items.map((l) => l.id))
       // Details go only with an edit, which is of one lesson.
-      for (const l of items) next = await window.api.reviewDecide(l.teamId, l.repo, l.id, action, text, ...(details ? [details] : []))
+      for (const l of items) {
+        next = await (action === 'reject'
+          ? window.api.reviewDecide(l.teamId, l.repo, l.id, action)
+          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit), edit?.read ?? l.text, edit?.readDetails ?? detailsOf(l)))
+        waits ||= !!next?.waiting
+      }
+      setHandedOver(waits)
       drop()
       if (next) show(next)
-      setEditing(null)
+      // An edit or ticks on other lessons stay.
+      setEditing((e) => (e && handled.has(e.id) ? null : e))
       setRemoving('')
-      setPicked(new Set())
+      setPicked((p) => new Set([...p].filter((id) => !handled.has(id))))
       onChanged?.()
     } catch (e) {
-      setError((e as Error).message)
+      setError(cleanError(e))
+      drop()
+      // Somebody else may have changed or decided it: show what is there now. An edit stays, with the new text beside it.
+      const now = await window.api.reviewList().catch(() => null)
+      if (now) {
+        show(now)
+        setEditing((was) => {
+          const l = was && [...now.suggested, ...now.approved].find((x) => x.id === was.id)
+          return l ? caughtUp(l, was) : was
+        })
+      }
     } finally {
       setBusy(false)
     }
@@ -203,7 +268,8 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
   const similar = useMemo(() => similarLessons(view?.suggested ?? [], [...(view?.suggested ?? []), ...(view?.approved ?? [])]), [view])
 
-  const dialog = useDialog(onClose)
+  const { close, ask } = useDiscard(!!editing, onClose)
+  const dialog = useDialog(close)
   const body = (
       <div className={`modal review ${inline ? 'inline' : ''}`} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-labelledby="review-title" onClick={(e) => e.stopPropagation()} ref={inline ? undefined : dialog}>
         <h2 id="review-title"><Icon name="bulb" size={16} />Review lessons</h2>
@@ -225,6 +291,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
         </div>
 
         {(error || (!view && loadError)) && <div className="error" role="alert">{error || loadError}</div>}
+        {handedOver && <p className="muted" role="status">Your change is saved. This team asks for a second person, so somebody else has to approve it before sessions read it.</p>}
         {!view && !error && !loadError && <p className="muted">Loading…</p>}
 
         {view && tab === 'suggested' && (
@@ -242,7 +309,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
             )}
             {view.suggested.map((l) => (
               <article key={l.id} className="review-item">
-                <label className="row">
+                <label className="row review-by">
                   {l.canReview && open.length > 1 && (
                     <input
                       type="checkbox"
@@ -260,7 +327,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   <LessonForm value={editing} onChange={setEditing} />
                 ) : (
                   <>
-                    <p className="review-text">{l.text}</p>
+                    <p className="review-text" dir="auto"><Ticks text={l.text} /></p>
                     <LessonDetails lesson={l} />
                   </>
                 )}
@@ -274,14 +341,23 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     {editing?.id === l.id ? (
                       <>
                         <button onClick={() => setEditing(null)}>Cancel</button>
-                        <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing.text, detailsFrom(l, editing.details))}>
+                        <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing)}>
                           Approve with my edit
+                        </button>
+                      </>
+                    ) : removing === l.id ? (
+                      <>
+                        <span className="muted">Reject it? No session will read it.</span>
+                        {/* The key makes it a new button, which takes the focus of the one pressed. */}
+                        <button key="keep" autoFocus onClick={() => setRemoving('')}>Keep</button>
+                        <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
+                          Reject lesson
                         </button>
                       </>
                     ) : (
                       <>
-                        <button disabled={busy} onClick={() => void run([l], 'reject')}>
-                          Reject
+                        <button disabled={busy} onClick={() => setRemoving(l.id)}>
+                          Reject…
                         </button>
                         <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
                           Edit
@@ -293,7 +369,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     )}
                   </div>
                 ) : (
-                  <p className="muted">{l.queued ? `Waiting to upload to ${l.teamName}: it can be approved once it arrives.` : `Only the admin of ${l.teamName} approves or rejects lessons.`}</p>
+                  <p className="muted">{l.queued ? `Waiting to upload to ${l.teamName}: it can be approved once it arrives.` : away.includes(l.teamId) ? `Cannot reach the server of ${l.teamName}. Lessons can be approved once it is back.` : `Only the admin of ${l.teamName} approves or rejects lessons.`}</p>
                 )}
               </article>
             ))}
@@ -313,14 +389,14 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     <LessonForm value={editing} onChange={setEditing} />
                     <div className="row end">
                       <button onClick={() => setEditing(null)}>Cancel</button>
-                      <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing.text, detailsFrom(l, editing.details))}>
+                      <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing)}>
                         Save
                       </button>
                     </div>
                   </>
                 ) : (
                   <>
-                    <p className="review-text">{l.text}</p>
+                    <p className="review-text" dir="auto"><Ticks text={l.text} /></p>
                     <LessonDetails lesson={l} />
                   </>
                 )}
@@ -348,7 +424,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     {l.canReview && removing === l.id && (
                       <>
                         <span className="muted">Remove it from every future session?</span>
-                        <button onClick={() => setRemoving('')}>Keep</button>
+                        <button autoFocus onClick={() => setRemoving('')}>Keep</button>
                         <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
                           Remove lesson
                         </button>
@@ -422,7 +498,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     </p>
                   </>
                 )}
-                {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
+                {h.kind !== 'edited' && <p className="review-text" dir="auto"><Ticks text={h.text} /></p>}
                 {h.canErase && !h.text.startsWith('Erased by ') && (
                   <div className="row end">
                     <Erase sure={erasing === h.id} onSure={(sure) => setErasing(sure ? h.id : '')} disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />
@@ -435,14 +511,15 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
         {!inline && (
           <div className="row end">
-            <button onClick={onClose}>Close</button>
+            <button onClick={close}>Close</button>
           </div>
         )}
       </div>
   )
   return inline ? body : (
-    <div className="modal-bg" onClick={onClose}>
+    <div className="modal-bg" {...backdrop(close, !!editing)}>
       {body}
+      {ask}
     </div>
   )
 }

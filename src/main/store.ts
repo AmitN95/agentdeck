@@ -22,19 +22,12 @@ if (process.platform !== 'win32') {
 mkdirSync(WORKTREES, { recursive: true })
 mkdirSync(CONTEXT, { recursive: true })
 
-/** The folder name of a repo's context, from its key. */
-export function contextSlug(repoKey: string): string {
-  return repoKey.replace(/[^a-zA-Z0-9]+/g, '-')
-}
-
 export function loadSessions(): Session[] {
-  try {
-    const data = readSaved<{ sessions: Session[] }>(STATE, { sessions: [] })
-    // Processes do not survive an app restart.
-    return data.sessions.map((s) => ({ ...s, status: 'exited' as const }))
-  } catch {
-    return []
-  }
+  const list = readSaved<{ sessions?: unknown } | null>(STATE, null, (v) => Array.isArray(v?.sessions))?.sessions
+  // One entry that is not a session must not take the others (or the app) with it: its worktree is found again as lost.
+  const usable = (Array.isArray(list) ? list : []).filter((s): s is Session => !!s && [s.id, s.repo, s.worktree].every((v) => typeof v === 'string' && v))
+  // Processes do not survive an app restart, and neither does a handoff that was under way.
+  return usable.map(({ handoff: _h, idle: _i, ...s }) => ({ ...s, title: String(s.title ?? 'Session'), status: 'exited' as const }))
 }
 
 export function saveSessions(sessions: Session[]): void {

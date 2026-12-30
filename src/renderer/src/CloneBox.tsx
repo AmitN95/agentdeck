@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
+import { cleanError as short } from './errors'
 import type { GithubRepo, GithubStatus } from '../../shared/types'
 
-const short = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** Pick one of your GitHub repositories (or name any as owner/name) and clone it. */
 export function CloneBox({ onCloned }: { onCloned: (path: string) => void }) {

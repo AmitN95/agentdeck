@@ -79,14 +79,14 @@ export function agentCommand(agent: AgentId, bin: string, resume: boolean, cwd: 
   // system prompt to extend here, so their first message starts by pointing to the initial context.
   const lead = initial && (agent === 'codex' || agent === 'gemini') ? CONTEXT_POINTER : ''
   const message = lead ? (prompt ? `${lead}\n\n${prompt}` : `${lead} ${CONTEXT_WAIT}`) : prompt
-  const first = message && !resume ? ` ${quoteText(message)}` : ''
+  // "--": a first message that starts with a dash is still a message, not an option.
+  const first = message && !resume ? ` -- ${quoteText(message)}` : ''
   const hint =
     'Lessons from earlier sessions on this repo are in .agentdeck/LEARNINGS.md, tools made for it (if any) in .agentdeck/TOOLS.md, and team skills (if any) in .agentdeck/SKILLS.md. Read them before you start. The branch and pull request of this session, and what to do with them, are in .agentdeck-session.md.'
   if (agent === 'atomic') {
     const text = [initial ? `${hint} ${CONTEXT_POINTER}` : hint, extras?.hint].filter(Boolean).join(' ')
     const cont = resume && hasPiConversation(cwd) ? ' --continue' : ''
-    // "--": a first message that starts with a dash is still a message.
-    return `${base} --provider atomic${m}${cont}${extras?.flags ? ` ${extras.flags}` : ''} --append-system-prompt ${quoteText(text)}${first && ` --${first}`}`
+    return `${base} --provider atomic${m}${cont}${extras?.flags ? ` ${extras.flags}` : ''} --append-system-prompt ${quoteText(text)}${first}`
   }
   if (usesClaude(agent)) {
     const cont = resume && hasClaudeConversation(cwd) ? ' --continue' : ''
@@ -99,6 +99,7 @@ export function agentCommand(agent: AgentId, bin: string, resume: boolean, cwd: 
   const x = extras?.flags ? ` ${extras.flags}` : ''
   if (agent === 'codex' && resume) return `${base}${x} resume --last${m}`
   if (agent === 'codex') return `${base}${m}${x}${first}`
-  if (agent === 'gemini' && first) return `${base}${m} --prompt-interactive${first}`
-  return `${base}${m}${first}`
+  // Its first message is an option's value: with "=", one that starts with a dash is not read as the next option.
+  if (first) return `${base}${m} ${quoteText(`--prompt-interactive=${message}`)}`
+  return `${base}${m}`
 }

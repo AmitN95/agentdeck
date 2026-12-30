@@ -66,6 +66,14 @@ describe('agentCommand', () => {
     expect(execFileSync('/bin/sh', ['-c', cmd], { encoding: 'utf8' })).toContain(hint)
   })
 
+  // "- fix the login" from a bullet list ended the agent at once: "unknown option".
+  it('hands over a first message that starts with a dash as a message', () => {
+    for (const agent of ['claude', 'ollama', 'codex', 'atomic'] as const) expect(agentCommand(agent, '/bin/x', false, cwd, '- fix the login')).toMatch(/ -- '- fix the login'$/)
+    expect(agentCommand('gemini', '/bin/x', false, cwd, '--yolo')).toMatch(/ '--prompt-interactive=--yolo'$/)
+    // Nothing to say, nothing to separate.
+    for (const agent of ['claude', 'codex', 'gemini'] as const) expect(agentCommand(agent, '/bin/x', false, cwd)).not.toMatch(/ -- |interactive/)
+  })
+
   it('resumes Codex with its own flag', () => {
     expect(agentCommand('codex', '/bin/codex', true, cwd)).toMatch(/resume --last$/)
     expect(agentCommand('codex', '/bin/codex', false, cwd)).not.toContain('resume')
@@ -83,7 +91,7 @@ describe('models and local agents', async () => {
   it('passes the model to every agent, quoted, and drops invalid names', () => {
     expect(cmd('claude', '/bin/claude', false, tmpdir(), undefined, 'opus')).toContain(` --model ${q('opus')}`)
     expect(cmd('codex', '/bin/codex', true, tmpdir(), undefined, 'gpt-5')).toContain(`resume --last --model ${q('gpt-5')}`)
-    expect(cmd('gemini', '/bin/gemini', false, tmpdir(), 'go', 'gemini-pro')).toContain(`--model ${q('gemini-pro')} --prompt-interactive`)
+    expect(cmd('gemini', '/bin/gemini', false, tmpdir(), 'go', 'gemini-pro')).toContain(`--model ${q('gemini-pro')} '--prompt-interactive=go'`)
     expect(cmd('ollama', '/bin/claude', false, tmpdir(), undefined, 'qwen3-coder:30b')).toContain('qwen3-coder:30b')
     expect(cmd('claude', '/bin/claude', false, tmpdir(), undefined, 'x; rm -rf ~')).not.toContain('--model')
   })
@@ -107,7 +115,7 @@ describe('models and local agents', async () => {
 describe('Remote Control', () => {
   it('is named, so the flag cannot swallow the first message, and only Claude Code takes it', () => {
     const cwd = join(tmpdir(), 'wt-rc')
-    expect(agentCommand('claude', '/bin/claude', false, cwd, 'fix it', undefined, undefined, false, 'Fix checkout')).toMatch(/--remote-control 'Fix checkout' --append-system-prompt .* 'fix it'$/)
+    expect(agentCommand('claude', '/bin/claude', false, cwd, 'fix it', undefined, undefined, false, 'Fix checkout')).toMatch(/--remote-control 'Fix checkout' --append-system-prompt .* -- 'fix it'$/)
     expect(agentCommand('claude', '/bin/claude', false, cwd)).not.toContain('--remote-control')
     for (const agent of ['codex', 'gemini', 'ollama'] as const) expect(agentCommand(agent, '/bin/x', false, cwd, undefined, undefined, undefined, false, 'T')).not.toContain('--remote-control')
   })

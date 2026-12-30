@@ -7,8 +7,10 @@
   <title>AgentDeck team console</title>
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="board.css">
+  <script src="theme.js"></script>
 </head>
 <body>
+  <main>
   <form id="signin" class="signin glass" hidden>
     <img src="mark.svg" alt="" width="84" height="84">
     <h1>Team console</h1>
@@ -18,36 +20,38 @@
     <input id="code" type="password" autocomplete="off" spellcheck="false" required placeholder="Invite code">
     <button type="submit" class="primary">Sign in</button>
     <button type="button" id="passkey-signin" hidden>Sign in with a passkey</button>
-        <p id="signin-error" class="error" role="alert" hidden></p>
+    <p id="signin-error" class="error" role="alert" hidden></p>
   </form>
+  </main>
 
   <div id="app" class="app" hidden>
     <aside class="sidebar glass">
       <div class="brand"><img src="mark.svg" alt="" width="44" height="44"><span><strong>AgentDeck</strong><small id="team"></small></span></div>
-      <select id="team-switch" class="team-switch" aria-label="Team" hidden></select>
+      <select id="team-switch" class="menu" aria-label="Team" hidden></select>
       <nav class="nav" aria-label="View">
-        <button type="button" class="repo" data-view="board" aria-pressed="true"></button>
-        <button type="button" class="repo" data-view="lessons" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="help" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="people" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="tokens" aria-pressed="false"></button>
-        <button type="button" class="repo" data-view="settings" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="connect" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="account" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="board" aria-current="page"></button>
+        <button type="button" class="repo" data-view="lessons" hidden></button>
+        <button type="button" class="repo" data-view="help" hidden></button>
+        <button type="button" class="repo" data-view="people" hidden></button>
+        <button type="button" class="repo" data-view="tokens"></button>
+        <button type="button" class="repo" data-view="settings" hidden></button>
+        <button type="button" class="repo" data-view="connect" hidden></button>
+        <button type="button" class="repo" data-view="account" hidden></button>
         <p class="group-title" id="server-title" hidden>All teams</p>
-        <button type="button" class="repo" data-view="teams" aria-pressed="false" hidden></button>
-        <button type="button" class="repo" data-view="server" aria-pressed="false" hidden></button>
+        <button type="button" class="repo" data-view="teams" hidden></button>
+        <button type="button" class="repo" data-view="server" hidden></button>
       </nav>
       <div class="search">
         <label for="search" class="sr">Search tickets</label>
         <input id="search" type="search" placeholder="Search tickets" autocomplete="off">
         <kbd aria-hidden="true">/</kbd>
       </div>
+      <select id="repo-menu" class="menu repo-menu" aria-label="Repository"></select>
       <button type="button" id="mine" class="toggle" aria-pressed="false"></button>
       <p class="group-title" id="repos-title">Repositories</p>
       <div id="repos" class="repos" role="group" aria-labelledby="repos-title"></div>
       <div class="footer">
-        <span class="me"><span id="avatar" class="avatar" aria-hidden="true"></span><span id="who"></span></span>
+        <span class="me"><span id="avatar" class="avatar" aria-hidden="true"></span><span id="who" dir="auto"></span></span>
         <button type="button" id="theme" class="icon-button"></button>
         <button type="button" id="out" class="icon-button" title="Sign out" aria-label="Sign out"></button>
       </div>
@@ -68,6 +72,7 @@
         <div id="tiles" class="tiles"></div>
         <div class="toolbar">
           <div id="people-filter" class="faces" role="group" aria-label="Show one person’s work"></div>
+          <select id="people-menu" class="menu" aria-label="Show one person’s work" hidden></select>
           <div class="tabs" role="group" aria-label="Layout">
             <button type="button" data-layout="board" aria-pressed="true">Board</button>
             <button type="button" data-layout="list" aria-pressed="false">List</button>
@@ -99,6 +104,7 @@
       </section>
 
       <section id="view-account" class="stack" hidden>
+        <p id="app-done" class="panel" role="status" hidden></p>
         <section id="app-ask" class="panel" hidden>
           <h2>Let the AgentDeck app approve for you?</h2>
           <p>Allow only if you just pressed “Allow approvals” in AgentDeck and it shows this code:</p>
@@ -112,7 +118,7 @@
           <div id="help-chips" class="chips"></div>
           <div class="row"><input id="help-add" autocomplete="off" maxlength="40" placeholder="Type one, e.g. figma, and press Enter"><button type="button" id="help-add-button">Add</button></div>
           <p class="muted">With none listed or offered, nobody can ask you. Changes save as you make them.</p>
-          <div id="help-reported" aria-label="Reported by your agent"></div>
+          <div id="help-reported" role="group" aria-label="Reported by your agent"></div>
           <fieldset class="choice"><legend class="muted">Who can ask you</legend>
             <label><input type="radio" name="help-who" id="help-everyone" value="everyone" checked><span>Everyone in this team</span></label>
             <label><input type="radio" name="help-who" id="help-some" value="some"><span>Only people I choose</span></label>
@@ -122,15 +128,15 @@
           <label class="setting check"><input id="help-prompts" type="checkbox"><span>Ask me to approve inside my assistant’s app<small class="muted">Anything that can read that app’s sign-in could answer for me.</small></span></label>
           <div class="save"><span id="help-saved" class="muted" role="status"></span></div>
         </form>
- <section id="notify-panel" class="panel">
+        <section id="notify-panel" class="panel">
           <h2>Notifications in Claude Code</h2>
           <p class="muted">A small hook on your computer checks the server every 20 seconds and wakes an open session when a teammate needs you. It needs Node.</p>
           <p id="notify-state" class="muted"></p>
           <div id="notify-new" hidden>
             <p class="muted">Run this, then paste the token when it asks:</p>
-            <div class="copy tall"><code id="notify-command"></code><button type="button" data-copy="notify-command">Copy</button></div>
+            <div class="copy tall"><code id="notify-command"></code><button type="button" data-copy="notify-command" aria-label="Copy the command">Copy</button></div>
             <p class="muted">The token, shown once:</p>
-            <div class="copy"><code id="notify-token"></code><button type="button" data-copy="notify-token">Copy</button></div>
+            <div class="copy"><code id="notify-token"></code><button type="button" data-copy="notify-token" aria-label="Copy the token">Copy</button></div>
           </div>
           <div class="save"><button type="button" id="notify-on">Get a token</button><button type="button" id="notify-off" hidden>Turn off</button></div>
         </section>
@@ -140,7 +146,7 @@
         </section>
         <section id="passkeys-panel" class="panel" hidden>
           <h2>Passkeys</h2>
-          <p class="muted">Sign in to this page with Touch ID, your phone or a security key, with no invite code.</p>
+          <p id="passkeys-note" class="muted">Sign in to this page with Touch ID, your phone or a security key, with no invite code.</p>
           <div id="passkeys"></div>
           <div class="save"><button type="button" id="add-passkey">Add a passkey</button><span id="passkey-added" class="muted" role="status"></span></div>
         </section>
@@ -189,8 +195,8 @@
         <ol class="steps">
         <li>Open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">claude.ai → Connectors</a> and choose <b>Add → Add custom connector</b>.</li>
         <li>Paste this address and press <b>Continue</b>, then <b>Add</b>.
-          <div class="copy"><code id="url"></code><button type="button" data-copy="url">Copy</button></div></li>
-        <li>A page from this server opens. Paste your invite code there and press <b>Connect</b>.</li>
+          <div class="copy"><code id="url"></code><button type="button" data-copy="url" aria-label="Copy the address">Copy</button></div></li>
+        <li>A page from this server opens. Paste an invite code there, or use a passkey, and press <b>Connect</b>. A code works once, and signing in here used yours: ask your admin for a new one, or add a passkey in My account.</li>
       </ol>
       <p class="muted">On Claude Team or Enterprise, an owner adds the connector once, then each person presses <b>Connect</b>.</p>
       <p id="warn" class="error" hidden></p>
@@ -198,11 +204,11 @@
       <section class="panel">
         <h2>Or let Claude walk you through it</h2>
         <p class="muted">Paste this into a Claude chat.</p>
-        <div class="copy tall"><code id="prompt"></code><button type="button" data-copy="prompt">Copy</button></div>
+        <div class="copy tall"><code id="prompt"></code><button type="button" data-copy="prompt" aria-label="Copy the message for Claude">Copy</button></div>
       </section>
       <section class="panel">
         <h2>Claude Code</h2>
-        <div class="copy"><code id="cli"></code><button type="button" data-copy="cli">Copy</button></div>
+        <div class="copy"><code id="cli"></code><button type="button" data-copy="cli" aria-label="Copy the command">Copy</button></div>
         <p class="muted">Then type <code>/mcp</code> in Claude Code and choose <b>Authenticate</b>.</p>
       </section>
       </section>
@@ -252,6 +258,8 @@
       </section>
     </main>
   </div>
+
+  <p id="announce" class="sr" role="status"></p>
 
   <dialog id="sheet" class="sheet" aria-labelledby="sheet-title">
     <header>

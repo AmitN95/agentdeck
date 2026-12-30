@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Learning, Session } from '../../shared/types'
+import { withFileLock } from './credentials'
 import { Team } from './index'
 import { encodeInvite } from './invite'
 
@@ -209,7 +210,7 @@ describe('a team server that goes offline', () => {
 describe('credentials and set-up', () => {
   it('refuses a wrong token and keeps the working set-up', async () => {
     const t = member()
-    await expect(t.setConfig({ backend: 'selfhosted', user: 'x', url, token: 'bad-token' })).rejects.toThrow(/401|rejected/)
+    await expect(t.setConfig({ backend: 'selfhosted', user: 'x', url, token: 'bad-token' })).rejects.toThrow('did not accept this token')
     expect(t.config.token).toBe('good-token')
   })
 
@@ -217,7 +218,7 @@ describe('credentials and set-up', () => {
     const t = member()
     rejectAll = true
     await t.addLearning({ repo: REPO, text: 'x', session: 's', agent: 'claude' })
-    expect(t.status().error).toMatch(/token was rejected/)
+    expect(t.status().error).toMatch(/did not accept this token/)
   })
 
   it('requires a URL and a token for a server', () => {
@@ -248,7 +249,7 @@ describe('credentials and set-up', () => {
 
     it('does not change anything for a code with a wrong token, a dead server or garbage', async () => {
       const t = new Team(dirs())
-      await expect(t.join(inv('nope'), 'Dana')).rejects.toThrow(/rejected|401/)
+      await expect(t.join(inv('nope'), 'Dana')).rejects.toThrow('did not accept this token')
       await expect(t.join(inv('good-token', 'http://127.0.0.1:1'), 'Dana')).rejects.toThrow(/Cannot reach/)
       await expect(t.join('adk1_', 'Dana')).rejects.toThrow(/damaged/)
       await expect(t.join('', 'Dana')).rejects.toThrow(/not an AgentDeck invite/)
@@ -303,3 +304,133 @@ describe('Team.render', () => {
     expect(out).toContain('lesson 4999')
   })
 })
+
+describe('what is kept when things go wrong', () => {
+  it('stays signed in after it learned the team’s name', async () => {
+    const real = globalThis.fetch
+    const home = dirs()
+    const pairs: string[] = []
+    const team = 'https://team.test'
+    vi.stubGlobal('fetch', async (at: string, init: RequestInit) => {
+      if (new URL(String(at)).origin !== team) return real(at, init)
+      if (at.endsWith('/v1/session/refresh')) {
+        const used = (JSON.parse(String(init.body)) as { refreshToken: string }).refreshToken
+        if (pairs.includes(used)) return Response.json({ error: 'this sign-in has ended' }, { status: 401 })
+        pairs.push(used)
+        return Response.json({ token: `at${pairs.length + 1}`, refreshToken: `rt${pairs.length + 1}`, expiresIn: 1 })
+      }
+      return Response.json({ ok: true, role: 'member', owner: false, name: 'Dana', team: 'Acme' })
+    })
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url: team, token: 'at1', refreshToken: 'rt1', expiresAt: 0 }))
+    const t = new Team(home)
+    await t.learnName()
+    expect(t.name).toBe('Acme')
+    await t.info()
+    await t.info()
+    const saved = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))
+    expect(saved).toMatchObject({ team: 'Acme', refreshToken: `rt${pairs.length + 1}` })
+    expect(existsSync(join(home, 'config.json.bak'))).toBe(false)
+    // The next start uses what is saved.
+    expect(await new Team(home).info()).toMatchObject({ team: 'Acme' })
+    vi.unstubAllGlobals()
+  })
+
+  it('reads lessons with a cut-off copy, and keeps projects with similar names apart', async () => {
+    const t = member()
+    const other = 'github.com/acme-app/x'
+    const same = 'github.com/acme/app-x'
+    lessons = [lessonOf('a', other, 'about other'), lessonOf('b', same, 'about same')]
+    expect(await t.learnings(other)).toHaveLength(1)
+    expect(await t.learnings(same)).toHaveLength(1)
+    up = false
+    expect((await t.learnings(other)).map((l) => l.id)).toEqual(['a'])
+    const cache = join(t.dir, 'team', 'cache')
+    for (const f of readdirSync(cache)) writeFileSync(join(cache, f), '[{"id":')
+    expect(await t.learnings(other)).toEqual([])
+    // A copy an older version kept under the shared name.
+    for (const f of readdirSync(cache)) rmSync(join(cache, f))
+    writeFileSync(join(cache, 'github-com-acme-app-x.json'), JSON.stringify(lessons))
+    expect((await t.learnings(same)).map((l) => l.id)).toEqual(['b'])
+    up = true
+    await t.learnings(same)
+    expect(readdirSync(cache)).toHaveLength(1)
+  })
+
+  it('keeps projects whose names share no letter with a file name apart on this computer too', async () => {
+    const t = new Team(dirs())
+    await t.addLearning({ repo: 'local/מונה', text: 'one', session: 's', agent: 'claude' } as never)
+    expect(await t.learnings('local/שעון')).toEqual([])
+    expect(await t.learnings('local/מונה')).toHaveLength(1)
+    expect(await t.decisions('local/שעון')).toEqual([])
+    expect((await t.decisions('all')).length).toBeGreaterThan(0)
+  })
+
+  it('loses no lesson when two processes queue at the same time', async () => {
+    const a = member()
+    const b = new Team(a.dir)
+    up = false
+    const save = (t: Team, n: number) => t.addLearning({ repo: REPO, text: `lesson ${n}`, session: 's', agent: 'claude' } as never)
+    await Promise.all(Array.from({ length: 20 }, (_, n) => save(n % 2 ? a : b, n)))
+    expect(a.queuedIds().size).toBe(20)
+    // Another process has the file: this one waits, then adds to what it finds.
+    const file = join(a.dir, 'team', 'outbox.json')
+    let late: Promise<unknown> = Promise.resolve()
+    await withFileLock(`${file}.lock`, async () => {
+      const before = JSON.parse(readFileSync(file, 'utf8')) as Learning[]
+      late = save(b, 99)
+      await new Promise((r) => setTimeout(r, 300))
+      writeFileSync(file, JSON.stringify([...before, lessonOf('other-process', REPO, 'theirs')]))
+    })
+    await late
+    expect(a.queuedIds().size).toBe(22)
+    expect(existsSync(`${file}.lock`)).toBe(false)
+  })
+
+  it('sends what is waiting once, however often it is asked to', async () => {
+    const t = member()
+    up = false
+    await t.addLearning({ repo: REPO, text: 'later', session: 's', agent: 'claude' } as never)
+    up = true
+    hits = 0
+    await t.flush()
+    const once = hits
+    up = false
+    await t.addLearning({ repo: REPO, text: 'later still', session: 's', agent: 'claude' } as never)
+    up = true
+    hits = 0
+    expect(await Promise.all([t.flush(), t.flush(), t.flush()])).toEqual([0, 0, 0])
+    expect(hits).toBeLessThanOrEqual(once)
+  })
+
+  it('stays offline until the server answers: with nothing to publish nothing was learned', async () => {
+    const t = member()
+    up = false
+    await t.presence('all')
+    expect(t.status().ok).toBe(false)
+    await t.publish([])
+    await t.publishChats([])
+    expect(t.status().ok).toBe(false)
+    up = true
+    await t.presence('all')
+    expect(t.status().ok).toBe(true)
+  })
+
+  it('remembers who was working when it cannot ask', async () => {
+    const t = member()
+    presence = [{ id: 'p', repo: REPO, user: 'Lee', machine: 'other', title: 'x', updatedAt: new Date().toISOString() }]
+    expect(await t.presence('all')).toHaveLength(1)
+    up = false
+    expect(await t.presence('all')).toHaveLength(1)
+    expect(t.presenceKnown).toBe(false)
+    expect(await t.presence(['github.com/else/where'])).toEqual([])
+  })
+
+  it('says when the history could not be read, but not to a server that has none', async () => {
+    const t = member()
+    expect(await t.history('all')).toEqual({ decisions: [] })
+    up = false
+    expect((await t.history('all')).error).toContain('Cannot reach')
+  })
+})
+
+const lessonOf = (id: string, repo: string, text: string) => ({ id, repo, text, author: 'Lee', session: 's', agent: 'claude', createdAt: '2026-12-20T10:00:00.000Z' }) as Learning

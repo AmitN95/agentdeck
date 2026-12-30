@@ -1,5 +1,6 @@
 import { closeSync, openSync, rmSync, statSync } from 'node:fs'
 import type { TeamConfig } from '../../shared/types'
+import { hostIn, unreachable } from './backend'
 
 /**
  * The team server signs you in with an access token that lasts an hour and a refresh token that changes on every use.
@@ -94,7 +95,7 @@ export class Credentials {
         redirect: 'error',
         signal: AbortSignal.timeout(8000)
       }).catch((e: Error) => {
-        throw new Error(`Cannot reach ${new URL(base).host}: ${e.message}`)
+        throw unreachable(base, e)
       })
     const invite = c.token!.startsWith('inv_')
     const res = invite
@@ -106,7 +107,8 @@ export class Credentials {
       // A server from before rotating sign-ins, or one whose members are managed by its host: the token stays as it is.
       if (!invite && !c.refreshToken && [400, 401, 403, 404].includes(res.status)) return void (this.old = true)
       const said = ((await res.json().catch(() => ({}))) as { error?: string }).error
-      throw new Error(`${new URL(base).host} answered ${res.status}: ${said ?? 'sign-in failed'}`)
+      if (!said && res.status === 401) throw new Error(`${hostIn(base)} did not accept this ${invite ? 'invite code' : 'sign-in'}.`)
+      throw new Error(`${hostIn(base)} answered ${res.status}: ${said ?? 'sign-in failed'}`)
     }
     const pair = (await res.json()) as Partial<Pair>
     if (!pair.token || !pair.refreshToken) return void (this.old = true)

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { EnvironmentCheck } from '../../shared/types'
+import { cleanError } from './errors'
 
 const AGENT_CHECKS = ['claude', 'codex', 'gemini']
 
@@ -7,8 +8,16 @@ const AGENT_CHECKS = ['claude', 'codex', 'gemini']
 export function SetupCheck() {
   const [checks, setChecks] = useState<EnvironmentCheck[] | null>(null)
   const [copied, setCopied] = useState('')
-  const load = () => (setChecks(null), setCopied(''), void window.api.environment().then(setChecks))
+  const [error, setError] = useState('')
+  const load = () => (setChecks(null), setCopied(''), setError(''), void window.api.environment().then(setChecks, (e) => setError(cleanError(e))))
   useEffect(load, [])
+  if (error)
+    return (
+      <div className="setup-check">
+        <p className="error" role="alert">Your tools could not be checked: {error}</p>
+        <button onClick={load}>Check again</button>
+      </div>
+    )
   if (!checks) return <p className="muted">Checking your tools…</p>
   const agents = checks.filter((c) => AGENT_CHECKS.includes(c.id))
   const agentReady = agents.some((c) => c.ok)

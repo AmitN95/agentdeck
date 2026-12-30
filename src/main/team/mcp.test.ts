@@ -128,3 +128,23 @@ describe('save_lesson', () => {
     expect(await callTool(broken, ctx, 'team_lessons', {})).toMatchObject({ isError: true })
   })
 })
+
+it('a request that breaks is answered with an error, and the next one still works', async () => {
+  let broken = true
+  const team = { hasHelp: async () => { if (broken) throw new Error('disk gone'); return false } } as unknown as Team
+  const input = new PassThrough()
+  const out: string[] = []
+  const done = serve(team, ctx, input, (s) => { out.push(s); broken = false })
+  input.end('{"jsonrpc":"2.0","id":7,"method":"tools/list"}\n{"jsonrpc":"2.0","id":8,"method":"tools/list"}\n')
+  await done
+  const [first, second] = out.map((l) => JSON.parse(l))
+  expect(first).toEqual({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'disk gone' } })
+  expect(second).toMatchObject({ id: 8, result: { tools: TOOLS } })
+})
+
+it('an agent still starts when the lessons cannot be read', async () => {
+  const team = { learnings: async () => { throw new Error('unreadable') }, hasHelp: async () => false } as unknown as Team
+  const r = (await handle(team, { ...ctx, agent: 'codex' }, { id: 1, method: 'initialize' })) as { result: { instructions: string } }
+  expect(r.result.instructions).toContain('save_lesson')
+  expect(r.result.instructions).not.toContain('unreadable')
+})

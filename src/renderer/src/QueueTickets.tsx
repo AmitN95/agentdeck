@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { AGENTS, type AgentId, type Project, type Settings, type Ticket } from '../../shared/types'
 import { ModelPicker } from './ModelPicker'
+import { cleanError as short } from './errors'
 import { ProjectPicker } from './ProjectPicker'
 import { rememberTicketRepo, repoForTicket } from './tickets'
 
 const AGENT_IDS = (Object.keys(AGENTS) as AgentId[]).filter((a) => a !== 'shell')
-const short = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** The ticked tickets, queued as one session each: a project for each, one agent for all, one after another or side by side. */
 export function QueueTickets({ tickets, onRemove, onReorder, onQueued, onCancel }: {
@@ -76,7 +76,7 @@ export function QueueTickets({ tickets, onRemove, onReorder, onQueued, onCancel 
   }
 
   return (
-    <form className="queue-tickets" aria-label="Queue tickets" onSubmit={(e) => (e.preventDefault(), void submit())}>
+    <form className="queue-tickets" aria-label="Queue tickets" onSubmit={(e) => (e.preventDefault(), e.stopPropagation(), void submit())}>
       <h3>Queue {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}</h3>
       {tickets.length > 1 && (
         <fieldset className="queue-how">
@@ -104,7 +104,7 @@ export function QueueTickets({ tickets, onRemove, onReorder, onQueued, onCancel 
         {tickets.map((i, n) => (
           <li key={i.id} className={one ? 'ordered' : ''}>
             <span className="mono">{i.identifier}</span>
-            <span className="ticket-title">{i.title}</span>
+            <span className="ticket-title" dir="auto">{i.title}</span>
             {one ? (
               <button type="button" className="icon-button" aria-label={`Move ${i.identifier} up`} disabled={n === 0} onClick={() => swap(n)}>↑</button>
             ) : (

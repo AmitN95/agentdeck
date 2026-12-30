@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { CloneBox } from './CloneBox'
+import { cleanError } from './errors'
 import type { Project } from '../../shared/types'
 
 /**
@@ -24,6 +25,10 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
   const [isPrivate, setPrivate] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Read when a clone ends: it is chosen only if you have not chosen another project since.
+  const now = useRef(value)
+  now.current = value
+  const before = useRef(value)
   const current = projects.find((p) => p.path === value)
   const paths = [...new Set([value, ...recent, ...projects.map((p) => p.path)].filter(Boolean))]
 
@@ -34,8 +39,7 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
       await work()
       onProjects()
     } catch (e) {
-      // Electron prefixes errors from the main process; only the reason matters here.
-      setError((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+      setError(cleanError(e))
     } finally {
       setBusy(false)
     }
@@ -68,9 +72,9 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
         {/* With no projects yet there is nothing to pick from: choosing a folder is the way in. */}
         <button type="button" id={paths.length ? undefined : id} className={paths.length ? undefined : 'primary'} disabled={busy} title="Any git repository on this computer" onClick={() => void browse()}>{paths.length ? 'Browse…' : 'Choose a folder…'}</button>
         <button type="button" aria-expanded={mode === 'new'} onClick={() => setMode(mode === 'new' ? '' : 'new')}>New…</button>
-        <button type="button" aria-expanded={mode === 'clone'} title="A repository from GitHub" onClick={() => setMode(mode === 'clone' ? '' : 'clone')}>Clone…</button>
+        <button type="button" aria-expanded={mode === 'clone'} title="A repository from GitHub" onClick={() => ((before.current = value), setMode(mode === 'clone' ? '' : 'clone'))}>Clone…</button>
       </div>
-      {mode === 'clone' && <CloneBox onCloned={(path) => (onChange(path), setMode(''), onProjects())} />}
+      {mode === 'clone' && <CloneBox onCloned={(path) => (now.current === before.current && onChange(path), setMode(''), onProjects())} />}
       {current && !current.published && mode !== 'new' && mode !== 'clone' && (
         <div className="muted small">
           This project is only on this computer.{' '}
@@ -87,7 +91,7 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
             spellCheck={false}
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') (e.preventDefault(), name.trim() && void create())
+              if (e.key === 'Enter') (e.preventDefault(), name.trim() && !busy && void create())
               // Closes this row only, not the dialog around it and everything typed there.
               if (e.key === 'Escape') (e.stopPropagation(), setMode(''))
             }}
@@ -105,7 +109,9 @@ export function ProjectPicker({ id, value, projects, recent = [], teamId, onChan
           </div>
           <div className="muted small">Or, for Bitbucket, GitLab and others: create an empty repository there and paste its address.</div>
           <div className="row field-row">
-            <input aria-label="Remote address" placeholder="git@bitbucket.org:you/my-app.git" value={url} spellCheck={false} onChange={(e) => setUrl(e.target.value)} />
+            <input aria-label="Remote address" placeholder="git@bitbucket.org:you/my-app.git" value={url} spellCheck={false} onChange={(e) => setUrl(e.target.value)}
+              // Enter pushes; it does not send the form this sits in.
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), url.trim() && !busy && void publish({ kind: 'url', url }))} />
             <button type="button" disabled={!url.trim() || busy} onClick={() => void publish({ kind: 'url', url })}>Push there</button>
           </div>
         </div>

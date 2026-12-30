@@ -203,5 +203,5 @@ export function cleanDetails(d: LessonDetails): LessonDetails {
 }
 
 /** The details of a lesson that has some, and nothing else of it. */
-export const detailsOf = ({ title, source, commit, checkedOn, repos, topics }: Learning): LessonDetails =>
+export const detailsOf = ({ title, source, commit, checkedOn, repos, topics }: LessonDetails): LessonDetails =>
   Object.fromEntries(Object.entries({ title, source, commit, checkedOn, repos, topics }).filter(([, v]) => v !== undefined)) as LessonDetails

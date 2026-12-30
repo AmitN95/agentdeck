@@ -31,7 +31,8 @@ export function lifetimes(env = {}) {
   }
 }
 
-export function sessionStore({ pool, HttpError, life, adminHashes = () => [], now = Date.now }) {
+/** ssoDays: how long somebody who comes in by single sign-on stays signed in, whatever let them in this time. */
+export function sessionStore({ pool, HttpError, life, adminHashes = () => [], ssoDays, now = Date.now }) {
   const at = (ms) => new Date(ms).toISOString()
   const refused = () => new HttpError(401, 'this sign-in has ended: ask for a new invite code, or sign in again')
 
@@ -49,7 +50,8 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     const t = now()
     // Ended ones are kept a day, so a single sign-on ID token cannot be replayed once its sign-in is gone.
     await pool.query('delete from sessions where ends_at < $1', [at(t - DAY)])
-    const ends = t + maxMs
+    const bySignOn = ssoDays && memberId && (await pool.query('select 1 as x from sso_members where member_id = $1', [memberId])).rows.length
+    const ends = t + (bySignOn ? Math.min(maxMs, ssoDays * DAY) : maxMs)
     await pool.query(
       'insert into sessions (id, member_id, admin_hash, access_hash, access_expires_at, refresh_hash, expires_at, ends_at, id_token_hash) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [id, memberId, adminHash, sha256(out.token), at(t + ACCESS_SECONDS * 1000), sha256(out.refreshToken), at(Math.min(ends, t + life.idleDays * DAY)), at(ends), idTokenHash]
@@ -101,6 +103,15 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     return { token, expiresAt }
   }
 
+  /**
+   * Whose invite code this is; it works once. One that ran out stays: it is what says that this person never joined, and so
+   * that any admin may make them another.
+   */
+  async function spend(token) {
+    const { rows } = await pool.query('delete from invites where token_hash = $1 and expires_at > $2 returning member_id', [sha256(token), at(now())])
+    return rows[0]
+  }
+
   /** Spends a one-time code, or recognizes the server's own token: whose it is. Ends nothing of theirs. */
   async function use(given) {
     const no = new HttpError(401, 'this invite code was already used or has expired: ask for a new one')
@@ -115,9 +126,8 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     if (!token) throw no
     if (adminHashes().includes(sha256(token))) return { adminHash: sha256(token) }
     if (!token.startsWith(INVITE_PREFIX)) throw no
-    const { rows } = await pool.query('delete from invites where token_hash = $1 returning member_id, expires_at', [sha256(token)])
-    const found = rows[0]
-    if (!found || new Date(found.expires_at).getTime() <= now()) throw no
+    const found = await spend(token)
+    if (!found) throw no
     const member = await pool.query('select name, role from members where id = $1 and revoked_at is null', [found.member_id])
     if (!member.rows.length) throw no
     // A new code is also how somebody starts again after a key or a browser that was not theirs: browser sign-ins end,
@@ -125,6 +135,7 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
     const keys = await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
     await pool.query('delete from help_notify where member = $1', [String(found.member_id)])
     await pool.query('delete from help_approvers where member = $1', [String(found.member_id)])
+    await pool.query('delete from oauth_codes where member_id = $1', [found.member_id])
     await endScoped(found.member_id, keys.rowCount ? '' : ` and scope = 'web'`)
     return { memberId: found.member_id, ...member.rows[0] }
   }
@@ -138,15 +149,16 @@ export function sessionStore({ pool, HttpError, life, adminHashes = () => [], no
   async function redeem(token) {
     const no = new HttpError(401, 'this invite code was already used or has expired: ask for a new one')
     if (typeof token !== 'string' || token.length > 200 || !token.startsWith(INVITE_PREFIX)) throw no
-    const { rows } = await pool.query('delete from invites where token_hash = $1 returning member_id, expires_at', [sha256(token)])
-    const found = rows[0]
-    if (!found || new Date(found.expires_at).getTime() <= now()) throw no
+    const found = await spend(token)
+    if (!found) throw no
     const member = await pool.query('select name from members where id = $1 and revoked_at is null', [found.member_id])
     if (!member.rows.length) throw no
     // Ended rather than deleted: a single sign-on ID token stays used.
     await pool.query('update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where member_id = $1', [found.member_id, at(now())])
     await pool.query('delete from agent_tokens where member_id = $1', [found.member_id])
     await pool.query('delete from board_keys where member_id = $1', [found.member_id])
+    // An assistant’s code of the last minute would become a sign-in after all this.
+    await pool.query('delete from oauth_codes where member_id = $1', [found.member_id])
     // A new code is how somebody who lost a device starts again, so what the device held goes too.
     await pool.query('delete from passkeys where member = $1', [String(found.member_id)])
     await pool.query('delete from help_notify where member = $1', [String(found.member_id)])

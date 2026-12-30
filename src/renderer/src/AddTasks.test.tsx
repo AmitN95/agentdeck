@@ -16,10 +16,15 @@ const open = () => {
 }
 
 describe('Add tasks', () => {
-  it('cancels without queuing or changing anything', async () => {
+  it('cancels without queuing or changing anything, and asks first when something was typed', async () => {
     const { api, onClose } = open()
     await userEvent.type(screen.getByLabelText(/^Tasks/), 'Fix it')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect((screen.getByLabelText(/^Tasks/) as HTMLTextAreaElement).value).toBe('Fix it')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onClose).toHaveBeenCalled()
     expect(api.queueAdd).not.toHaveBeenCalled()
     expect(api.setSettings).not.toHaveBeenCalled()
@@ -61,5 +66,12 @@ describe('Add tasks keeps what you typed', () => {
     await userEvent.type(screen.getByLabelText('New project name'), 'x{Escape}')
     expect(screen.queryByLabelText('New project name')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('says which agents are not installed', async () => {
+    stubApi({ agents: vi.fn(() => Promise.resolve({ claude: '/c', codex: null })) })
+    render(<AddTasks projects={projects} teams={[]} settings={DEFAULT_SETTINGS} onProjects={() => {}} onClose={vi.fn()} onDone={vi.fn()} />)
+    expect(await screen.findByRole('option', { name: 'Codex (not installed)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Claude Code' })).toBeTruthy()
   })
 })

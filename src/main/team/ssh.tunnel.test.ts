@@ -1,7 +1,8 @@
+import type { ChildProcess } from 'node:child_process'
 import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SshTunnel } from './ssh'
 
 // A stand-in for ssh: something answers on the forwarded port, and ssh either says its session started or gives up.
@@ -30,5 +31,28 @@ require('node:net').createServer((c) => c.end()).listen(port, '127.0.0.1', () =>
     const tunnel = new SshTunnel({ host: 'studio' })
     await expect(tunnel.url()).resolves.toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
     tunnel.close()
+  })
+
+  it('opens again after ssh was ended from outside', async () => {
+    fakeSsh(`console.error('debug1: Entering interactive session.')`)
+    const tunnel = new SshTunnel({ host: 'studio' })
+    const first = await tunnel.url()
+    const { proc } = tunnel as unknown as { proc: ChildProcess }
+    proc.kill('SIGKILL')
+    await vi.waitFor(() => expect(proc.signalCode).toBe('SIGKILL'))
+    expect(await tunnel.url()).not.toBe(first)
+    tunnel.close()
+  })
+
+  it('leaves no ssh behind when it is closed while opening', async () => {
+    fakeSsh('')
+    const tunnel = new SshTunnel({ host: 'studio' })
+    const opening = tunnel.url().catch((e: Error) => e.message)
+    const held = tunnel as unknown as { opening?: ChildProcess }
+    await vi.waitFor(() => expect(held.opening).toBeTruthy())
+    const p = held.opening!
+    tunnel.close()
+    await vi.waitFor(() => expect(p.signalCode).toBe('SIGTERM'))
+    expect(typeof (await opening)).toBe('string')
   })
 })

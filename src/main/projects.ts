@@ -49,7 +49,7 @@ export class Projects {
   /** A folder chosen in the file dialog: must be inside a git repository. */
   async pick(path: string): Promise<string> {
     const root = await repoRoot(path).catch(() => {
-      throw new Error(`${basename(path)} is not a git repository. Use "New project" to create one.`)
+      throw new Error(`${basename(path)} is not a git repository. Use "New…" to create one.`)
     })
     this.remember(root)
     return root

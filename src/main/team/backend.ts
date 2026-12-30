@@ -22,8 +22,8 @@ export interface TeamBackend {
    * suggestions) and says so; nothing is stored then.
    */
   addLearning(learning: Learning, replace?: boolean): Promise<AddResult | void>
-  /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. */
-  decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void>
+  /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. `read` and `readDetails`: the text and details the person approved, for a server to compare. */
+  decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<{ waiting?: boolean } | void>
   /** Erases a lesson's or a history entry's words for good (a team server's admin). */
   erase?(kind: 'lesson' | 'history', id: string): Promise<void>
   /** The decision history: append-only, per project or 'all'. since: only entries at or after this time. */
@@ -58,6 +58,8 @@ export interface Claim {
 
 export interface AddResult {
   skipped?: 'rejected' | 'duplicate' | 'limit'
+  /** Stored, but no session reads it until somebody else approves it (the team asks for a second person). */
+  waiting?: boolean
 }
 
 /** Presence older than this is treated as gone (the app crashed or the laptop slept). */
@@ -104,11 +106,33 @@ export const notYourRepo = (e: unknown) => forbidden(e, /you have no access to /
 /** The team takes nothing about this repository from this person: its admin's list, or the person's groups. */
 export const closedRepo = (e: unknown) => notYourRepo(e) || forbidden(e, /accepts only the repositories/)
 
+/** The host in an address, or a plain word on an address that is none. */
+export function hostIn(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    throw new Error('That is not a web address.')
+  }
+}
+
+/** Why nothing answered, for a person to act on. */
+export function unreachable(url: string, e: Error): Error {
+  const cause = (e.cause ?? {}) as { message?: string; code?: string }
+  const why = /redirect/i.test(cause.message ?? '')
+    ? 'It redirects to another address, which AgentDeck does not follow. Use the server’s final address.'
+    : /CERT|SSL|TLS|SELF_SIGNED/.test(cause.code ?? '')
+      ? `Its certificate is not accepted (${cause.code}).`
+      : e.name === 'TimeoutError'
+        ? 'It did not answer in time.'
+        : 'Check the address and that the server is running.'
+  return new Error(`Cannot reach ${hostIn(url)}. ${why}`)
+}
+
 export async function http<T>(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<T> {
+  const host = hostIn(url)
   // No redirects: the request carries the team's key and what you save, and both stay with the address you joined.
-  const res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error & { cause?: Error }) => {
-    const why = /redirect/i.test(e.cause?.message ?? '') ? 'it redirects to another address, which AgentDeck does not follow. Use the server’s final address' : e.message
-    throw new Error(`Cannot reach ${new URL(url).host}: ${why}`)
+  const res = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(init.timeoutMs ?? 8000) }).catch((e: Error) => {
+    throw unreachable(url, e)
   })
   const text = await res.text()
   if (!res.ok) {
@@ -119,8 +143,8 @@ export async function http<T>(url: string, init: RequestInit & { timeoutMs?: num
     } catch {
       /* not JSON */
     }
-    const reason = res.status === 401 || (res.status === 403 && !said) ? 'the token was rejected' : (said || text).slice(0, 300)
-    throw Object.assign(new Error(`${new URL(url).host} answered ${res.status}: ${reason}`), { status: res.status })
+    const refused = res.status === 401 || (res.status === 403 && !said)
+    throw Object.assign(new Error(refused ? `${host} did not accept this token.` : `${host} answered ${res.status}: ${(said || text).slice(0, 300)}`), { status: res.status })
   }
   return (text ? JSON.parse(text) : undefined) as T
 }

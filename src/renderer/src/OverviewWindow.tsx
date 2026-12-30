@@ -11,15 +11,15 @@ export function OverviewWindow() {
   const [settings, setSettings] = useState<Settings | null>(null)
   useAppearance(settings)
   useEffect(() => {
-    void window.api.settings().then((r) => setSettings(r.settings))
+    void window.api.settings().then((r) => setSettings(r.settings), () => {})
     return window.api.onSettings(setSettings)
   }, [])
   useEffect(() => {
-    void window.api.listSessions().then(setSessions)
+    void window.api.listSessions().then(setSessions, () => {})
     return window.api.onSessions(setSessions)
   }, [])
   useEffect(() => {
-    const load = () => (void window.api.teams().then(setTeams), void window.api.teamPresence().then(setTeammates))
+    const load = () => (void window.api.teams().then(setTeams, () => {}), void window.api.teamPresence().then(setTeammates, () => {}))
     load()
     const t = setInterval(load, 10_000)
     return () => clearInterval(t)

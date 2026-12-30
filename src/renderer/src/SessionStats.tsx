@@ -1,8 +1,9 @@
 import { useDialog } from './dialog'
+import { cleanError } from './errors'
 import { AskReview } from './AskReview'
 import { GivenLessons } from './GivenLessons'
 import { useEffect, useState } from 'react'
-import type { Session, SessionChanges, SessionMetrics } from '../../shared/types'
+import { sessionState, type Session, type SessionChanges, type SessionMetrics } from '../../shared/types'
 import { Icon, type IconName } from './Icon'
 
 /** A compact line of what a session has cost and done: time, your attention, the agent's work, its changes. */
@@ -78,12 +79,13 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
   const items: { icon: IconName; text: string; title: string; tone?: string; cls?: string }[] = [
     { icon: 'clock', text: `open ${duration(now - session.createdAt)}`, title: `Started ${new Date(session.createdAt).toLocaleString()}` },
     { icon: 'bolt', text: `agent busy ${duration(t.working)}`, title: 'Time the agent was producing output', cls: 'opt' },
-    {
-      icon: 'users',
+    // Nothing was asked of it yet (or it is a shell): it is not waiting for you.
+    ...(sessionState(session) === 'ready' ? [] : [{
+      icon: 'users' as const,
       text: t.waits ? `waited for you ${duration(t.waiting)} · ${t.waits}×` : 'never waited for you',
       title: 'Time it sat waiting for you, and how many times it stopped to ask',
       tone: t.waits ? 'warn' : undefined
-    }
+    }])
   ]
   if (metrics && (metrics.turns || tokens)) {
     items.push({
@@ -166,7 +168,7 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
                 onClick={async () => {
                   setAsking(false)
                   setHanding(true)
-                  await window.api.handoff(session.id, force).catch((e: Error) => onError?.(e.message))
+                  await window.api.handoff(session.id, force).catch((e) => onError?.(cleanError(e)))
                   setHanding(false)
                   setForce(false)
                 }}

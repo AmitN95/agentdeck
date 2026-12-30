@@ -1,8 +1,9 @@
 // @vitest-environment node
 // The notifier a member runs beside Claude Code: what it installs, and that only ids ever reach the agent.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error: the notifier is plain JavaScript
 import { address, holds, servers, install, news, only, places, release, repoKey, repoOf, uninstall } from '../../../server/web/notify.mjs'
@@ -34,6 +35,12 @@ describe('the help notifier', () => {
     uninstall(dir)
     expect(JSON.parse(readFileSync(at.settings, 'utf8'))).toEqual(own)
     expect(existsSync(at.dir)).toBe(false)
+  })
+
+  it('runs from a folder that is a link, too', () => {
+    const link = join(home(), 'web')
+    symlinkSync(resolve('server/web'), link, 'junction')
+    expect(execFileSync(process.execPath, [join(link, 'notify.mjs')], { env: { PATH: process.env.PATH, HOME: home() } }).toString()).toContain('Use: node notify.mjs install')
   })
 
   it('refuses another kind of token and an address that would send it in the clear', () => {

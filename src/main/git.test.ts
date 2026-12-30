@@ -8,6 +8,7 @@ import {
   addWorktree,
   baseRef,
   BRANCH_NAME,
+  CappedPatch,
   changeStats,
   commitAll,
   currentBranch,
@@ -19,7 +20,8 @@ import {
   normalizeRemote,
   removeWorktree,
   repoKey,
-  repoRoot
+  repoRoot,
+  tracksFile
 } from './git'
 
 describe('normalizeRemote', () => {
@@ -126,6 +128,13 @@ describe('branches and worktrees', { timeout: 30_000 }, () => {
     expect(await listBranches(repo)).toEqual(['main'])
   })
 
+  it('takes no option for a branch to start from', async () => {
+    const { root, repo } = setup()
+    const at = join(root, 'w')
+    for (const base of ['--lock', '', '-f', 'a b']) await expect(addWorktree(repo, at, 'agent/opt', base), base).rejects.toThrow('not a branch name')
+    expect(existsSync(at)).toBe(false)
+  })
+
   it('keeps the branch when asked', async () => {
     const { root, repo } = setup()
     const wt = join(root, 'wt2')
@@ -184,4 +193,69 @@ describe('branches and worktrees', { timeout: 30_000 }, () => {
 describe('branch names', () => {
   it.each(['main', 'agent/fix-1', 'release/1.2', 'feature_x'])('accepts %s', (b) => expect(BRANCH_NAME.test(b)).toBe(true))
   it.each(['-rf', 'a..b', 'a//b', 'x@{1}', 'ends/', 'ends.', 'has space', ''])('refuses %s', (b) => expect(BRANCH_NAME.test(b)).toBe(false))
+})
+
+it('removing a session whose project was deleted, or whose branch is gone, does not fail', async () => {
+  const gone = join(tmpdir(), `agentdeck-gone-${Date.now()}`)
+  await expect(removeWorktree(gone, join(gone, 'tree'), 'agent/x', true)).resolves.toBeUndefined()
+  const repo = mkdtempSync(join(tmpdir(), 'agentdeck-git-'))
+  execFileSync('git', ['init', '-q', '-b', 'main', repo])
+  await expect(removeWorktree(repo, join(repo, 'tree'), 'agent/gone', true)).resolves.toBeUndefined()
+})
+
+describe('a very large change', () => {
+  const repo = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adk-big-'))
+    const g = (...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe' }).toString()
+    g('init', '-q', '-b', 'main')
+    writeFileSync(join(dir, 'a.txt'), 'one\n')
+    g('add', '.')
+    g('commit', '-qm', 'base')
+    return { dir, g }
+  }
+
+  it('lists every file and leaves out the text of those too large, tracked or new', async () => {
+    const { dir, g } = repo()
+    writeFileSync(join(dir, 'a.txt'), 'long line\n'.repeat(200_000))
+    writeFileSync(join(dir, 'big.txt'), 'long line\n'.repeat(200_000))
+    writeFileSync(join(dir, 'é small.txt'), 'diff --git a/x b/x\nno newline')
+    const d = await diffSinceBase(dir, 'main')
+    expect(d.files.map((f) => f.path).sort()).toEqual(['a.txt', 'big.txt', 'é small.txt'])
+    expect(d.patch.length).toBeLessThan(2_000)
+    expect(d.patch.match(/Too large to show here/g)).toHaveLength(2)
+    expect(d.patch).toContain('diff --git a/big.txt b/big.txt\nToo large')
+    expect(d.patch).toContain('+diff --git a/x b/x\n+no newline\n\\ No newline at end of file')
+    // Your own index is as it was.
+    expect(g('status', '--porcelain', 'big.txt')).toBe('?? big.txt\n')
+  })
+
+  it('reads many new files in one go', async () => {
+    const { dir } = repo()
+    for (let i = 0; i < 1_500; i++) writeFileSync(join(dir, `n${i}.txt`), 'x\n')
+    const from = Date.now()
+    const d = await diffSinceBase(dir, 'main')
+    expect(d.patch.match(/^diff --git /gm)).toHaveLength(1_500)
+    // One process each took about 13 ms a file.
+    expect(Date.now() - from).toBeLessThan(10_000)
+  })
+
+  it('stops at a total, wherever the pieces are cut', () => {
+    const file = (n: number) => `diff --git a/${n} b/${n}\n@@ -0,0 +1 @@\n+${'x'.repeat(50)}\n`
+    const whole = file(1) + file(2) + file(3)
+    for (const step of [1, 7, whole.length]) {
+      const p = new CappedPatch({ file: 1_000, all: 200 })
+      for (let i = 0; i < whole.length; i += step) p.add(whole.slice(i, i + step))
+      expect(p.text(), String(step)).toBe(`${file(1)}${file(2)}diff --git a/3 b/3\nNot shown: there are too many changes to show them all. Open the folder to read it.\n`)
+    }
+  })
+})
+
+it('counts a file as kept by the repository when git cannot say', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'adk-tracks-'))
+  // Outside a repository there is nothing to commit.
+  expect(await tracksFile(dir, 'a.txt')).toBe(false)
+  execFileSync('git', ['init', '-q', dir])
+  expect(await tracksFile(dir, 'a.txt')).toBe(false)
+  writeFileSync(join(dir, '.git', 'index'), 'damaged')
+  expect(await tracksFile(dir, 'a.txt')).toBe(true)
 })

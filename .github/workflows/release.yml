@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching package.json) to build every platform, sign what the repository has certificates
-# for, attest the build provenance (Sigstore) and open a draft GitHub release with checksums. Publish the draft by hand.
+# for, attest the build provenance (Sigstore) and open a draft GitHub release with checksums. Publish the draft by hand;
+# image-latest.yml then points the server image's "latest" at it.
 # Without signing secrets the apps are built unsigned; the provenance attestation and checksums are made either way.
 #
 # Secrets (all optional):
@@ -22,14 +23,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tag:
+    name: The tag is a reviewed commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag matches package.json, and its commit is on main
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$version" ]; then echo "Tag $TAG does not match package.json $version"; exit 1; fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then echo "$TAG is not on main: merge it first"; exit 1; fi
+
   build:
+    needs: tag
     name: Build (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         # macOS: Apple Silicon, since the Intel runners stayed queued; it builds both Mac architectures (checked below).
         # With the repository variable MAC_BUILD set to "local", GitHub's Mac runner is not asked for: the Mac files are
-        # built on a Mac and added to the draft (docs/releasing.md).
+        # built on a Mac and added to the draft (docs/RELEASING.md).
         include: ${{ fromJSON(vars.MAC_BUILD == 'local' && '[{"os":"ubuntu-latest","target":"--linux"},{"os":"windows-latest","target":"--win"}]' || '[{"os":"macos-15","target":"--mac"},{"os":"ubuntu-latest","target":"--linux"},{"os":"windows-latest","target":"--win"}]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -42,14 +62,6 @@ jobs:
           node-version-file: .nvmrc
           # No cache in a release build: a poisoned cache must not reach a signed app.
           package-manager-cache: false
-      - name: The tag matches package.json
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          version="v$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$version" ]; then echo "Tag $TAG does not match package.json $version"; exit 1; fi
       - name: Install
         run: npm ci
       - name: Test
@@ -100,6 +112,8 @@ jobs:
         with:
           name: dist-${{ matrix.os }}
           if-no-files-found: error
+          # Only the draft job needs them; the release keeps the files.
+          retention-days: 5
           path: |
             dist/*.dmg
             dist/*.zip
@@ -115,6 +129,8 @@ jobs:
     # A build that never got a runner reports failure or cancelled (usually macOS). The draft is made from whatever
     # was built, as long as Linux and Windows are there (checked below); it says when macOS is missing.
     if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/') && needs.build.result != 'skipped' }}
+    # Reviewers and allowed tags for this environment are set in the repository's settings (docs/RELEASING.md).
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -129,7 +145,7 @@ jobs:
           merge-multiple: true
       - name: Linux and Windows are always there
         working-directory: dist
-        run: ls *.AppImage *.deb *.exe latest.yml latest-linux.yml
+        run: ls -- *.AppImage *.deb *.exe latest.yml latest-linux.yml
       - name: Checksums
         working-directory: dist
         run: sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
@@ -164,6 +180,7 @@ jobs:
     needs: release
     name: Team server image (GitHub Container Registry)
     if: ${{ !cancelled() && needs.release.result == 'success' }}
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -175,18 +192,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Image name and tags
+      - name: Image name
         id: img
         env:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           image="ghcr.io/${REPO,,}-server"
-          tags="$image:$TAG"
-          # A pre-release (a tag with a suffix) never becomes "latest".
-          case "$TAG" in *-*) ;; *) tags="$tags,$image:latest" ;; esac
+          # Only the version. "latest" moves when the draft is published (image-latest.yml).
           echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "tags=$image:$TAG" >> "$GITHUB_OUTPUT"
       # QEMU lets this amd64 runner build the arm64 half of the image (Apple Silicon, Raspberry Pi, ARM cloud servers).
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

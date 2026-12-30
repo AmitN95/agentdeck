@@ -4,13 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { gitBackup, isGitRepo } from './gitbackup'
-import { removeWorktree, unsaved } from './git'
+import { changeStats, removeWorktree } from './git'
+import { fingerprint, uncommitted } from './orchestrator'
+import { openPr } from './pr'
+import { atRisk } from './recovery'
+import { snapshot } from './team/gate'
 import { ingestInbox } from './knowledge/inbox'
 import { addSeen, markSuperseded } from './knowledge/note'
 import { Vault } from './knowledge/vault'
 import { readSaved } from './safe-write'
 import { LocalBackend } from './team/local'
-import type { Learning } from '../shared/types'
+import type { Learning, Session } from '../shared/types'
 
 const temp = () => mkdtempSync(join(tmpdir(), 'adk-loss-'))
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString()
@@ -125,6 +129,47 @@ describe('notes you wrote are left alone', () => {
   })
 })
 
+describe('a name that is taken', () => {
+  it('keeps both copies when a second duplicate of the same name is merged', async () => {
+    const root = temp()
+    const v = new Vault(root)
+    const base = { author: 'a', agent: 'claude', session: 's', origin: 'agent' as const }
+    const body = '**When:** pytest hangs for 30 s, then every test fails with `connection refused`.\n**Do:** `docker compose up -d db`.'
+    for (const more of ['first', 'second']) {
+      const ctx = { ...base, project: more }
+      await v.save({ title: 'Start the test database before pytest', body, tags: ['postgres'] }, ctx)
+      const copy = await v.save({ title: 'pytest hangs unless the database container runs', body: `${body}\nSee ${more}.` }, ctx)
+      await v.resolve(copy.path!, 'merge')
+    }
+    const merged = readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => /merged.*\.md$/.test(f)).sort()
+    expect(merged.map((f) => /See (\w+)\./.exec(readFileSync(join(root, f), 'utf8'))?.[1]).sort()).toEqual(['first', 'second'])
+  })
+
+  it('keeps an earlier refused inbox note', async () => {
+    const root = temp()
+    const box = join(root, 'inbox')
+    mkdirSync(box)
+    for (const c of ['a', 'b']) {
+      writeFileSync(join(box, 'note.md'), c.repeat(70_000))
+      await ingestInbox(new Vault(join(root, 'vault')), box, 'p')
+    }
+    const kept = readdirSync(box).filter((f) => f.endsWith('.rejected'))
+    expect(kept.map((f) => readFileSync(join(box, f), 'utf8')[0]).sort()).toEqual(['a', 'b'])
+  })
+})
+
+it('sees new files in a repository that is set not to show them', async () => {
+  const dir = repo(temp())
+  sh(dir, 'config', 'status.showUntrackedFiles', 'no')
+  const before = [await fingerprint(dir), snapshot(dir)?.all]
+  writeFileSync(join(dir, 'new.txt'), 'n')
+  expect(await uncommitted(dir)).toBe(true)
+  expect(await changeStats(dir, 'main')).toMatchObject({ uncommitted: true })
+  expect(snapshot(dir)?.all).not.toBe(before[1])
+  await expect(openPr({ worktree: dir, baseBranch: 'main', branch: 'main' } as Session, null)).rejects.toThrow('Commit the changes first')
+  expect(await gitBackup(dir, 'lessons\n', 'backup')).toMatchObject({ committed: true })
+})
+
 describe('archiving a session', () => {
   it('counts what would be lost', async () => {
     const main = repo(temp())
@@ -132,7 +177,7 @@ describe('archiving a session', () => {
     sh(main, 'worktree', 'add', '-q', '-b', 'agent/x', tree)
     sh(tree, 'commit', '-q', '--allow-empty', '-m', 'work')
     writeFileSync(join(tree, 'new.txt'), 'x')
-    expect(await unsaved(tree, 'main')).toEqual({ files: 1, commits: 1 })
+    expect(await atRisk({ repo: main, worktree: tree, branch: 'agent/x', baseBranch: 'main' }, true)).toMatchObject({ files: 1, commits: 1, known: true })
   })
 
   it('leaves a locked worktree where it is', async () => {

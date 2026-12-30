@@ -86,6 +86,8 @@ export function Icon({ name, size = 16, className, title }: { name: IconName; si
     >
       {title && <title>{title}</title>}
       <path d={PATHS[name]} />
+      {/* Three filled dots: as outlines they were specks at this size. */}
+      {name === 'more' && [5.5, 12, 18.5].map((x) => <circle key={x} cx={x} cy={12} r={1.9} fill="currentColor" stroke="none" />)}
       {/* The appearance icon: half filled, like the system's light/dark symbol. */}
       {name === 'appearance' && <path d="M12 3.5v17a8.5 8.5 0 0 0 0-17Z" fill="currentColor" stroke="none" />}
     </svg>

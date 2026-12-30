@@ -8,7 +8,7 @@ export function SupervisorBox({ value, tasks, onChange }: { value?: SupervisorCo
     <>
       <label className="check-row">
         <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked ? { agent: 'claude' } : undefined)} />
-        Supervising agent <span className="optional">checks each finished task, then the whole plan: about {tasks + 1} model calls of yours</span>
+        Supervising agent <span className="optional">checks each finished task, then the whole plan: about {tasks + 1} model {tasks ? 'calls' : 'call'} of yours</span>
       </label>
       {value && (
         <div className="row supervisor-pick">

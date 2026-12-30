@@ -46,7 +46,7 @@ export class SelfHostedBackend implements TeamBackend {
       return await send(token)
     } catch (e) {
       // The server refused it before its time (ended, or another computer rotated it): get a new one once.
-      if (!/answered 401/.test((e as Error).message)) throw e
+      if ((e as { status?: number }).status !== 401) throw e
       const next = await this.auth.token(base, token)
       if (next === token) throw e
       return send(next)
@@ -269,9 +269,10 @@ export class SelfHostedBackend implements TeamBackend {
     if (learning.status && !(await this.reviewReady()))
       throw new Error('this team server is too old to hold suggested lessons back; update it (re-run its setup or deploy script)')
     const r = await acceptingOllama([learning], ([l]) =>
-      this.call<{ skipped?: AddResult['skipped'] } | undefined>('/v1/learnings', 'POST', replace ? { ...l, replace: true } : l)
+      this.call<AddResult | undefined>('/v1/learnings', 'POST', replace ? { ...l, replace: true } : l)
     )
-    return r?.skipped ? { skipped: r.skipped } : undefined
+    if (r?.skipped) return { skipped: r.skipped }
+    return r?.waiting ? { waiting: true } : undefined
   }
 
   async setReviewBy(who: 'admin' | 'members'): Promise<void> {
@@ -290,10 +291,11 @@ export class SelfHostedBackend implements TeamBackend {
     return this.call('/v1/settings/limits', 'POST', change)
   }
 
-  async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void> {
+  async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<{ waiting?: boolean }> {
     // An older server would answer ok and drop them.
     if (details && !(await this.whoami()).features?.includes('lessons')) throw new Error('this team server is too old to keep lesson details; update it (re-run its setup or deploy script)')
-    await this.call('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}) })
+    const r = await this.call<{ waiting?: boolean } | undefined>('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}), ...(action === 'approve' && read !== undefined ? { read } : {}), ...(action === 'approve' && readDetails ? { readDetails } : {}) })
+    return r?.waiting ? { waiting: true } : {}
   }
 
   async erase(kind: 'lesson' | 'history', id: string): Promise<void> {

@@ -28,7 +28,8 @@ Claude Code: `claude mcp add --transport http agentdeck https://your-server/mcp`
 Type the code only on your server's page, never into a chat.
 
 **Who can connect:** only someone an admin gave a code to. The server's address alone opens nothing. A code is for one
-person, works once and runs out after an hour; the sign-in it makes rotates on every renewal and ends when the person is
+person, works once and runs out after an hour, so signing in to the web console uses it up too: ask for a new one, or add a
+[passkey](#passkeys); the sign-in it makes rotates on every renewal and ends when the person is
 removed. The admin code is the exception: it does not expire, so keep it to yourself and change `TEAM_TOKEN` if it leaks.
 Teams with single sign-on: the page above does not use it, so assistants need a code from the team's creator, and such a
 sign-in lasts no longer than `OIDC_SESSION_DAYS`.
@@ -40,7 +41,8 @@ sign-in lasts no longer than `OIDC_SESSION_DAYS`.
 - **The team console** at `https://your-server/board`: sign in with your code. It looks like AgentDeck and holds what the
   server does: the board, **Lessons** (approve what assistants suggest; it reaches nobody until then), **People** (invite,
   new codes, remove), **Tokens**, **Settings** (admins: accepted repositories, limits and token savers; the creator also
-  who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons.
+  who approves lessons and how long history is kept) and **Connect**. It works on a phone too. `/review` opens it on Lessons. If somebody changes a lesson
+  while you edit it, their text and details are shown above yours before you can approve.
 - **A new code** for someone who already joined: the creator makes it under **People**; an assistant cannot, because the
   code would sign it in as that person. Using a new code on the web page ends that person's other browser sign-ins and,
   if they had passkeys, removes them and disconnects their assistants.

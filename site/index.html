@@ -617,7 +617,7 @@ sees each other's live sessions and shares lessons; each agent works in its own 
 4. Ask if I want to work with a team:
    - Joining: I paste my adk1_… invite code into Team → Add a team → Join a team. Never print the code anywhere else.
    - Creating: ask where it should live and explain the trade-off: this computer (Docker, free), Railway (~$5/mo),
-     Google Cloud (a few $/mo), AWS (~$30/mo), or a computer of mine reached over SSH
+     Google Cloud (~$10/mo), AWS (~$60/mo), or a computer of mine reached over SSH
      (free; AgentDeck → Team → Create a team → Your remote computer does it). Otherwise run the matching script from
      the README (server/setup.sh, deploy/railway, deploy/gcp, deploy/aws). Before anything that creates paid cloud resources,
      show me what it will create and wait for my yes. The script ends by printing my admin invite code.
@@ -820,7 +820,7 @@ export const boost = 2
 <section class="features" id="plans" aria-labelledby="h-plans">
   <div class="lead">
     <h2 id="h-plans">Deal the work to the whole&nbsp;team.</h2>
-    <p>Write the tasks, pick who is in, decide who does what, press Go. Everyone's agents run on their own computers and keep each other posted through your team server.</p>
+    <p>Write the tasks, pick who is in, decide who does what, press Start the plan. Everyone's agents run on their own computers and keep each other posted through your team server.</p>
   </div>
   <div class="bento">
     <article class="tile w3">
@@ -1001,7 +1001,7 @@ export const boost = 2
       </article>
       <article class="slide">
         <h3>Host it anywhere. Or nowhere.</h3>
-        <p>No account, no telemetry. Your code stays in git; a team only shares titles, statuses and lessons.</p>
+        <p>No account, no telemetry. Your code stays in git; a team shares session titles, branch names, statuses and lessons, and what you choose to add.</p>
         <div class="demo chips"><span>This computer</span><span>Your own machine over SSH</span><span>Railway</span><span>Google Cloud</span><span>AWS</span><span>Inside your own service</span></div>
       </article>
     </div>
@@ -1167,7 +1167,7 @@ export const boost = 2
     <article class="tile">
       <h3>Updates itself</h3>
       <p>Says when a new release is out and updates when you click, or on its own if you allow it. Checksum verified, never a downgrade.</p>
-      <div class="viz"><div class="meter"><u style="--w:100%"></u></div><div class="mrow"><span>new release</span><span class="c-grn">sha256 ✓</span></div></div>
+      <div class="viz"><div class="meter"><u style="--w:100%"></u></div><div class="mrow"><span>new release</span><span class="c-grn">sha512 ✓</span></div></div>
     </article>
     <article class="tile">
       <h3>Your look</h3>
@@ -1187,7 +1187,6 @@ export const boost = 2
     <div class="fglow" aria-hidden="true"></div>
     <div class="fframe" id="fframe">
       <video id="filmV" playsinline preload="metadata" poster="film/agentdeck-launch-poster.jpg" width="1920" height="1080">
-        <source src="film/agentdeck-launch-1080p.webm" type="video/webm">
         <source src="film/agentdeck-launch-1080p.mp4" type="video/mp4">
       </video>
       <button type="button" class="fplay" id="fplay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Play the film</button>

@@ -2,12 +2,12 @@ import { useDialog } from './dialog'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ticketsOf, type Ticket, type TicketHolder, type TicketScope, type Session } from '../../shared/types'
+import { cleanError as short } from './errors'
 import { Icon, type IconName } from './Icon'
 import { Markdown } from './Markdown'
 import { QueueTickets } from './QueueTickets'
 import { arrange, NO_FILTERS, NO_PROJECT, PRIORITY, STATUSES, type TicketFilters, type TicketGroup, type TicketSort, type TicketSource } from './tickets'
 
-const short = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const SCOPES = [['mine', 'Assigned to me', 'person'], ['unassigned', 'Unassigned', 'unassigned'], ['all', 'Everyone', 'users']] as const
 const SORTS: [TicketSort, string][] = [['updated', 'Recently updated'], ['priority', 'Priority'], ['status', 'Status'], ['created', 'Newest'], ['identifier', 'Ticket number']]
 const GROUPS: [TicketGroup, string][] = [['', 'No grouping'], ['status', 'By status'], ['project', 'By project']]
@@ -35,13 +35,14 @@ const ago = (iso: string) => {
 const STATE_ICON: Record<string, IconName> = { triage: 'alert', backlog: 'list', unstarted: 'issue', started: 'play', completed: 'check', canceled: 'close' }
 
 /** Open Linear tickets and GitHub issues: filter, search, sort, read one and start a session on it. */
-export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClose, onConnect }: {
+export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClose: closed, onConnect }: {
   /** The ones you have connected (at least one). */
   sources: TicketSource[]
   sessions: Session[]
   onStart: (i: Ticket) => void
   onOpenSession: (id: string) => void
-  onClose: () => void
+  /** `queued`: tickets were queued here. */
+  onClose: (queued: boolean) => void
   /** Opens Settings where trackers are connected. */
   onConnect: () => void
 }) {
@@ -67,6 +68,8 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
   const [queueing, setQueueing] = useState(false)
   const [queued, setQueued] = useState<string[]>([])
   const [done, setDone] = useState('')
+  const queuedAny = useRef(false)
+  const onClose = () => closed(queuedAny.current)
   const asked = useRef(0)
   const list = useRef<HTMLDivElement>(null)
   const { scope, filters } = view
@@ -111,7 +114,7 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
   const sessionFor = (i: Ticket) => sessions.find((s) => ticketsOf(s).some((t) => t.identifier === i.identifier))
   const holderOf = (i: Ticket) => held.filter((h) => h.ticket === i.identifier).map((h) => h.user).join(', ')
   const claimOf = (i: Ticket) => held.find((h) => h.ticket === i.identifier && h.releaseIn)
-  const release = (i: Ticket) => void window.api.releaseTicket(claimOf(i)!.releaseIn!, i.identifier).then(() => setReload((n) => n + 1), () => {})
+  const release = (i: Ticket) => void window.api.releaseTicket(claimOf(i)!.releaseIn!, i.identifier).then(() => setReload((n) => n + 1), (e) => setError(short(e)))
 
   // A ticket that already has a session, or waits in the queue, is not queued twice.
   const taken = (i: Ticket) => !!sessionFor(i) || queued.includes(i.identifier)
@@ -132,14 +135,12 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
     if (s) onOpenSession(s.id)
     else onStart(i)
   }
-  const dialog = useDialog()
+  const dialog = useDialog(onClose)
   const keys = (e: React.KeyboardEvent) => {
-    // Kept here: it may be open above the New session dialog.
-    if (e.key === 'Escape') return void (e.stopPropagation(), onClose())
     if (e.target instanceof HTMLSelectElement || (e.target as Element).closest('.queue-tickets')) return
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) return void (e.preventDefault(), picked.length && setQueueing(true))
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return void (e.preventDefault(), move(e.key === 'ArrowDown' ? 1 : -1))
-    if (e.key === 'Enter' && e.target instanceof HTMLInputElement) return void (e.preventDefault(), current && start(current))
+    if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.target.type === 'search') return void (e.preventDefault(), current && start(current))
   }
 
   const projects = [...new Set((issues ?? []).map((i) => i.project || NO_PROJECT))].sort()
@@ -160,7 +161,7 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
     <button data-id={i.id} type="button" role="option" aria-selected={i.id === current?.id} className="ticket-row" onClick={(e) => (e.metaKey || e.ctrlKey ? toggle(i) : setSelected(i.id))} onDoubleClick={() => start(i)}>
       <span className={`ticket-state ${i.stateType}`} title={i.state} />
       <span className="mono">{shortId(i)}</span>
-      <span className="ticket-title">{i.title}</span>
+      <span className="ticket-title" dir="auto">{i.title}</span>
       {sessionFor(i) && <span className="badge">Session</span>}
       {holderOf(i) && <span className="badge held">{holderOf(i)} is on it</span>}
       {!sessionFor(i) && queued.includes(i.identifier) && <span className="badge">Queued</span>}
@@ -172,7 +173,7 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
 
   return createPortal(
     // A portal's events still reach the dialog that opened it, so none may pass.
-    <div className="modal-bg" onClick={(e) => (e.stopPropagation(), onClose())}>
+    <div className="modal-bg" onClick={(e) => (e.stopPropagation(), onClose())} onSubmit={(e) => e.stopPropagation()}>
       <div ref={dialog} className="modal ticket-browser" role="dialog" aria-modal="true" aria-label="Tickets" onClick={(e) => e.stopPropagation()} onKeyDown={keys}>
         <div className="ticket-head">
           <h2>Tickets</h2>
@@ -244,10 +245,10 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
             {queueing && picked.length ? (
               <QueueTickets
                 tickets={picked}
-                onRemove={toggle}
+                onRemove={(i) => setPicked((p) => p.filter((x) => x.id !== i.id))}
                 onReorder={setPicked}
                 onCancel={() => setQueueing(false)}
-                onQueued={(n) => (setQueueing(false), setPicked([]), setDone(`${n} queued. Follow them in the task queue.`), loadQueued())}
+                onQueued={(n) => ((queuedAny.current = true), setQueueing(false), setPicked([]), setDone(`${n} queued. Follow them in the task queue.`), loadQueued())}
               />
             ) : current ? (
               <>

@@ -1,111 +1,184 @@
 # Changelog
 
+## Unreleased
+
+- **CI security testing:** OWASP ZAP runs against a throwaway team server (passive on pull requests that touch the server,
+  with attacks every week), Semgrep reads the JavaScript and TypeScript, and a HIGH or CRITICAL Terraform or Dockerfile
+  misconfiguration now fails the build. CONTRIBUTING.md says how to run them.
+
 ## 0.18.0
 
-- **Security:** fixes weaknesses in 0.17.2 and earlier. Update the app, and re-run your team server's setup or deploy script.
-- **Team help, who is around:** sessions AgentDeck starts now report what their agent can do (names only, still offered
-  only once you approve), anybody with a live session counts as online, and lists of helpers show online teammates first.
-- **`condense`** removes its temporary output file when it has shown all of it, and names the ones it keeps unpredictably. `TOOLS.md` now says who accepted what.
-- **Erasing a removed member’s data:** in the team’s window, **Erase data…** deletes their sign-in email, their private agent and profile copies, the help they asked for or gave, their passkeys and their activity record. Nothing is deleted on its own; their name stays on lessons and history. Team servers need the update.
-- **Archiving a session** removes the files outside its worktree that held keys or server tokens, and leaving a team removes what it had written out for sessions. Saved conversations stay.
-- **Atomic Chat sessions ask before they run a command** or change a file outside their worktree. One you are not watching waits for your answer.
-- **AWS and Google Cloud deploys** keep Terraform's state, which holds the admin token and database password, readable only by you.
-- **Git backups** need the backup folder to be the top of its repository. A folder inside another repository now gets dated copies, so lessons are not pushed to that repository's origin.
-- **Knowledge vault:** an agent saves notes for its own project only, a note left in the inbox cannot name its author, and a folder that links out of the vault is ignored.
-- **Fixed:** handing over a Codex session that is waiting for your approval no longer types into the prompt, which could approve the command.
-- **Fixed:** an agent in a swarm cannot write a message that looks like it came from you.
-- **Fixed on Windows:** a program inside a repository, such as a `git.exe`, is not run in place of the one installed.
-- **Supervisor and task sharing:** their questions to Claude Code run in a folder only you can write, and reviewed text cannot close its own quoting.
-- **Fixed:** a review agent's name with characters such as `$` or a backtick reaches Claude Code and Ollama as plain text.
-- **Joining a team** shows the server the invite leads to, and says when the connection is plain HTTP. An invite that is not http or https is refused.
-- **Lessons:** one that looks like it holds a password or a token is not saved, and characters nobody can see are removed.
-- **Team servers:** AgentDeck no longer follows redirects from them. If yours redirects, join it at its final address.
-- **A repository pin** written as an address (`teams.acme.dev`) now matches that server only, not a team with that name.
-- **Failed sign-ins behind a proxy** are counted per caller (`TRUSTED_PROXIES`, set by the AWS and Google Cloud deploys).
-- **AWS:** the server checks the database's certificate after the next `deploy.sh`.
-- **Remote computers:** the SSH tunnel is used only once ssh itself holds the local port.
-- **Team server: emails, phone and ID numbers** in shared text are saved with a warning by default. The team's creator
-  can have them refused or not checked, under the web console's settings.
-- **The hook script sends nothing about a repository your team does not accept**, as the app already did.
-- **Agents suggest asking for help on their own.** An agent is told what your teammates offer to help with and weighs,
-  for each task, whether to suggest asking; you still approve the text before anyone sees it. Sessions AgentDeck starts
-  now have the help tools too.
-- **Team server: keys and passwords are refused** in lessons, decisions, sessions, help requests and everything else kept
-  for the team, from the app and over MCP. The app checks a lesson before it leaves your computer.
-- **Team server: an admin can erase the words** of a lesson or a history entry for good, in Lesson review (lessons also in
-  the web console). Who did it and when stays. D1 hosts apply `server/migrations/d1/0012_erasures.sql`.
-- **Hosted servers can make a sign-in read-only** (`readOnly(who)`): it reads lessons and the board and saves nothing,
-  also over MCP.
-- **Narrow sidebar:** the view buttons show their icons only, so their names no longer run into each other.
-- An assistant can no longer make a new invite code for someone who already joined (the code would sign it in as them);
-  the creator does that on the web page or in AgentDeck. Using a new code on the web page ends that person's other
-  browser sign-ins.
-- **Passkeys for the team's web page:** sign in, and connect an assistant, with Touch ID, a phone or a security key.
-  Add one after signing in with a code once. Needs HTTPS or `localhost`. D1 hosts also apply
-  `server/migrations/d1/0009_passkeys.sql`.
-- **Team web page:** each team's console keeps its own sign-in, and the server's owner switches between teams from a
-  menu without typing the code again. Server-wide settings moved to **Teams & server**. **Help** lists requests by what
-  needs you; what you help with and your passkeys are under **My account**, where everyone in the team can ask you
-  unless you choose people.
-- **Help, after review:** pick a helper on the web page, see how many requests wait from any page, open Help from the
-  app's team panel, and save settings as you change them. Approval prompts say what Accept and Decline do and quote a
-  teammate's words. The notifier handles several teams and says when a token stops working.
-- **Help notifications and reported skills:** your agent reports what it can help with from its connected tools, and you
-  approve each before teammates see it. A small optional Claude Code hook wakes an idle session when a teammate needs
-  you. The team page gets a list layout, a per-person filter, help in a list and an **All teams** view for the
-  server's owner.
-- **Help in the app:** a **Help** screen does what the web page's does. Approving from it needs a key you switch on once
-  from the web page, kept in your system keychain. Requests arrive as notifications, and approved help runs in a session
-  you can watch. When the agent drafts its report, the report and **Send report** appear under that session.
-- Claude Code now receives the text of a help request and its report, and the notes about help that waits. D1 hosts also apply `server/migrations/d1/0011_help_approvers.sql`.
-- **Ask the team for help** (self-hosted team servers, with or without the app): an agent asks, a teammate's agent does
-  that part and reports back, and a person approves every text and every piece of work, on the team's web page, in the app or, for those who turn it on,
-  in a prompt inside Claude Code or claude.ai. The server now also speaks MCP 2026-07-28. New MCP
-  tools `help_review`, `ask_for_help`, `help_inbox`, `offer_help`, `choose_helper`, `help_task`, `submit_report`, `cancel_help`,
-  `list_helpers`. Update the server by re-running its setup or deploy script; D1 hosts also apply
-  `server/migrations/d1/0008_help.sql`. Not on Supabase.
-- An agent can no longer use `invite_member` to make a sign-in code for its own person.
+Teammates' agents can help each other, passkeys sign you in to the team's web page, one server can hold several teams, and a
+full review before this release fixed many weaknesses and bugs. **0.17.2 and earlier have security weaknesses: please update.**
 
-Changes to the team server. Update it by re-running its setup or deploy script; D1 hosts also apply `server/migrations/d1/0006_lesson_quota.sql`, which saving a lesson now needs.
+### Before you update
 
-- **Limits on lessons:** each person can save or suggest 30 a minute and 1,000 a day (UTC), in the app and over MCP, and have 200 suggestions waiting for review. An admin restoring a backup is not held to it. Lessons past the limit wait in the app and are sent later.
-- **Team settings in the web console:** admins get a **Settings** tab at `<server>/board` with accepted repositories, limits and token savers; the creator also sets who approves lessons and how long history is kept. No desktop app needed.
-- **Admins set the limits** in the desktop app or the console: lessons a minute and a day, and suggestions waiting. The team's creator can also set how long activity history is kept. Whoever runs the server can cap them. [docs/hosting.md](docs/hosting.md#limits)
-- **Activity history can be kept for a set time:** set `HISTORY_DAYS` (30 or more) to delete older events, board work reports and records of which lessons a session was given. Lessons, the decision history, work plans and everything else are kept. Off unless you set it. [docs/hosting.md](docs/hosting.md#activity-history)
-- **Hosted teams can sign in from a browser.** A host that knows its own browser users can turn on the web console and
-  Claude's connect page for them, without invite codes. Off unless the host provides it.
-- **Several teams on one server.** The server owner adds teams, each at its own address with its own members, lessons,
-  board and settings, and sets server-wide standard values and maximums. An existing server becomes the first team.
-  A host's own sign-in lets someone into a further team only as a member of it.
-- **Large shared lists** (context sets, skills and tools, proposals included) reach the desktop app a page at a time. Older apps get them as before.
-- **A session's work on the board** is reported only by the person listing that session.
-- **Review requests** carry only the address of a pull request or merge request in the repository they name. A session whose pull request AgentDeck only knows as a compare page no longer offers **Ask for review**. Update the desktop app with the server: an older app working from a fork has its review request refused.
-- **A lesson an admin writes over** (restoring a backup) is now in the decision history.
-- **Tickets:** where a service decides which repositories each person sees, a GitHub issue of a repository they do not see is no longer claimed for them.
-- **Team tools:** more ways of downloading and running code are refused, such as a shell reading a download directly. The approval screen says the check is a help, not a guarantee.
-- **Fixed:** the messages of an MCP batch run one at a time.
-- **Fixed, where a service decides who is in the team:** the web console no longer offers **Connect**, and a decision an admin writes is under the name the service gives.
-- **Fixed:** Open on an update notification, and Check for Updates in the menu, go straight to Settings → Updates.
-- **The knowledge vault is built from your whole history:** choosing a folder, or **Sync now**, writes every approved
-  lesson and recorded decision of your teams, not only those of repositories with a session open.
-- **Fix:** choosing a different vault folder left out what the previous one had been given.
-- **Fixed:** the web console keeps a separate sign-in for each team on one server, and a new team's address answers only
-  once its storage has been checked.
-- **Fixed:** a lesson the team server will never take (text that looks like a key, too long) no longer waits to upload
-  for ever while the app says it was saved. Saving it shows the server's reason and keeps what you typed. One already
-  waiting leaves the queue, and the bell keeps its text, until you discard it, and says why. Importing a backup goes on past it and counts it.
-- **Fixed:** importing a backup no longer stops at a lesson of a repository you have no access to, or at the limits on
-  lessons: the first is counted as refused, and the rest wait and are sent later. A waiting lesson of such a repository
-  leaves the queue, and the bell keeps its text, as for a repository the team does not accept. After any "too many
-  requests" answer, what is waiting stops being sent until the next try.
-- **Fixed, several teams on one server:** a clean-up that fails for one team is reported to the host's `onError`, not written to the console.
-- The shared lists (context sets, skills and tools) are read with fixed query texts and bound values.
-- **Fixed:** a lesson or decision stored under a repository name with capitals is no longer hidden from someone allowed that
-  repository.
-- **Fixed, where a service decides who is in the team:** the web console's sign-in page no longer asks for an invite or
-  admin code, and a token typed there opens the board instead of answering "not found".
-- The README, docs and site say up front that the app is optional: a team server alone works from Claude.
-- **Fixed:** Lesson review and Team skills update while they are open. What arrives is added at the end of the list, without leaving the screen.
+- **The .deb** now installs the audio and graphics libraries a minimal Ubuntu lacks, on 24.04 the real audio library too.
+- **Update the app first, then your team server.** For a server the app set up, press **Update server** in the team window. For
+  any other: [the steps, by where it was made](docs/hosting.md#updating-a-server).
+- **D1 hosts** apply `server/migrations/d1/` `0006` to `0013`, all of them and in order, before the new server takes requests.
+- **Supabase teams** run `supabase/schema.sql` again. Without it, approving a lesson with its details is refused.
+- **`DATABASE_SSL`** is `require`, `verify` or empty. Any other word now stops the server; before, it meant an unencrypted connection.
+- **Railway deploys** need a Railway CLI that has `variable set --stdin`.
+- **Hidden characters:** skills, tools and initial context approved before this version are not checked again. One that holds
+  characters nobody can see stays in use: share it again to have it checked, or remove it.
+- **Redirects:** AgentDeck no longer follows them from a team server. If yours redirects, join it at its final address.
+
+### New
+
+- **Ask the team for help** (self-hosted servers, with or without the app): an agent asks, a teammate's agent does that part
+  and reports back, and a person approves every text and every piece of work. [How it works](docs/connect.md#ask-the-team-for-help)
+  - Approve on the team's web page, in the app's **Help** screen once you allow that computer, or in a prompt inside Claude Code or claude.ai if you turn it on.
+  - An agent is told what teammates offer to help with, and may suggest asking. Agents can report what they are able to do;
+    teammates see a skill only after you approve it.
+  - Helpers who are online come first, counting anybody with a live session. An optional Claude Code hook wakes an idle session when somebody needs you.
+- **Passkeys** for the team's web page: sign in, and connect an assistant, with Touch ID, a phone or a security key. Needs HTTPS or `localhost`.
+- **Several teams on one server**, each with its own address, members, lessons, board and settings. An existing server becomes
+  the first team. [How](docs/hosting.md#several-teams-on-one-server)
+- **Team settings in the web console:** accepted repositories, limits and token savers for admins; who approves lessons and how
+  long history is kept for the creator.
+- **Limits on lessons:** 30 a minute, 1,000 a day and 200 suggestions waiting, for each person. Admins can change them. Lessons
+  past a limit wait in the app and are sent later. [Limits](docs/hosting.md#limits)
+- **Activity history for a set time:** `HISTORY_DAYS` deletes older activity, never lessons or decisions. Off unless you set it. [What it deletes](docs/hosting.md#activity-history)
+- **Erase the words** of a lesson or a history entry for good, as an admin. Who did it and when stays.
+- **Erase a removed member's data:** their sign-in email, private agents and profiles, help, passkeys, activity, work plans and reports. Their name stays on lessons and history.
+- **Update server** in the team window updates a server this app set up, on this computer or over SSH. It backs it up first and keeps its settings. When it fails, the message has the command to go back; when it takes over 15 minutes, it says that it may still be going on.
+- **The knowledge vault holds your whole history:** choosing a folder, or **Sync now**, writes every approved lesson and
+  recorded decision of your teams, not only those of open sessions.
+- **For services that host the server themselves:** sign-in from a browser they already know, read-only sign-ins (`readOnly(who)`), and MCP 2026-07-28. [docs/hosting.md](docs/hosting.md)
+
+### Changed
+
+- A new session is **Ready** until you ask something of it, and one that ended with an error says so. A Ready session is not
+  counted as waiting for you, and quitting AgentDeck does not mark sessions as done or failed.
+- A work plan starts with **Start the plan** (it was **Go**).
+- Closing a form with text in it, or a new invite code, and rejecting a lesson, ask first. So does Escape in a review comment.
+- Closing the ticket list after queueing from it also closes an empty **New session**. **Add tasks** says which agents are not installed.
+- A branch that has its own `.agentdeck` in git cannot be used for a new session: rename or remove it first.
+- Where a team asks for a second person, the app says when a lesson you changed or restored waits for somebody else.
+- Team server: emails, phone and ID numbers in shared text are saved with a warning. The creator can have them refused or not checked.
+- Help requests are deleted when they run out.
+- Joining a team shows the server the invite leads to, and says when the connection is plain HTTP.
+- A repository pin written as an address (`teams.acme.dev`) matches that server only, not a team with that name.
+- The narrow sidebar's view buttons show only their icons. Lesson review and Team skills update while they are open.
+- Deploy scripts keep the project, region and team name of the first run. They stop if you name another region or project,
+  instead of building a second server.
+- The server image's `latest` tag moves when a release is published, not while it is a draft.
+
+### Security
+
+- **Codex:** handing over a session that waits for your approval no longer types into the prompt, which could approve the command.
+- **Swarms:** an agent cannot write a message that looks like it came from you.
+- **Repositories:** a branch that commits its own `.agentdeck` cannot redirect what AgentDeck writes or put programs on a
+  session's PATH. On Windows, a `git.exe` inside a repository is not run in place of yours.
+- **Atomic Chat** sessions ask before they run a command or change a file outside their worktree.
+- **Profiles** you restore or import hold only known MCP server settings, and the list you approve shows all of them.
+- **Lesson backups** are not pushed to a repository around the backup folder, nor to a public GitHub repository under any
+  address or SSH alias. When AgentDeck cannot tell, as with a gist, it does not push.
+- **Keys and passwords** in a recognised form are refused in everything kept for a team, from the app and over MCP. Characters
+  nobody can see are taken out of lessons, and refused in skills, tools and initial context.
+- **Text from other people** is quoted and labelled as information in the files agents read, and cannot close its own quoting.
+  An unreadable `.agentdeck.json` shares nothing.
+- **Keys left behind:** archiving a session, or leaving a team, removes the files outside the worktree that held keys or server tokens.
+- **Knowledge vault:** an agent saves notes for its own project only and cannot name their author, and folders that link out of the vault are ignored.
+- **Second person:** where one approves lessons, changing or restoring a lesson needs them too, also when it is restored as waiting or rejected.
+- **Approving a lesson** in the app approves the text you read. If somebody changed it meanwhile, the app shows the new text and keeps your edit, and details you left alone follow theirs.
+  Where you both changed the same detail, it shows theirs before yours replaces it.
+- **Sign-ins:** a single sign-on token works once however it is written, and sign-ins end within `OIDC_SESSION_DAYS`, also after
+  an invite code. Removing the creator's passkey ends its sign-ins in every team, or says where it could not.
+- **Invites:** an assistant cannot make a code for somebody who already joined, or for its own person. Using a new code on the
+  web page ends that person's other browser sign-ins.
+- **Failed sign-ins behind a proxy** are counted per caller (`TRUSTED_PROXIES`).
+- **Shared commands:** more ways of downloading and running code are refused. This is a help, not a guarantee.
+- **The hook script** sends nothing about a repository your team does not accept.
+- **SSH tunnel:** used only once ssh itself holds the local port.
+- **Deploys:** Terraform's state is readable only by you, the Railway token is no longer part of a command, and Google Cloud
+  builds no longer receive `.env` copies or database backups. On AWS the server checks the database's certificate.
+- **Installers** built beside a team database backup no longer include it.
+
+### Fixed: app
+
+- **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
+  When git cannot read the worktree, or its project was moved or removed, the folder is moved to `~/.agentdeck/set-aside` (on another disk, see below) instead of
+  removed. Nothing can start in a session while it is archived.
+- **Archiving a worktree with another repository, worktree or submodule in it** lost what was only there, also in an ignored folder, or
+  failed when that repository had no commits. The whole folder is now moved to `~/.agentdeck/set-aside`, and the question says so. The
+  same goes for one with files that cannot be read or that git refuses to take (line endings under `core.safecrlf`, a missing LFS filter),
+  or changes git put away during a rebase or merge. Submodules with a sparse checkout, and worktrees elsewhere of a repository in it, go on working.
+- **Archiving** works when the worktrees are on another disk than `~/.agentdeck` (a folder that has to be kept whole then stays beside them, in `.set-aside`),
+  tries again while Windows holds a file open, and no longer fails on a folder with very many folders in it.
+- **Archiving** says when the branch could not be deleted, as during a rebase.
+- **The archive copy** left out new files when the repository has `status.showUntrackedFiles=no`, ignored files added with `git add -f`,
+  edits to files marked "assume unchanged" or "skip worktree", and staged files deleted since.
+- **Archiving again** after it failed never replaces the earlier copy, and sessions archived at the same time are all listed.
+- **Archiving** no longer makes git forget another worktree whose disk is not connected.
+- **New files** are seen in repositories with `status.showUntrackedFiles=no`: by the task queue, pull requests, lesson hooks and git backups.
+- **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh, another tab or Escape.
+- **Review comments** follow their line when the agent moves it, and are sent with the line it is on now. One whose line is gone stays in view.
+- **Pressing twice** no longer resumes, commits, invites, accepts or sends twice. Two agents could start in one worktree.
+- **Sign-in:** a team added by address and token was signed out after its first renewal and a restart.
+- **Projects** with similar names, or names without Latin letters, shared lessons and tools.
+- **Task queue:** tasks that change no files finish, the done check runs again after every fix, removed tasks no longer start,
+  and a restart starts nothing twice. Declining a shared queue while it synced could be overwritten.
+- **Sessions:** a first message that starts with `-` ended the agent, handoffs in long sessions waited the full time-out, and
+  replayed output could type into the agent.
+- **Updates:** a downloaded update was forgotten at the next check, and a Mac update that could not be put in place now says
+  so. A Mac update is checked again right before it is put in place. The update notification and menu open Settings → Updates.
+- **Very large changes** no longer make the Changes tab slow or empty: every file is listed, and text over 1 MB in a file, or 10 MB in all, is left out.
+- **Starting from a branch on origin** that is then refused no longer leaves a local copy of the branch.
+- **Notes from agents** that the knowledge vault can never take are set aside with the reason, not tried again for ever.
+- **Damaged files** are set aside and the last good copy is used, also for tools, notices, queues and initial context. An import skips damaged records.
+- **Lessons a server never takes** (a key, too long, a repository it does not accept) no longer wait for ever: you see why and keep
+  the text. Importing a backup goes on past them.
+- **Offline teams** are shown as offline, with the reason, and a teammate is not announced as finished when the server cannot be reached.
+  **Help** stays in the sidebar, and Initial context says it cannot be saved now.
+- **Errors** say why in plain words, and the Stopped notice no longer covers the terminal.
+- **Reading:** clearer text in the light theme, Hebrew and English mixed in the right order, more room in small windows. In a split view every button can be
+  reached, and the Overview no longer covers **Save learning**. `⌘1` to
+  `⌘9` follow the order of the sidebar.
+- **Vault:** merging a second duplicate, or refusing a second inbox note, of the same name replaced the first one kept.
+- **Vault:** choosing a different folder left out what the previous one had been given.
+- **Review agents** with `$` or a backtick in their name reach Claude Code and Ollama as plain text.
+- **`condense`** removes its temporary output file once it has shown all of it.
+
+### Fixed: web console
+
+- Pressing **Sign in** twice no longer spends the invite code and signs you out.
+- A refresh no longer takes the keyboard out of a lesson you are editing, and `/` can be typed in one.
+- Why an action was refused is said beside it, and stays until the next one. **Copy** says when the browser cannot copy.
+- Help settings save every quick change, and show what is saved when one is refused.
+- Sign-ins that only read are offered nothing the server would refuse. Where a service decides who is in the team, invite codes and **Connect** are not offered.
+- The browser's Back button moves between views, and each team keeps its own sign-in.
+- Choosing a person on the board also finds their finished work, and a ticket says when an agent waits beside one that works.
+- Rejected lessons can be approved after all.
+- Phones and tablets show every column and can filter by repository. Hebrew and Arabic read in the right order.
+- Signing out leaves nothing of the last person in the page, and ends a board link's sign-in.
+- A lesson you changed says that somebody else has to approve it. One changed since you opened the page is shown again, beside your edit, not approved unread.
+  Lessons show their details, and a change of only those counts too.
+- The team menu has a team as soon as you add, close or reopen it.
+- The keyboard's place shows on every button. The sign-in page has a main landmark for screen readers.
+- Signing out ends the sign-in on the server also after the page was asleep for more than an hour.
+
+### Fixed: team server
+
+- The creator could not remove their own passkey on Postgres: the page showed an error and the key still signed in.
+- Several servers can start at once on one database, and a start leaves tables alone that are already up to date.
+- `restore.sh` restores backups made by older versions, and names the further teams a backup does not have.
+- `setup.sh` keeps a team name with `#` or `$` (run it again to repair one that was cut), and refuses to set up a second server from the first one's folder.
+- `upgrade.sh` pulls only in a clone of AgentDeck, and says when there was nothing newer to install. It finds a second server by
+  its folder, ignores variables in your shell that `.env` also sets, and the way back it prints after a failed upgrade works.
+- `TRUSTED_PROXIES` in `server/.env` had no effect with Docker Compose. The Postgres image is pinned.
+- Railway deploys ended in an error instead of printing the invite code. Google Cloud skipped a deploy of changes that were not committed.
+- The creator's private agents and profiles stay after their sign-in is renewed.
+- Removing a member also ends their listed sessions, ticket claims, review requests, waiting invite and shared plans.
+- Work plans refuse tasks over 4,000 characters instead of cutting them, and two tasks with one id.
+- The Slack digest counts the newest events on a busy day.
+- A session's work on the board is reported only by the person listing it. A review request goes by the repository its pull or merge request is in, also when an older app names a fork.
+- Where people see only some repositories, a GitHub issue of a hidden one is not claimed for them, and capitals in a repository's name no longer hide its lessons.
+- Large shared lists reach the app a page at a time, and the messages of an MCP batch run one at a time.
+- A lesson an admin writes over is in the decision history.
+- The help notifier for Claude Code did nothing when run through a linked folder.
+- A request that is too large is told so, also when it says its length.
 
 ## 0.17.2
 

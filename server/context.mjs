@@ -1,6 +1,7 @@
 // Initial context: a standing preprompt and reference files for a team or one project, given to every new agent
 // session. The limits repeat src/shared/context.ts (a test keeps them equal). A set is plain text and data: the
 // server stores it and never interprets it.
+import { hiddenIn } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
 export const LIMITS = { prompt: 20_000, files: 20, fileBytes: 200_000, totalBytes: 600_000 }
@@ -16,6 +17,11 @@ export function contextInput(b) {
   if (scope !== TEAM_SCOPE && (!scope.includes('/') || scope.length > 300)) throw new ContextError('scope: team, or a project (host/owner/name)')
   const prompt = typeof b?.prompt === 'string' ? b.prompt.replace(/\r\n/g, '\n').trim() : ''
   if (prompt.length > LIMITS.prompt) throw new ContextError(`prompt: at most ${LIMITS.prompt} characters`)
+  const unseen = (text, name) => {
+    const why = hiddenIn(text, name)
+    if (why) throw new ContextError(why)
+  }
+  unseen(prompt, 'prompt')
   const raw = Array.isArray(b?.files) ? b.files : []
   if (raw.length > LIMITS.files) throw new ContextError(`files: at most ${LIMITS.files}`)
   const seen = new Set()
@@ -23,6 +29,7 @@ export function contextInput(b) {
   const files = raw.map((f) => {
     if (typeof f?.name !== 'string' || !FILE_NAME.test(f.name)) throw new ContextError(`bad file name ${String(f?.name).slice(0, 40)}`)
     if (typeof f.content !== 'string' || f.content.includes('\0')) throw new ContextError(`${f.name}: must be a text file`)
+    unseen(f.content, f.name)
     const size = Buffer.byteLength(f.content)
     if (size > LIMITS.fileBytes) throw new ContextError(`${f.name}: at most ${LIMITS.fileBytes} bytes`)
     if (seen.has(f.name.toLowerCase())) throw new ContextError(`two files are called ${f.name}`)
