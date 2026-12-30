@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
-import { writeOwnFile } from '../safe-write'
+import { unusedPath, writeOwnFile } from '../safe-write'
 import { buildIndexes, digest, nameOf, projectDir } from './indexes'
 import {
   MAX_BODY,
@@ -506,7 +506,7 @@ export class Vault {
       if (action === 'merge' && target) {
         const day = this.today()
         this.atomic(this.inside(target.path!), addSeen(this.text(target), `Merged ${day} from a copy: ${summary(n) || n.title}`, day))
-        const dest = this.inside(`.agentdeck/merged/${basename(file)}`)
+        const dest = unusedPath(this.inside(`.agentdeck/merged/${basename(file)}`))
         mkdirSync(dirname(dest), { recursive: true })
         renameSync(file, dest)
       } else {

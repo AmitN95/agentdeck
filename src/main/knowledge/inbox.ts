@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
-import { writeOwnFile } from '../safe-write'
+import { unusedPath, writeOwnFile } from '../safe-write'
 import { join } from 'node:path'
 import { cleanTags, oneLine, splitFrontmatter } from './note'
 import type { Context, Vault } from './vault'
@@ -50,7 +50,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       const ctx: Context = { project, author: 'an agent', agent: str(data.agent) || 'inbox', session: str(data.session), origin: 'agent' }
       const r = await vault.save({ title, type: str(data.type) || undefined, tags: cleanTags(data.tags), body: rest.replace(/^\s*#\s+.+\n?/, '') }, ctx)
       lines.push(`- ${f}: ${r.message}`)
-      if (r.status === 'rejected') renameSync(file, `${file}.rejected`)
+      if (r.status === 'rejected') renameSync(file, unusedPath(`${file}.rejected`))
       else rmSync(file)
     } catch (e) {
       if (passes(e as Error, read)) {
@@ -59,7 +59,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       }
       lines.push(`- ${f}: could not be filed (${(e as Error).message})`)
       try {
-        renameSync(file, `${file}.rejected`)
+        renameSync(file, unusedPath(`${file}.rejected`))
       } catch {
         /* gone already */
       }

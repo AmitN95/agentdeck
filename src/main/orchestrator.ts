@@ -5,7 +5,7 @@ import { userEnv } from './safe-path'
 import { readSaved, writeOwnFile, writeWhole } from './safe-write'
 import { join } from 'node:path'
 import type { NewSessionInput, QueueState, QueueTask, Session, Settings, SwarmMemberState, SwarmView } from '../shared/types'
-import { git } from './git'
+import { STATUS, git } from './git'
 import { sessionMetrics, sessionRecap } from './metrics'
 import { drainInbox, overlapsOf, writeView, type HistoryEntry } from './parallel'
 import { EVERYONE, LEAD, messages, NUDGE_EVERY, post, unread, waitingOnPeer, writeRosters } from './swarm'
@@ -73,7 +73,7 @@ function fileMark(path: string): string {
 /** Changes when the work changes: the commit, and the content of what is modified on top of it. */
 export async function fingerprint(worktree: string): Promise<string> {
   const head = await git(worktree, ['rev-parse', 'HEAD'])
-  const status = await git(worktree, ['status', '--porcelain', '-z'])
+  const status = await git(worktree, [...STATUS, '-z'])
   // A diff too large to read is told apart by its summary.
   const diff = await git(worktree, ['diff', '--no-ext-diff', 'HEAD']).catch(() => git(worktree, ['diff', 'HEAD', '--stat']))
   const files = (await git(worktree, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean)
@@ -92,7 +92,7 @@ export function runCheck(command: string, cwd: string, env: Record<string, strin
 
 /** Work a branch does not have yet. A status that cannot be read counts as none. */
 export async function uncommitted(worktree: string): Promise<boolean> {
-  return !!(await git(worktree, ['status', '--porcelain']).catch(() => '')).trim()
+  return !!(await git(worktree, STATUS).catch(() => '')).trim()
 }
 
 /** How long a worker has to commit after being reminded before its task counts as failed. */

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { git } from './git'
+import { STATUS, git } from './git'
 import { writePrivate } from './backup'
 
 /**
@@ -104,7 +104,7 @@ export async function gitBackup(dir: string, text: string, message: string, fetc
   }
   if (!before || body(before) !== body(text)) writePrivate(file, text)
   // Asked of git, not of the file: a commit that failed last time (signing, a lock) is still waiting.
-  const changed = !!(await git(dir, ['status', '--porcelain', '--', GIT_FILE])).trim()
+  const changed = !!(await git(dir, [...STATUS, '--', GIT_FILE])).trim()
   if (changed) {
     await git(dir, ['add', '--', GIT_FILE])
     // Use your git identity; a repository without one gets AgentDeck's.

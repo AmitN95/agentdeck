@@ -34,7 +34,7 @@ export function snapshot(cwd: string): Snapshot | null {
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000, maxBuffer: 16 * 1024 * 1024 })
   try {
-    const status = git('status', '--porcelain')
+    const status = git('status', '--porcelain', '--untracked-files=normal')
     let head = ''
     try {
       head = git('rev-parse', 'HEAD').trim()

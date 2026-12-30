@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { ticketsOf, type Session } from '../shared/types'
-import { git, normalizeRemote } from './git'
+import { STATUS, git, normalizeRemote } from './git'
 import { which } from './platform'
 
 const run = promisify(execFile)
@@ -36,7 +36,7 @@ export function prBody(s: Session, commits: string[]): string {
 }
 
 export async function openPr(s: Session, ghPath?: string | null): Promise<PrResult> {
-  if ((await git(s.worktree, ['status', '--porcelain'])).trim()) {
+  if ((await git(s.worktree, STATUS)).trim()) {
     throw new Error('Commit the changes first (Changes → Commit all): a pull request has only committed work.')
   }
   const commits = (await git(s.worktree, ['log', '--format=%s', `${s.baseBranch}..HEAD`])).split('\n').filter(Boolean)
