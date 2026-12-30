@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { readSaved, writeOwnFile, writeWhole } from './safe-write'
 import type { ContextEntry, ContextPreview, ContextSet, TeamContextView } from '../shared/types'
 import { CONTEXT_FILE, TEAM_SCOPE, cleanSet, isProjectScope, normalizeScope, layerDir, layersFor, renderContext, type ContextLayer } from '../shared/context'
 import type { Team } from './team'
@@ -34,28 +35,26 @@ export class InitialContext {
   }
 
   entries(teamId: string): ContextEntry[] {
+    let file: string
     try {
-      const raw = JSON.parse(readFileSync(this.file(teamId), 'utf8')) as { entries?: ContextEntry[] }
-      if (!Array.isArray(raw.entries)) return []
-      // Checked on every read: the copy of a team server's sets is only as trustworthy as that server.
-      return raw.entries.flatMap((e) => {
-        if (!e || typeof e.scope !== 'string' || typeof e.prompt !== 'string' || !Array.isArray(e.files)) return []
-        try {
-          return [{ ...e, ...cleanSet(e) }]
-        } catch {
-          return []
-        }
-      })
+      file = this.file(teamId)
     } catch {
       return []
     }
+    const { entries } = readSaved<{ entries?: ContextEntry[] }>(file, { entries: [] }, (v) => Array.isArray(v.entries))
+    // Checked on every read: the copy of a team server's sets is only as trustworthy as that server.
+    return entries!.flatMap((e) => {
+      if (!e || typeof e.scope !== 'string' || typeof e.prompt !== 'string' || !Array.isArray(e.files)) return []
+      try {
+        return [{ ...e, ...cleanSet(e) }]
+      } catch {
+        return []
+      }
+    })
   }
 
   private write(teamId: string, entries: ContextEntry[]): void {
-    const file = this.file(teamId)
-    const tmp = `${file}.${randomBytes(4).toString('hex')}.tmp`
-    writeFileSync(tmp, JSON.stringify({ entries }, null, 2), { mode: 0o600 })
-    renameSync(tmp, file)
+    writeWhole(this.file(teamId), JSON.stringify({ entries }, null, 2), 0o600)
   }
 
   /** The set in force for a scope ('team' or a repository key). */
@@ -131,9 +130,9 @@ export class InitialContext {
       if (!l.files.length) continue
       const at = join(files, layerDir(l))
       mkdirSync(at, { recursive: true })
-      for (const f of l.files) writeFileSync(join(at, f.name), f.content, { mode: 0o644 })
+      for (const f of l.files) writeOwnFile(join(at, f.name), f.content)
     }
-    writeFileSync(doc, renderContext(layers))
+    writeOwnFile(doc, renderContext(layers))
     return true
   }
 

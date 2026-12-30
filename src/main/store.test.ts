@@ -35,7 +35,7 @@ describe('the state folder', () => {
     const home = mkdtempSync(join(tmpdir(), 'adk-store-'))
     const store = await load(home)
     expect(store.loadSessions()).toEqual([])
-    const s = { id: 'a', title: 'T', agent: 'claude', status: 'running', worktree: '/w' } as Session
+    const s = { id: 'a', title: 'T', agent: 'claude', status: 'running', repo: '/r', worktree: '/w' } as Session
     store.saveSessions([s])
     expect(existsSync(join(home, 'state.json.tmp'))).toBe(false)
     expect(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))).toEqual({ sessions: [s] })
@@ -44,9 +44,15 @@ describe('the state folder', () => {
     expect(store.loadSessions()).toEqual([])
   })
 
-  it('names a repo\'s context folder from its key', async () => {
-    const store = await load(mkdtempSync(join(tmpdir(), 'adk-store-')))
-    expect(store.contextSlug('github.com/acme/shop')).toBe('github-com-acme-shop')
-    expect(store.contextSlug('local/my app')).toBe('local-my-app')
+  it('forgets a handoff that was under way, and skips what is not a session', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adk-store-'))
+    const store = await load(home)
+    const s = { id: 'a', agent: 'claude', repo: '/r', worktree: '/w' }
+    writeFileSync(join(home, 'state.json'), JSON.stringify({ sessions: [{ ...s, handoff: 'wrapping-up', idle: true }, null, { id: 'b' }] }))
+    expect(store.loadSessions()).toEqual([{ ...s, title: 'Session', status: 'exited' }])
+    for (const wrong of ['{}', 'null', '[]', '{"sessions": 3}']) {
+      writeFileSync(join(home, 'state.json'), wrong)
+      expect(store.loadSessions()).toEqual([])
+    }
   })
 })

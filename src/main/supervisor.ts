@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readSaved, writeWhole } from './safe-write'
 import { holderOf, type SharedQueue, type Supervision, type SupervisorConfig } from '../shared/sharedqueue'
 import { MODEL_NAME, usesClaude, type QueueTask } from '../shared/types'
 import { askDir, invoke, quoteArg, shellArgs, userShell } from './platform'
@@ -45,15 +45,11 @@ export class Supervisor {
   ) {}
 
   private read(): Record<string, State> {
-    try {
-      return JSON.parse(readFileSync(this.file, 'utf8')) as Record<string, State>
-    } catch {
-      return {}
-    }
+    return Object.fromEntries(Object.entries(readSaved<Record<string, State>>(this.file, {})).filter(([, s]) => s && typeof s.reviews === 'object' && s.reviews))
   }
 
   private save(key: string, state: State): void {
-    writeFileSync(this.file, JSON.stringify({ ...this.read(), [key]: state }), { mode: 0o600 })
+    writeWhole(this.file, JSON.stringify({ ...this.read(), [key]: state }), 0o600)
   }
 
   report(key: string): Supervision | undefined {

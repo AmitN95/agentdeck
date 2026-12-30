@@ -10,7 +10,22 @@ export function useHelp() {
   const [teams, setTeams] = useState<HelpTeam[]>([])
   const [loaded, setLoaded] = useState(false)
   const [waiting, setWaiting] = useState(false)
-  const reload = useCallback(() => window.api.helpTeams().then((found) => setTeams(found ?? []), () => {}).finally(() => setLoaded(true)), [])
+  const [failed, setFailed] = useState(false)
+  // Reads overlap (a timer, and after everything you do): an older answer never replaces a newer one.
+  const asked = useRef(0)
+  const shown = useRef(0)
+  const reload = useCallback(() => {
+    const mine = ++asked.current
+    const show = (then: () => void) => {
+      if (mine < shown.current) return
+      shown.current = mine
+      then()
+    }
+    return window.api
+      .helpTeams()
+      .then((found) => show(() => (setTeams(found ?? []), setFailed(false))), () => show(() => setFailed(true)))
+      .finally(() => setLoaded(true))
+  }, [])
   useEffect(() => {
     void reload()
     const timer = setInterval(() => void reload(), waiting ? 3000 : 30_000)
@@ -21,7 +36,7 @@ export function useHelp() {
     }
   }, [reload, waiting])
   const count = teams.reduce((n, t) => n + (t.data ? needsYou(t.data) : 0), 0)
-  return { teams, loaded, reload, count, setWaiting }
+  return { teams, loaded, failed, reload, count, setWaiting }
 }
 
 type Run = (action: HelpAction, body?: unknown) => Promise<unknown>
@@ -53,8 +68,8 @@ function Card({ who, says, tone, status, r, needs, over, preview, children }: { 
       <button type="button" className="help-row" aria-expanded={open} onClick={() => setChosen(!open)}>
         <span className={`help-dot ${tone}`} aria-hidden="true" />
         <span className="row-main">
-          <span><strong>{who}</strong> <span className="muted">{says}</span></span>
-          <span className="muted help-preview">{!open && preview ? preview : [...r.tags, repoName(r.repo), ...(over ? [] : [due(r.expiresAt)])].join(' · ')}</span>
+          <span><strong dir="auto">{who}</strong> <span className="muted">{says}</span></span>
+          <span className="muted help-preview" dir="auto">{!open && preview ? preview : [...r.tags, repoName(r.repo), ...(over ? [] : [due(r.expiresAt)])].join(' · ')}</span>
         </span>
         <span className={`help-state ${tone}`}>{status}</span>
         <span className="help-chev" aria-hidden="true">›</span>
@@ -65,11 +80,11 @@ function Card({ who, says, tone, status, r, needs, over, preview, children }: { 
 }
 
 /** Exactly what was written, never as markup. */
-const Exact = ({ text, full }: { text: string; full?: boolean }) => <pre className={full ? 'help-exact full' : 'help-exact'}>{text}</pre>
+const Exact = ({ text, full }: { text: string; full?: boolean }) => <pre dir="auto" className={full ? 'help-exact full' : 'help-exact'}>{text}</pre>
 
 function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
-  const [copied, setCopied] = useState(false)
-  return <button type="button" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {})}>{copied ? 'Copied' : label}</button>
+  const [copied, setCopied] = useState('')
+  return <button type="button" onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(text), () => {})}>{copied && copied === text ? 'Copied' : label}</button>
 }
 
 function Tell({ text }: { text: string }) {
@@ -207,10 +222,14 @@ function Settings({ data, run, off, server, page }: { data: HelpData; run: Run; 
   const named = () => typed.split(',').map((c) => c.trim().toLowerCase().replace(/\s+/g, '-')).filter((c) => c && !s.capabilities.includes(c))
   const save = (change: Partial<typeof s>) => {
     const added = named()
-    setTyped('')
+    const was = typed
     setSaved(false)
     const next = { ...s, ...change }
-    void run('settings', { ...next, capabilities: [...next.capabilities, ...added] }).then((r) => setSaved(!!r))
+    void run('settings', { ...next, capabilities: [...next.capabilities, ...added] }).then((r) => {
+      setSaved(!!r)
+      // Not saved: what you typed stays, to try again.
+      if (r) setTyped((now) => (now === was ? '' : now))
+    })
   }
   const add = () => {
     if (named().length) save({})
@@ -391,7 +410,7 @@ function AllowApprovals({ code, allow }: { code: string; allow: () => Promise<vo
   )
 }
 
-function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
+function Team({ team, reload, setWaiting, sessions, onOpen, offline }: { team: HelpTeam; offline: boolean; reload: () => Promise<void>; setWaiting: (on: boolean) => void } & Sessions) {
   const { data, run, allow, code, error, setError, busy, moved } = useTeam(team, reload, setWaiting, [team.data?.asked, team.data?.toHelp])
   const [page, setPage] = useState<Page>('requests')
   const start = async (request: string) => {
@@ -409,6 +428,7 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     }
   }
   const watch = (request: string): Watch => ({ session: sessions.find((s) => s.help?.request === request)?.id, start: () => void start(request), open: onOpen })
+  if (!data && offline) return <Unreachable name={team.name} reload={reload} />
   if (!data)
     return (
       <div className="help-page">
@@ -421,6 +441,8 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
     ...data.asked.map((r): [HelpGroup, ReactNode] => [askedGroup(r), <Asked key={r.id} r={r} run={run} off={off || moved} />]),
     ...data.toHelp.map((r): [HelpGroup, ReactNode] => [incomingGroup(r), <Incoming key={r.id} r={r} run={run} off={off || moved} locked={!data.canApprove} watch={watch(r.id)} />])
   ]
+  // Nothing was read, so nothing is said about requests or approvals.
+  if (offline && !cards.length) return <Unreachable name={team.name} reload={reload} />
   const fresh = data.reported.filter((r) => r.state === 'new')
   const waiting = needsYou(data)
   return (
@@ -440,8 +462,9 @@ function Team({ team, reload, setWaiting, sessions, onOpen }: { team: HelpTeam; 
           </button>
         ))}
       </div>
+      {offline && <Unreachable name={team.name} reload={reload} old />}
       {error && <p className="error" role="alert">{error}</p>}
-      {!data.canApprove && <AllowApprovals code={code} allow={allow} />}
+      {!data.canApprove && !offline && <AllowApprovals code={code} allow={allow} />}
       <div hidden={page !== 'requests'} className="help-page">
         {fresh.map((r) => (
           <div className="help-new" key={r.tag}>
@@ -525,13 +548,24 @@ export function HelpReport({ session, teams, reload, setWaiting }: { session: Se
   )
 }
 
+function Unreachable({ name, reload, old }: { name: string; reload: () => Promise<void>; old?: boolean }) {
+  return (
+    <div className="panel help-empty" role="status">
+      <Icon name="alert" size={22} />
+      <strong>Cannot reach {name}</strong>
+      <p className="muted">{old ? 'What you see here may be out of date.' : 'Requests show here once its team server is back.'}</p>
+      <button type="button" onClick={() => void reload()}>Try again</button>
+    </div>
+  )
+}
+
 /** The app's Help screen: one team at a time, the same requests and settings as the team's web page. */
-export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = () => {}, team: asked, loaded = true }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void; team?: string; loaded?: boolean } & Partial<Sessions>) {
+export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = () => {}, team: asked, asked: turn = 0, loaded = true, failed = false, offline = [] }: { teams: HelpTeam[]; reload: () => Promise<void>; setWaiting: (on: boolean) => void; team?: string; /** Goes up with every request to show `team`. */ asked?: number; loaded?: boolean; failed?: boolean; /** Team servers that cannot be reached now. */ offline?: { id: string; name: string }[] } & Partial<Sessions>) {
   const [chosen, setChosen] = useState('')
   // A notification opens the team it was about.
   useEffect(() => {
     if (asked) setChosen(asked)
-  }, [asked])
+  }, [asked, turn])
   const team = teams.find((t) => t.id === chosen) ?? teams[0]
   return (
     <div className="dash tools help-view">
@@ -551,7 +585,16 @@ export function HelpView({ teams, reload, setWaiting, sessions = [], onOpen = ()
           </div>
         )}
       </div>
-      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} sessions={sessions} onOpen={onOpen} /> : <p className="muted" role="status">{loaded ? 'Help needs a team on an AgentDeck team server that is up to date.' : 'Loading…'}</p>}
+      {team ? <Team key={team.id} team={team} reload={reload} setWaiting={setWaiting} sessions={sessions} onOpen={onOpen} offline={offline.some((t) => t.id === team.id)} /> : offline.length ? (
+        <Unreachable name={offline.map((t) => t.name).join(' or ')} reload={reload} />
+      ) : failed ? (
+        <div className="help-page">
+          <p className="error" role="alert">The requests could not be read.</p>
+          <button type="button" onClick={() => void reload()}>Try again</button>
+        </div>
+      ) : (
+        <p className="muted" role="status">{loaded ? 'Help needs a team on an AgentDeck team server that is up to date.' : 'Loading…'}</p>
+      )}
     </div>
   )
 }

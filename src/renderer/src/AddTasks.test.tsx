@@ -16,10 +16,15 @@ const open = () => {
 }
 
 describe('Add tasks', () => {
-  it('cancels without queuing or changing anything', async () => {
+  it('cancels without queuing or changing anything, and asks first when something was typed', async () => {
     const { api, onClose } = open()
     await userEvent.type(screen.getByLabelText(/^Tasks/), 'Fix it')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    expect((screen.getByLabelText(/^Tasks/) as HTMLTextAreaElement).value).toBe('Fix it')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(onClose).toHaveBeenCalled()
     expect(api.queueAdd).not.toHaveBeenCalled()
     expect(api.setSettings).not.toHaveBeenCalled()

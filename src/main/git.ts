@@ -1,5 +1,5 @@
 import type { DiffResult } from '../shared/types'
-import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -26,7 +26,13 @@ export async function listBranches(repo: string): Promise<string[]> {
 }
 
 export async function addWorktree(repo: string, path: string, branch: string, base: string): Promise<void> {
+  checkBase(base)
   await git(repo, ['worktree', 'add', '-b', branch, path, base])
+}
+
+/** The branch to start from comes from the window or a shared plan: never something git reads as an option. */
+export function checkBase(base: string): void {
+  if (!base || /^-|[\s\0]/.test(base)) throw new Error(`"${base}" is not a branch name.`)
 }
 
 /** A branch name git accepts and that cannot be read as an option. */
@@ -75,12 +81,6 @@ export async function removeWorktree(repo: string, path: string, branch: string,
   if (deleteBranch) await git(repo, ['branch', '-D', branch]).catch(() => undefined)
 }
 
-/** What removing a worktree would lose: files not committed, and commits its base does not have. */
-export async function unsaved(path: string, base: string): Promise<{ files: number; commits: number }> {
-  const files = await git(path, ['status', '--porcelain']).then((o) => o.split('\n').filter(Boolean).length, () => 0)
-  const commits = await git(path, ['rev-list', '--count', `${await baseRef(path, base)}..HEAD`]).then((o) => Number(o.trim()) || 0, () => 0)
-  return { files, commits }
-}
 
 /** Like git(), with text on its standard input. */
 export function gitInput(cwd: string, args: string[], input: string): Promise<string> {
@@ -134,7 +134,9 @@ export async function diffSinceBase(worktree: string, base: string): Promise<Dif
 export async function commitAll(worktree: string, message: string, files?: string[]): Promise<string> {
   if (files) {
     if (!files.length) throw new Error('Choose at least one file to commit.')
-    await git(worktree, ['--literal-pathspecs', 'add', '-A', '--', ...files.filter((f) => existsSync(join(worktree, f)))])
+    // Without a path, git would add every file: deleted ones need no adding, the commit below takes them.
+    const there = files.filter((f) => existsSync(join(worktree, f)))
+    if (there.length) await git(worktree, ['--literal-pathspecs', 'add', '-A', '--', ...there])
     await git(worktree, ['--literal-pathspecs', 'commit', '-m', message, '--', ...files])
   } else {
     await git(worktree, ['add', '-A'])
@@ -143,11 +145,17 @@ export async function commitAll(worktree: string, message: string, files?: strin
   return (await git(worktree, ['log', '-1', '--format=%h %s'])).trim()
 }
 
+/** Whether the repository itself keeps this file, so that writing to it would show up as a change to commit. */
+export const tracksFile = (worktree: string, path: string): Promise<boolean> =>
+  git(worktree, ['ls-files', '-z', '--', path]).then((out) => !!out, () => false)
+
 export async function excludeInRepo(repo: string, pattern: string): Promise<void> {
-  const { appendFile, readFile } = await import('node:fs/promises')
+  const { appendFile, mkdir, readFile } = await import('node:fs/promises')
   const commonDir = (await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim()
   const file = `${commonDir}/info/exclude`
   const current = await readFile(file, 'utf8').catch(() => '')
+  // Some templates make repositories without it.
+  await mkdir(`${commonDir}/info`, { recursive: true })
   if (!current.split('\n').includes(pattern)) await appendFile(file, `${current.endsWith('\n') || !current ? '' : '\n'}${pattern}\n`)
 }
 
@@ -226,7 +234,8 @@ export async function discardChange(worktree: string, path: string): Promise<str
   if (untracked) {
     // Exits 1 because the files differ.
     await git(worktree, [...diff, '--no-index', '--', '/dev/null', path]).catch(() => undefined)
-    if (!existsSync(patch)) throw new Error('Could not save the file first, so nothing was discarded.')
+    // An unreadable file gives an empty patch, or none.
+    if (!existsSync(patch) || !statSync(patch).size) throw new Error('Could not save the file first, so nothing was discarded.')
     rmSync(join(worktree, path))
   } else {
     await git(worktree, [...diff, 'HEAD', '--', ...paths])

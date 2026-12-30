@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ingestInbox } from './inbox'
+import { addSeen } from './note'
 import { ollamaEmbedder } from './embed'
 import { importLessons, lessonTitle } from './lessons'
 import { Vault, type Context } from './vault'
@@ -18,6 +20,56 @@ const fix = {
   body: '**When:** pytest hangs for 30 s, then every test fails with `connection refused`.\n**Do:** `docker compose up -d db`, then run pytest.\n**Why:** the fixtures connect on import and never retry.\n**Check:** `pytest -x tests/test_checkout.py` passes in 5 s.'
 }
 const read = (v: Vault, rel: string) => readFileSync(join(v.root, rel), 'utf8')
+
+describe('files in the vault that are not ours', () => {
+  it.skipIf(process.platform === 'win32')('are never reached through a link in its service folder', async () => {
+    const v = new Vault(dir, { embed: async (t) => t.map(() => [1, 0]), model: 'm' })
+    const other = mkdtempSync(join(tmpdir(), 'other-'))
+    mkdirSync(v.root)
+    symlinkSync(other, join(v.root, '.agentdeck'))
+    await expect(v.save(fix, ctx)).rejects.toThrow('link out of the vault')
+    await expect(v.reindex()).resolves.toBe(0)
+    expect(readdirSync(other)).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32')('do not stop a note of the same name from being saved', async () => {
+    const v = new Vault(dir)
+    mkdirSync(join(v.root, 'Projects', 'github.com-acme-shop'), { recursive: true })
+    symlinkSync('/nowhere', join(v.root, 'Projects', 'github.com-acme-shop', `${fix.title}.md`))
+    expect((await v.save(fix, ctx)).name).toBe(`${fix.title} (2)`)
+  })
+
+  it('tells two notes written by hand under one title apart, and keeps the first one’s id', () => {
+    const v = new Vault(dir)
+    mkdirSync(join(v.root, 'General', 'b'), { recursive: true })
+    writeFileSync(join(v.root, 'General', 'Setup.md'), '# Setup\n\nOne')
+    const [alone] = v.notes()
+    writeFileSync(join(v.root, 'General', 'b', 'Setup.md'), '# Setup\n\nTwo')
+    const ids = v.notes().map((n) => n.id)
+    expect(new Set(ids).size).toBe(2)
+    expect(ids).toContain(alone.id)
+    expect(v.notes().map((n) => n.id)).toEqual(ids)
+  })
+
+  it('puts a line into a note as it is written', () => {
+    expect(addSeen('# A\n', "costs $& and $1 and $'", '2026-12-20')).toContain("- costs $& and $1 and $'\n")
+  })
+
+  it('files an inbox note later when the vault was busy, and rejects only what is no note', async () => {
+    const inbox = mkdtempSync(join(tmpdir(), 'inbox-'))
+    writeFileSync(join(inbox, 'a.md'), `---\ntitle: ${fix.title}\ntype: fix\ntags: [x]\n---\n${fix.body}`)
+    mkdirSync(join(inbox, 'folder.md'))
+    const v = new Vault(dir)
+    const save = vi.spyOn(v, 'save').mockRejectedValueOnce(new Error('The vault is busy.'))
+    await ingestInbox(v, inbox, ctx.project)
+    expect(readdirSync(inbox).sort()).toEqual(['_result.md', 'a.md', 'folder.md.rejected'])
+    expect(readFileSync(join(inbox, '_result.md'), 'utf8')).toContain('a.md: not filed yet (The vault is busy.)')
+    save.mockRestore()
+    await ingestInbox(v, inbox, ctx.project)
+    expect(existsSync(join(inbox, 'a.md'))).toBe(false)
+    expect(v.notes()).toHaveLength(1)
+  })
+})
 
 describe('Vault.save', () => {
   it('files a note in the project folder, with indexes people can browse', async () => {

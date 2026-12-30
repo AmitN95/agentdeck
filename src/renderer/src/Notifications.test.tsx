@@ -37,3 +37,11 @@ describe('the notifications bell', () => {
     expect(screen.getByText('Nothing needs you right now.')).toBeTruthy()
   })
 })
+
+describe('a failed session', () => {
+  it('marks the bell urgent', async () => {
+    stubApi({ notices: vi.fn(() => Promise.resolve([notice('f', 'failed')])), onNotices: vi.fn(() => () => {}) })
+    render(<Notifications onOpen={vi.fn()} />)
+    expect((await screen.findByRole('button', { name: 'Notifications, 1 new' })).className).toContain('urgent')
+  })
+})

@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { gitBackup, isGitRepo } from './gitbackup'
-import { removeWorktree, unsaved } from './git'
+import { removeWorktree } from './git'
+import { atRisk } from './recovery'
 import { ingestInbox } from './knowledge/inbox'
 import { addSeen, markSuperseded } from './knowledge/note'
 import { Vault } from './knowledge/vault'
@@ -132,7 +133,7 @@ describe('archiving a session', () => {
     sh(main, 'worktree', 'add', '-q', '-b', 'agent/x', tree)
     sh(tree, 'commit', '-q', '--allow-empty', '-m', 'work')
     writeFileSync(join(tree, 'new.txt'), 'x')
-    expect(await unsaved(tree, 'main')).toEqual({ files: 1, commits: 1 })
+    expect(await atRisk({ repo: main, worktree: tree, branch: 'agent/x', baseBranch: 'main' }, true)).toMatchObject({ files: 1, commits: 1, known: true })
   })
 
   it('leaves a locked worktree where it is', async () => {

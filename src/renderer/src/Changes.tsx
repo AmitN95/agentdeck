@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReviewComment } from '../../shared/review-comments'
 import { ConfirmDialog } from './Confirm'
+import { cleanError } from './errors'
 import type { DiffResult, Session } from '../../shared/types'
 import { Icon } from './Icon'
 
@@ -53,20 +54,44 @@ export function patchLines(chunk: string): DiffLine[] {
 // The line's text is part of the key: once the agent edits it, an unsent comment is not shown beside something else.
 const keyOf = (c: Pick<ReviewComment, 'path' | 'line' | 'side' | 'code'>) => `${c.side}:${c.line}:${c.path}:${c.code}`
 
-// Unsent comments stay while you look at the terminal or another session.
-const drafts = new Map<string, ReviewComment[]>()
+/** What you have not finished here, per session. It stays while you look at the terminal or another session. */
+interface Draft {
+  comments: ReviewComment[]
+  /** Comments still being typed; their text is kept up to date in place. */
+  writing: ReviewComment[]
+  message: string
+  /** The file whose discard can be undone. */
+  undo: string
+}
+const drafts = new Map<string, Draft>()
+const draftOf = (id: string): Draft => {
+  if (!drafts.has(id)) drafts.set(id, { comments: [], writing: [], message: '', undo: '' })
+  return drafts.get(id)!
+}
 
-function CommentBox({ initial, label, onSave, onCancel }: { initial: string; label: string; onSave: (text: string) => void; onCancel: () => void }) {
-  const [text, setText] = useState(initial)
+/** Where a comment being typed belongs now: its line, or the nearest line with the same text once lines above it moved. -1: gone. */
+export function placeOf(lines: DiffLine[], w: Pick<ReviewComment, 'line' | 'side' | 'code'>): number {
+  let best = -1
+  lines.forEach((l, i) => {
+    if (l.at?.side !== w.side || l.text.slice(1) !== w.code) return
+    if (best < 0 || Math.abs(l.at.line - w.line) < Math.abs(lines[best].at!.line - w.line)) best = i
+  })
+  return best
+}
+
+function CommentBox({ comment, label, onSave, onCancel }: { comment: ReviewComment; label: string; onSave: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState(comment.text)
   return (
     <div className="comment-box">
       <textarea
         autoFocus
         rows={3}
+        dir="auto"
         aria-label={label}
         placeholder="What should change here?"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        // Kept as you type, so a new diff or another tab does not lose it.
+        onChange={(e) => (setText(e.target.value), (comment.text = e.target.value))}
         onKeyDown={(e) => {
           if (e.key === 'Escape') (e.stopPropagation(), onCancel())
           else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim()) (e.preventDefault(), onSave(text.trim()))
@@ -80,61 +105,147 @@ function CommentBox({ initial, label, onSave, onCancel }: { initial: string; lab
   )
 }
 
+/** Longer diffs start closed, and show this much of a file until you ask for the rest. */
+const LONG = 1000
+const CAP = 2000
+
+interface PatchActs {
+  write: (c: ReviewComment) => void
+  cancel: (c: ReviewComment) => void
+  keep: (from: ReviewComment, to: ReviewComment) => void
+  remove: (c: ReviewComment) => void
+}
+
+/** One file's diff. Kept as it is while you type elsewhere: a large one takes long to draw. */
+const FilePatch = memo(function FilePatch({ path, lines, reviewable, comments, writing, acts }: { path: string; lines: DiffLine[]; reviewable: boolean; comments: ReviewComment[]; writing: ReviewComment[]; acts: PatchActs }) {
+  const [all, setAll] = useState(false)
+  const boxes = new Map(writing.filter((w) => w.path === path).map((w) => [placeOf(lines, w), w]))
+  const shown = all || Math.max(...boxes.keys()) >= CAP ? lines : lines.slice(0, CAP)
+  if (!lines.length) return <div>No text to show.</div>
+  return (
+    <>
+      {shown.map((l, i) => {
+        const at = reviewable ? l.at : undefined
+        const here = at && { path, ...at, code: l.text.slice(1) }
+        const mine = here && comments.find((c) => keyOf(c) === keyOf(here))
+        const box = here && boxes.get(i)
+        return (
+          <div key={i}>
+            <div className={`line ${l.cls}`}>
+              {here ? (
+                <button className="add-comment" aria-label={`Comment on line ${here.line}${here.side === 'old' ? ', removed' : ''} of ${path}`} onClick={() => !box && acts.write({ ...here, text: mine?.text ?? '' })}>+</button>
+              ) : (
+                <span className="add-comment" />
+              )}
+              <span>{l.text || ' '}</span>
+            </div>
+            {box ? (
+              <CommentBox comment={box} label={`Comment on line ${here.line} of ${path}`} onCancel={() => acts.cancel(box)} onSave={(text) => acts.keep(box, { ...here, text })} />
+            ) : (
+              mine && (
+                <div className="comment">
+                  <span dir="auto">{mine.text}</span>
+                  <button className="link" onClick={() => acts.write({ ...mine })}>Edit</button>
+                  <button className="link" onClick={() => acts.remove(mine)}>Remove</button>
+                </div>
+              )
+            )}
+          </div>
+        )
+      })}
+      {shown.length < lines.length && <button className="link" onClick={() => setAll(true)}>Show the other {(lines.length - shown.length).toLocaleString()} lines</button>}
+    </>
+  )
+})
+
 /** Everything since the branch began, one collapsible diff per file; commit all of what is pending, or some of it. */
 export function Changes({ session, onError }: { session: Session; onError: (m: string) => void }) {
   const [diff, setDiff] = useState<DiffResult | null>(null)
-  const [message, setMessage] = useState('')
   const [note, setNote] = useState('')
   const [opening, setOpening] = useState(false)
+  const [busy, setBusy] = useState<'' | 'commit' | 'send'>('')
   // Files left out of the next commit, and files whose diff is open. With few files they start open.
   const [skipped, setSkipped] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<Set<string> | null>(null)
-  const [comments, setComments] = useState<ReviewComment[]>(() => drafts.get(session.id) ?? [])
-  const [writing, setWriting] = useState('')
   const [discarding, setDiscarding] = useState('')
-  const [undo, setUndo] = useState('')
-  const save = (next: ReviewComment[]) => (drafts.set(session.id, next), setComments(next))
-  useEffect(() => (setComments(drafts.get(session.id) ?? []), setWriting(''), setUndo('')), [session.id])
+  const [, redraw] = useState(0)
+  const { id } = session
+  const { comments, writing, message, undo } = draftOf(id)
+  const update = (patch: Partial<Draft>) => (Object.assign(draftOf(id), patch), redraw((n) => n + 1))
+  const acts = useMemo<PatchActs>(() => {
+    const d = () => draftOf(id)
+    const without = (c: ReviewComment) => d().writing.filter((w) => w !== c)
+    return {
+      // Boxes with text stay open when you start another.
+      write: (c) => update({ writing: [...d().writing.filter((w) => w.text.trim() && keyOf(w) !== keyOf(c)), c] }),
+      cancel: (c) => update({ writing: without(c) }),
+      keep: (from, to) => update({ writing: without(from), comments: [...d().comments.filter((c) => keyOf(c) !== keyOf(from) && keyOf(c) !== keyOf(to)), to] }),
+      remove: (c) => update({ comments: d().comments.filter((x) => x !== c) })
+    }
+  }, [id])
   const reviewable = session.agent !== 'shell'
   const stopped = session.status === 'exited'
-  const plain = (e: Error) => onError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
-  const load = () => void window.api.diff(session.id).then(setDiff).catch((e: Error) => onError(e.message))
-  useEffect(load, [session.id, session.status])
+  const plain = (e: unknown) => onError(cleanError(e))
+  const turn = useRef(0)
+  const load = () => {
+    const mine = ++turn.current
+    void window.api.diff(id).then((d) => mine === turn.current && setDiff(d), (e) => mine === turn.current && plain(e))
+  }
+  useEffect(() => (load(), () => void turn.current++), [id, session.status])
 
   const files = diff?.files ?? []
   const pending = files.filter((f) => f.uncommitted)
   const chosen = pending.filter((f) => !skipped.has(f.path))
-  const chunks = diff ? splitPatch(diff.patch) : []
-  const isOpen = (path: string) => (open ? open.has(path) : files.length <= 5)
+  const patches = useMemo(() => {
+    const chunks = diff ? splitPatch(diff.patch) : []
+    return new Map((diff?.files ?? []).map((f) => {
+      const chunk = chunkFor(chunks, f.path)
+      return [f.path, chunk ? patchLines(chunk) : []] as const
+    }))
+  }, [diff])
+  const isOpen = (path: string) => (open ? open.has(path) : files.length <= 5 && patches.get(path)!.length <= LONG)
+  // The agent changed or removed the line a comment was being typed on.
+  const lost = diff ? writing.filter((w) => w.text.trim() && placeOf(patches.get(w.path) ?? [], w) < 0) : []
   const toggle = (set: Set<string>, value: string) => {
     const next = new Set(set)
     if (!next.delete(value)) next.add(value)
     return next
   }
 
+  const once = async (what: 'commit' | 'send', work: () => Promise<void>) => {
+    if (busy) return
+    setBusy(what)
+    try {
+      await work()
+    } catch (e) {
+      plain(e)
+    } finally {
+      setBusy('')
+    }
+  }
   const commit = () =>
-    void window.api
-      .commit(session.id, message, chosen.length === pending.length ? undefined : chosen.flatMap((f) => (f.from ? [f.from, f.path] : [f.path])))
-      .then((c) => {
-        setNote(`Committed ${c}`)
-        setMessage('')
-        setSkipped(new Set())
-        load()
-      })
-      .catch((e: Error) => onError(e.message))
+    once('commit', async () => {
+      const c = await window.api.commit(id, message, chosen.length === pending.length ? undefined : chosen.flatMap((f) => (f.from ? [f.from, f.path] : [f.path])))
+      setNote(`Committed ${c}`)
+      if (draftOf(id).message === message) update({ message: '' })
+      setSkipped(new Set())
+      load()
+    })
 
   const send = () =>
-    void window.api
-      .sendReview(session.id, comments)
-      .then(() => (save([]), setNote('Comments saved for the agent.')))
-      .catch(plain)
+    once('send', async () => {
+      await window.api.sendReview(id, comments)
+      // Only what was sent: you may have added one meanwhile.
+      update({ comments: draftOf(id).comments.filter((c) => !comments.includes(c)) })
+      setNote('Comments saved for the agent.')
+    })
 
-  const discard = (path: string) => {
+  const discard = async (path: string) => {
+    await window.api.discard(id, path)
     setDiscarding('')
-    void window.api
-      .discard(session.id, path)
-      .then(() => (setUndo(path), setNote(''), load()))
-      .catch(plain)
+    update({ undo: path })
+    setNote('')
+    load()
   }
 
   const pr = session.branchState?.pr
@@ -145,10 +256,10 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
   return (
     <div className="changes">
       <div className="commit-bar">
-        <input value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Commit message" />
-        <button className="primary" disabled={!message.trim() || !chosen.length} onClick={commit}>
+        <input dir="auto" value={message} onChange={(e) => update({ message: e.target.value })} placeholder="Commit message" />
+        <button className="primary" disabled={!message.trim() || !chosen.length || !!busy} onClick={() => void commit()}>
           <Icon name="commit" size={14} />
-          {chosen.length === pending.length ? 'Commit all' : `Commit ${chosen.length} of ${pending.length}`}
+          {busy === 'commit' ? 'Committing…' : chosen.length === pending.length ? 'Commit all' : `Commit ${chosen.length} of ${pending.length}`}
         </button>
         <button onClick={load}>Refresh</button>
         <button
@@ -159,7 +270,7 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
             void window.api
               .openPr(session.id)
               .then((r) => setNote(r.how === 'compare' ? 'Pushed. Finish the pull request in your browser.' : r.how === 'exists' ? 'Opened its pull request.' : 'Pull request created.'))
-              .catch((e: Error) => onError(e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')))
+              .catch(plain)
               .finally(() => setOpening(false))
           }}
         >
@@ -173,25 +284,31 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
           {undo && (
             <>
               <span>Discarded <code>{undo}</code></span>
-              <button className="link" onClick={() => void window.api.undoDiscard(session.id).then(() => (setUndo(''), load())).catch(plain)}>Undo</button>
+              <button className="link" onClick={() => void window.api.undoDiscard(session.id).then(() => (update({ undo: '' }), load())).catch(plain)}>Undo</button>
             </>
           )}
           {!!session.reviewQueued?.length && (
             <>
               <span>The agent is told about your {session.reviewQueued.length === 1 ? 'comment' : `${session.reviewQueued.length} comments`} when it finishes its turn.</span>
-              <button className="link" onClick={() => void window.api.cancelReview(session.id)}>Cancel</button>
+              <button className="link" onClick={() => void window.api.cancelReview(session.id).catch(plain)}>Cancel</button>
             </>
           )}
           <span className="spacer" />
           {comments.length > 0 && (
             <>
               <span>{comments.length === 1 ? '1 comment' : `${comments.length} comments`} not sent</span>
-              <button className="link" onClick={() => save([])}>Clear</button>
-              <button className="primary" disabled={stopped} title={stopped ? 'Resume the session first' : undefined} onClick={send}>Send to agent</button>
+              <button className="link" onClick={() => update({ comments: [] })}>Clear</button>
+              <button className="primary" disabled={stopped || !!busy} title={stopped ? 'Resume the session first' : undefined} onClick={() => void send()}>{busy === 'send' ? 'Sending…' : 'Send to agent'}</button>
             </>
           )}
         </div>
       )}
+      {lost.map((w) => (
+        <div key={keyOf(w)} className="pad">
+          <p className="muted small">The line you were commenting on in <code>{w.path}</code> has changed. It was: <code>{w.code.trim() || 'an empty line'}</code></p>
+          <CommentBox comment={w} label={`Comment on a changed line of ${w.path}`} onCancel={() => acts.cancel(w)} onSave={(text) => acts.keep(w, { ...w, text })} />
+        </div>
+      ))}
       {!diff ? (
         <p className="muted pad">Loading…</p>
       ) : !files.length ? (
@@ -213,7 +330,6 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
         )}
         <ul className="file-list">
           {files.map((f) => {
-            const chunk = chunkFor(chunks, f.path)
             return (
               <li key={f.path}>
                 <div className="file-row">
@@ -233,44 +349,7 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
                 </div>
                 {isOpen(f.path) && (
                   <div className="patch">
-                    {chunk ? (
-                      patchLines(chunk).map((l, i) => {
-                        const at = reviewable ? l.at : undefined
-                        const code = l.text.slice(1)
-                        const key = at ? keyOf({ path: f.path, ...at, code }) : ''
-                        const mine = at ? comments.find((c) => keyOf(c) === key) : undefined
-                        return (
-                          <div key={i}>
-                            <div className={`line ${l.cls}`}>
-                              {at ? (
-                                <button className="add-comment" aria-label={`Comment on line ${at.line}${at.side === 'old' ? ', removed' : ''} of ${f.path}`} onClick={() => setWriting(key)}>+</button>
-                              ) : (
-                                <span className="add-comment" />
-                              )}
-                              <span>{l.text || ' '}</span>
-                            </div>
-                            {at && writing === key ? (
-                              <CommentBox
-                                initial={mine?.text ?? ''}
-                                label={`Comment on line ${at.line} of ${f.path}`}
-                                onCancel={() => setWriting('')}
-                                onSave={(text) => (save([...comments.filter((c) => keyOf(c) !== key), { path: f.path, ...at, code, text }]), setWriting(''))}
-                              />
-                            ) : (
-                              mine && (
-                                <div className="comment">
-                                  <span>{mine.text}</span>
-                                  <button className="link" onClick={() => setWriting(key)}>Edit</button>
-                                  <button className="link" onClick={() => save(comments.filter((c) => c !== mine))}>Remove</button>
-                                </div>
-                              )
-                            )}
-                          </div>
-                        )
-                      })
-                    ) : (
-                      <div>No text to show.</div>
-                    )}
+                    <FilePatch path={f.path} lines={patches.get(f.path)!} reviewable={reviewable} comments={comments} writing={writing} acts={acts} />
                   </div>
                 )}
               </li>

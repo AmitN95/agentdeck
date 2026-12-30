@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { RetroPlan, RetroState } from '../../shared/types'
 
-const short = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+import { cleanError as short } from './errors'
 
 /** Settings → Knowledge → Build from past work: see the size of it, run it, then keep the notes worth keeping. */
 export function RetroBox() {

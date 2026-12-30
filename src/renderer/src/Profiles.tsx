@@ -11,7 +11,8 @@ import { ModelPicker } from './ModelPicker'
 import { RivalModelTip } from './RivalModelTip'
 import { fromRows, toRows, type McpRow } from './mcpRows'
 
-const reason = (e: unknown) => String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+import { cleanError as reason } from './errors'
+import { useDiscard } from './Discard'
 
 const BLANK: ProfileInput = { title: '', instructions: '', model: '', agents: [], reviewer: '', mcp: '', strictMcp: false, skills: [], savers: [], allow: [], deny: [], hooks: '', env: {}, setup: '', check: '' }
 
@@ -242,7 +243,6 @@ function Editor({ initial, teams, onClose, onSaved }: { initial: ProfileInput; t
   const [agents, setAgents] = useState<AgentHubView['agents']>([])
   const [savers, setSavers] = useState<SaverInfo[]>([])
   const [busy, setBusy] = useState(false)
-  const [discard, setDiscard] = useState(false)
   const [dirty, setDirty] = useState(!initial.id && !!initial.title)
   const [error, setError] = useState('')
   useEffect(() => void window.api.agentHub().then((v) => setAgents(v?.agents ?? [])), [])
@@ -250,7 +250,7 @@ function Editor({ initial, teams, onClose, onSaved }: { initial: ProfileInput; t
   const set = (patch: Partial<ProfileInput>) => (setDirty(true), setP((cur) => ({ ...cur, ...patch })))
   const good = teams.filter((t) => !t.why)
   const toggle = (list: string[], id: string, on: boolean) => (on ? [...list, id] : list.filter((x) => x !== id))
-  const close = () => (dirty ? setDiscard(true) : onClose())
+  const { close, ask } = useDiscard(dirty, onClose, 'What you changed in this profile has not been saved.')
   const editRows = (next: McpRow[]) => (setDirty(true), setRows(next))
   const switchMcp = () => {
     setError('')
@@ -508,11 +508,7 @@ function Editor({ initial, teams, onClose, onSaved }: { initial: ProfileInput; t
           </button>
         </div>
       </div>
-      {discard && (
-        <ConfirmDialog title="Discard your changes?" confirmLabel="Discard" danger onCancel={() => setDiscard(false)} onConfirm={onClose}>
-          <p>What you changed in this profile has not been saved.</p>
-        </ConfirmDialog>
-      )}
+      {ask}
     </Modal>
   )
 }

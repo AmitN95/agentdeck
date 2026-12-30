@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { LinearStatus } from '../../shared/types'
 import { Icon } from './Icon'
+import { cleanError } from './errors'
 
 const KEY_PAGE = 'https://linear.app/settings/account/security'
 
@@ -11,14 +12,18 @@ export function LinearSection() {
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    void window.api.linearStatus().then(setStatus)
+    void window.api.linearStatus().then(setStatus, (e) => setStatus({ connected: false, remembered: false, error: cleanError(e) }))
   }, [])
 
   const connect = async () => {
     setBusy(true)
-    const s = await window.api.linearConnect(key)
-    setStatus(s)
-    if (s.connected) setKey('')
+    try {
+      const s = await window.api.linearConnect(key)
+      setStatus(s)
+      if (s.connected) setKey('')
+    } catch (e) {
+      setStatus({ connected: false, remembered: false, error: cleanError(e) })
+    }
     setBusy(false)
   }
 
@@ -42,7 +47,8 @@ export function LinearSection() {
                 : 'This computer has no keychain, so the key is kept only until AgentDeck quits.'}
             </span>
           </div>
-          <button onClick={() => void window.api.linearDisconnect().then(setStatus)}>Disconnect</button>
+          {status.error && <div className="error" role="alert">{status.error}</div>}
+          <button onClick={() => void window.api.linearDisconnect().then(setStatus, (e) => setStatus({ ...status, error: cleanError(e) }))}>Disconnect</button>
         </div>
       ) : (
         <form

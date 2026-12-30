@@ -77,6 +77,17 @@ describe('safe handoff', () => {
     expect(await stopAgent('claude', io, { times })).toBe('not-running')
   })
 
+  it('hears the answer of an agent whose screen is already full', async () => {
+    const { io, sent } = fakeAgent()
+    // The kept screen stops growing at its limit; the total does not.
+    const full = '.'.repeat(20_000)
+    const grown = io.screen
+    const started = Date.now()
+    await stopAgent('claude', { ...io, screen: () => (full + grown()).slice(-20_000), output: () => grown().length + sent.join('').length }, { times: { ...times, wrapUp: 5000 } })
+    expect(sent).toContain('/exit')
+    expect(Date.now() - started).toBeLessThan(4000)
+  })
+
   it('recognizes choice prompts', () => {
     expect(awaitingChoice('\x1b[1mDo you want to make this edit?\x1b[0m\n❯ 1. Yes')).toBe(true)
     expect(awaitingChoice('Overwrite? [y/N] (y/N)')).toBe(true)

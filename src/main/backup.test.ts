@@ -67,6 +67,7 @@ interface FakeTeam {
   partial?: string
   restored: { lessons: Learning[]; replace: boolean }[]
   history?: Decision[]
+  lostHistory?: string
   restoredHistory?: Decision[][]
 }
 
@@ -85,11 +86,11 @@ function fakeTeams(...list: FakeTeam[]): Teams {
     canReplace: async () => t.replace ?? false,
     restore: async (lessons: Learning[], replace: boolean) => {
       t.restored.push({ lessons, replace })
-      return { refused: 0, queued: 0 }
+      return { refused: 0, queued: 0, waiting: 0 }
     },
-    decisions: async () => {
+    history: async () => {
       if (t.fail) throw new Error(t.fail)
-      return t.history ?? []
+      return { decisions: t.history ?? [], error: t.lostHistory }
     },
     restoreDecisions: async (list: Decision[]) => {
       ;(t.restoredHistory ??= []).push(list)
@@ -207,6 +208,12 @@ describe('the decision history in a backup', () => {
     expect((await collect(fakeTeams(team('t3', 'Down', [], { fail: 'offline' })))).decisions).toBeUndefined()
   })
 
+  it('marks the backup incomplete when a team’s history could not be read', async () => {
+    const got = await collect(fakeTeams(team('t1', 'Acme', [lesson('a', 'Use pnpm')], { lostHistory: 'timed out' })))
+    expect(incomplete(got)).toEqual(['Acme: its decision history could not be read (timed out)'])
+    expect(got.teams[0].lessons).toHaveLength(1)
+  })
+
   it('is restored with the team it was mapped to, and only that team’s entries', async () => {
     const file = join(tmp(), 'b.md')
     writeFileSync(
@@ -264,7 +271,7 @@ describe('importing a backup', () => {
   it('applies each conflict choice: keep, replace, or both under a new id', async () => {
     const mine = team('t1', 'Acme', [lesson('a', 'Use pnpm'), lesson('b', 'Run tests last'), lesson('d', 'Different')], { replace: true })
     const result = await apply(fakeTeams(mine), backupFile(), { old1: 't1' }, { b: 'replace', d: 'both' })
-    expect(result).toEqual({ added: 2, replaced: 1, kept: 0, refused: 0, queued: 0 })
+    expect(result).toEqual({ added: 2, replaced: 1, kept: 0, refused: 0, queued: 0, waiting: 0 })
     const [fresh, replaced] = mine.restored
     expect(fresh.replace).toBe(false)
     expect(fresh.lessons.map((l) => l.text)).toEqual(['New lesson', 'Other text'])
@@ -275,7 +282,7 @@ describe('importing a backup', () => {
   it('keeps the current lesson when replacing is not allowed or nothing was chosen', async () => {
     const mine = team('t1', 'Acme', [lesson('b', 'Run tests last'), lesson('d', 'Different')], { replace: false })
     const result = await apply(fakeTeams(mine), backupFile(), { old1: 't1', old2: 'nope' }, { b: 'replace' })
-    expect(result).toEqual({ added: 2, replaced: 0, kept: 2, refused: 0, queued: 0 })
+    expect(result).toEqual({ added: 2, replaced: 0, kept: 2, refused: 0, queued: 0, waiting: 0 })
     expect(mine.restored[1]).toEqual({ lessons: [], replace: true })
   })
 })

@@ -13,6 +13,18 @@ export interface Snapshot {
   lessons: (Learning & { teamId: string })[]
   shared: { teamId: string; kind: 'skill' | 'tool'; id: string; name: string; author: string; repo?: string }[]
   mine: Session[]
+  /** Teams that could not be asked who is working. */
+  away?: string[]
+  /** Teams nobody has got an answer from yet: their first one is a baseline, not news. */
+  unseen?: string[]
+}
+
+/** A look in which a team that could not be asked keeps what it last said, so going offline is not everyone leaving. */
+export function settled(prev: Snapshot | null, look: Snapshot): Snapshot {
+  const away = new Set(look.away ?? [])
+  if (!away.size) return look
+  const known = (p: Presence) => !away.has(p.teamId ?? '')
+  return { ...look, presence: [...look.presence.filter(known), ...(prev?.presence ?? []).filter((p) => !known(p))], unseen: prev ? [...away].filter((t) => prev.unseen?.includes(t)) : [...away] }
 }
 
 const project = (repo: string) => repo.split('/').pop() ?? repo
@@ -29,7 +41,7 @@ export function diffActivity(prev: Snapshot | null, next: Snapshot, me: (teamId:
   const before = new Map(prev.presence.map((p) => [`${p.teamId}:${p.id}`, p]))
   const after = new Map(next.presence.map((p) => [`${p.teamId}:${p.id}`, p]))
   for (const [k, p] of after) {
-    if (!before.has(k)) ev({ id: `start:${k}`, teamId: p.teamId ?? '', kind: 'started', who: who(p), project: project(p.repo), text: clip(p.title, 100) })
+    if (!before.has(k) && !prev.unseen?.includes(p.teamId ?? '')) ev({ id: `start:${k}`, teamId: p.teamId ?? '', kind: 'started', who: who(p), project: project(p.repo), text: clip(p.title, 100) })
   }
   for (const [k, p] of before) {
     const n = after.get(k)

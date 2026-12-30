@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -67,6 +67,18 @@ describe("a repository's .agentdeck.json", () => {
       expect(pin.teams).toEqual([])
       expect(lockReason('github.com/acme/shop', pin, team())).toMatch(/\.agentdeck\.json is not valid/)
     }
+  })
+
+  it('shares nothing when the file is there and cannot be read', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pin-'))
+    mkdirSync(join(dir, PIN_FILE))
+    expect(readPin(dir)).toMatchObject({ teams: [], invalid: expect.stringContaining('cannot be read') })
+    if (process.platform !== 'win32') {
+      const linked = mkdtempSync(join(tmpdir(), 'pin-'))
+      symlinkSync('/nowhere', join(linked, PIN_FILE))
+      expect(readPin(linked)?.invalid).toContain('shared with no team')
+    }
+    expect(readPin(join(dir, 'gone'))).toBeNull()
   })
 
   it('names what refused: the pin first, then the team list', () => {

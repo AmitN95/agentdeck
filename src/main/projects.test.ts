@@ -96,3 +96,15 @@ describe('projects', () => {
     process.env.GIT_AUTHOR_NAME = name
   })
 })
+
+it('a remembered folder whose repository is broken stays in the list, without a key', async () => {
+  const home = dir()
+  const projects = new Projects(join(home, 'projects.json'))
+  const good = await projects.create(home, 'good')
+  const broken = dir()
+  projects.remember(broken)
+  const list = await projects.list([])
+  expect(list.map((p) => p.path)).toEqual([broken, good])
+  expect(list[0].published).toBe(false)
+  expect(list[1].key).toBe('local/good')
+})

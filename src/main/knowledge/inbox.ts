@@ -11,7 +11,8 @@ const MAX_BYTES = 60_000
  * The fallback for agents without the notes tools (Gemini, or any agent when `node` is missing): a Markdown file dropped
  * in `.agentdeck/inbox/` with `title`, `type` and `tags` in its frontmatter. Each file goes through the same Vault.save as a
  * tool call, is removed when filed, and its outcome is written to `_result.md`. A file that cannot be filed is renamed
- * `.rejected` (never lost, never retried) with the reason in `_result.md`.
+ * `.rejected` (never lost, never retried) with the reason in `_result.md`; when it was the vault that could not take it
+ * (busy, a full disk), it stays and is tried again.
  */
 export async function ingestInbox(vault: Vault, dir: string, project: string): Promise<number> {
   let names: string[]
@@ -25,6 +26,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
   const lines: string[] = []
   for (const f of names) {
     const file = join(dir, f)
+    let read = false
     try {
       // Open first, then check the open file (not the path), so it cannot change between the check and the read; a symlink is refused.
       const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
@@ -36,6 +38,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       } finally {
         closeSync(fd)
       }
+      read = true
       const { data, body: rest } = splitFrontmatter(text)
       const str = (v: string | string[] | undefined) => oneLine(Array.isArray(v) ? v.join(', ') : v)
       const title = str(data.title) || oneLine(/^#\s+(.+)$/m.exec(rest)?.[1]) || f.replace(/\.md$/, '')
@@ -45,6 +48,10 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       if (r.status === 'rejected') renameSync(file, `${file}.rejected`)
       else rmSync(file)
     } catch (e) {
+      if (read || ['EMFILE', 'ENFILE', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) {
+        lines.push(`- ${f}: not filed yet (${(e as Error).message}) It is tried again by itself.`)
+        continue
+      }
       lines.push(`- ${f}: could not be filed (${(e as Error).message})`)
       try {
         renameSync(file, `${file}.rejected`)

@@ -46,13 +46,16 @@ export async function collect(teams: Teams): Promise<Backup> {
       ...(await t.snapshot().then(
         (s) => ({ lessons: s.lessons, complete: s.complete, note: s.reason }),
         (e: Error) => ({ lessons: [], complete: false, note: e.message })
-      ))
+      )),
+      // The decision history, whole: it is append-only, so a backup is a faithful copy.
+      history: await t.history('all').catch((e: Error) => ({ decisions: [], error: e.message }))
     }))
   )
+  const decisions = all.flatMap((t) => t.history.decisions.map((d) => ({ ...d, teamId: t.id })))
+  const lists = all.map(({ history, ...t }) => (t.complete && history.error ? { ...t, complete: false, note: `its decision history could not be read (${history.error.slice(0, 160)})` } : t))
   const skills = skillSource ? await skillSource().catch(() => []) : []
-  // The decision history of every team, whole: it is append-only, so a backup is a faithful copy.
-  const decisions = (await Promise.all(list.map(async (t) => (await t.decisions('all').catch(() => [])).map((d) => ({ ...d, teamId: t.id }))))).flat()
-  return { exportedAt: new Date().toISOString(), teams: all, ...(toolSource ? { tools: toolSource() } : {}), ...(skills.length ? { skills } : {}), ...(agentSource?.().length ? { agents: agentSource() } : {}), ...(profileSource?.().length ? { profiles: profileSource() } : {}), ...(decisions.length ? { decisions } : {}) }
+
+  return { exportedAt: new Date().toISOString(), teams: lists, ...(toolSource ? { tools: toolSource() } : {}), ...(skills.length ? { skills } : {}), ...(agentSource?.().length ? { agents: agentSource() } : {}), ...(profileSource?.().length ? { profiles: profileSource() } : {}), ...(decisions.length ? { decisions } : {}) }
 }
 
 export const count = (b: Backup) => b.teams.reduce((n, t) => n + t.lessons.length, 0)
@@ -76,23 +79,29 @@ export function readBackupFile(file: string): Backup {
 
 export function preview(file: string): ImportPreview {
   const b = readBackupFile(file)
+  // A profile is checked only here: one that is refused is left out, and counted with the damaged ones.
+  let refused = 0
+  const profiles = (b.profiles ?? []).flatMap((raw) => {
+    try {
+      const p = readProfile(raw)
+      return [{ id: p.id, title: p.title, commands: profileCommands(p) }]
+    } catch {
+      refused++
+      return []
+    }
+  })
+  const damaged = (b.damaged ?? 0) + refused
   return {
     file,
     exportedAt: b.exportedAt,
+    ...(damaged && { damaged }),
     teams: b.teams.map((t) => ({
       id: t.id,
       name: t.name,
       count: t.lessons.length
     })),
     tools: b.tools?.accepted.length ?? 0,
-    profiles: (b.profiles ?? []).flatMap((raw) => {
-      try {
-        const p = readProfile(raw)
-        return [{ id: p.id, title: p.title, commands: profileCommands(p) }]
-      } catch {
-        return []
-      }
-    }),
+    profiles,
     agents: (b.agents ?? []).map((a) => ({ id: a.id, title: a.title, when: a.when, items: a.checklist.length })),
     skills: (b.skills ?? []).map((s, i) => ({ key: i, teamId: s.teamId, teamName: s.teamName, name: s.name, description: s.description, author: s.author, files: s.files }))
   }
@@ -130,9 +139,9 @@ export async function apply(
   file: string,
   mapping: Record<string, string>,
   choices: Record<string, 'keep' | 'replace' | 'both'>
-): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }> {
+): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number; waiting: number }> {
   const b = readBackupFile(file)
-  const result = { added: 0, replaced: 0, kept: 0, refused: 0, queued: 0 }
+  const result = { added: 0, replaced: 0, kept: 0, refused: 0, queued: 0, waiting: 0 }
   for (const src of b.teams) {
     const to = mapping[src.id]
     if (!to || !teams.has(to)) continue
@@ -155,6 +164,7 @@ export async function apply(
     result.replaced += replace.length - notReplaced.refused
     result.refused += notAdded.refused + notReplaced.refused
     result.queued += notAdded.queued + notReplaced.queued
+    result.waiting += notAdded.waiting + notReplaced.waiting
   }
   return result
 }
@@ -174,7 +184,7 @@ export class BackupScheduler {
   ) {
     let saved: Partial<BackupStatus> = {}
     try {
-      saved = JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<BackupStatus>
+      saved = (JSON.parse(readFileSync(stateFile, 'utf8')) as Partial<BackupStatus> | null) ?? {}
     } catch {
       /* first run */
     }

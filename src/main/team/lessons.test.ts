@@ -34,7 +34,7 @@ describe('LessonsService', () => {
     expect(cfg.args[0]).toBe(join(home, 'mcp', 'lessons-mcp.js'))
     expect(readFileSync(cfg.args[0], 'utf8')).toBe('console.log("server")')
     const line = agentCommand('claude', '/bin/claude', false, home, 'do it', undefined, e).replace(/^& /, '')
-    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt '.*save_lesson.*' 'do it'$/)
+    expect(line).toMatch(/^'\/bin\/claude' --mcp-config '[^']+' --append-system-prompt '.*save_lesson.*' -- 'do it'$/)
     expect((await make().extras({ ...who, agent: 'ollama' }))!.flags).toContain('--mcp-config')
   })
 
@@ -74,6 +74,18 @@ describe('LessonsService', () => {
     } finally {
       rmSync(worktree, { recursive: true, force: true })
     }
+  })
+
+  it('writes nothing into a .gemini/settings.json the repository keeps in git', async () => {
+    const worktree = mkdtempSync(join(tmpdir(), 'agentdeck-gemini-git-'))
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@b', '-c', 'commit.gpgsign=false', ...a], { cwd: worktree })
+    git('init', '-q')
+    mkdirSync(join(worktree, '.gemini'))
+    writeFileSync(join(worktree, '.gemini', 'settings.json'), '{}')
+    git('add', '.')
+    git('commit', '-qm', 'x')
+    expect(await make().extras({ ...who, agent: 'gemini', worktree })).toBeNull()
+    expect(readFileSync(join(worktree, '.gemini', 'settings.json'), 'utf8')).toBe('{}')
   })
 
   it('leaves a hand-written, invalid .gemini/settings.json alone instead of overwriting it', async () => {

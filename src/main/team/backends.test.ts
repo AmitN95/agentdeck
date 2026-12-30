@@ -40,14 +40,17 @@ afterEach(() => vi.unstubAllGlobals())
 describe('http()', () => {
   it('turns a network failure into a message that names the host', async () => {
     vi.stubGlobal('fetch', () => Promise.reject(new Error('connect ECONNREFUSED')))
-    await expect(http('http://team.example.com:8787/v1/whoami')).rejects.toThrow('Cannot reach team.example.com:8787: connect ECONNREFUSED')
+    await expect(http('http://team.example.com:8787/v1/whoami')).rejects.toThrow('Cannot reach team.example.com:8787. Check the address and that the server is running.')
+    vi.stubGlobal('fetch', () => Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('x'), { code: 'CERT_HAS_EXPIRED' }) })))
+    await expect(http('https://team.example.com/')).rejects.toThrow('Its certificate is not accepted (CERT_HAS_EXPIRED).')
+    await expect(http('team.example.com')).rejects.toThrow('That is not a web address.')
   })
 
   it('says the token was rejected for 401, and for a bare 403', async () => {
     fakeFetch(() => ({ status: 401, body: { error: 'invalid token' } }))
-    await expect(http('http://x/y')).rejects.toThrow(/answered 401: the token was rejected/)
+    await expect(http('http://x/y')).rejects.toThrow('x did not accept this token.')
     fakeFetch(() => ({ status: 403, raw: '' }))
-    await expect(http('http://x/y')).rejects.toThrow(/answered 403: the token was rejected/)
+    await expect(http('http://x/y')).rejects.toThrow('x did not accept this token.')
   })
 
   it('shows the explanation a server gives for a refusal', async () => {
@@ -70,8 +73,8 @@ describe('http()', () => {
   })
 
   it('gives up after the timeout instead of hanging', async () => {
-    vi.stubGlobal('fetch', (_u: string, init: RequestInit) => new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(new Error('aborted')))))
-    await expect(http('http://x/y', { timeoutMs: 20 })).rejects.toThrow(/Cannot reach x/)
+    vi.stubGlobal('fetch', (_u: string, init: RequestInit) => new Promise((_r, rej) => init.signal!.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'TimeoutError' })))))
+    await expect(http('http://x/y', { timeoutMs: 20 })).rejects.toThrow('Cannot reach x. It did not answer in time.')
   })
 })
 

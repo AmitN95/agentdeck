@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Session, SharedTool } from '../../shared/types'
 import { SAVERS } from '../savers'
-import { contextSlug } from '../store'
+import { contextSlug } from '../contextlink'
 import { ToolFinder, sha256 } from './index'
 
 const repoKey = 'github.com/acme/shop'

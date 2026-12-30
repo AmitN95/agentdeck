@@ -3,7 +3,7 @@ import type { ContextEntry, ContextFile, ContextPreview, ContextSet, TeamContext
 import { CONTEXT_LIMITS, TEAM_SCOPE, formatSize, layersFor, normalizeScope, renderContext, safeFileName } from '../../shared/context'
 import { Icon } from './Icon'
 
-const clean = (e: Error) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+import { cleanError as clean } from './errors'
 const OTHER = '\0other'
 
 /** Reads a text file chosen by the person. Binary files are refused here and again in the main process. */
@@ -21,6 +21,15 @@ async function readTextFile(file: File): Promise<ContextFile> {
 
 const empty = (): ContextSet => ({ prompt: '', mode: 'extend', files: [] })
 const sizeOf = (s: ContextSet) => new TextEncoder().encode(s.prompt).length + s.files.reduce((n, f) => n + new TextEncoder().encode(f.content).length, 0)
+
+const savedOf = (e?: ContextEntry): ContextSet => (e ? { prompt: e.prompt, mode: e.mode, files: e.files } : empty())
+const versionOf = (e?: ContextEntry) => (e ? `${e.id}|${e.updatedAt}` : '')
+
+/**
+ * What you typed and have not saved, per team and place, with the saved version it started from. Looking at another place,
+ * another tab or a teammate's update does not lose it.
+ */
+export const contextDrafts = new Map<string, { set: ContextSet; from: string }>()
 
 /** Tools → Initial context: a preprompt and reference files per team and per project, given to every new session. */
 export function InitialContextPanel() {
@@ -63,23 +72,37 @@ function TeamBlock({ view, setViews, setError }: { view: TeamContextView; setVie
   const current = key ? approved(key) : undefined
   const waiting = view.entries.filter((e) => e.status === 'proposed')
 
+  const [, redraw] = useState(0)
+  // By what the list says, not by the name typed under Another project, which changes with every key.
+  const place = `${view.teamId}|${scope}`
+  const mine = contextDrafts.get(place)
+  const keep = (set: ContextSet | null) => {
+    if (!set || JSON.stringify(set) === JSON.stringify(savedOf(current))) contextDrafts.delete(place)
+    else contextDrafts.set(place, { set, from: mine?.from ?? versionOf(current) })
+    redraw((n) => n + 1)
+  }
+
+  /** Whether it worked. */
   const act = async (p: Promise<TeamContextView[]>) => {
+    let ok = false
     setBusy(true)
     setError('')
     try {
       setViews(await p)
+      ok = true
     } catch (e) {
       setError(clean(e as Error))
     }
     setBusy(false)
+    return ok
   }
-  const label = (s: string) => (s === TEAM_SCOPE ? 'The whole team (every project)' : s)
+  const label = (s: string) => (s === TEAM_SCOPE ? (view.personal ? 'All my projects' : 'The whole team (every project)') : s)
 
   return (
     <div className="ctx-team">
       <h3>
         <Icon name="users" size={14} />
-        {view.teamName}
+        <bdi>{view.teamName}</bdi>
         {view.admin && !view.personal && <span className="pill">admin</span>}
       </h3>
       <p className="muted small">
@@ -97,7 +120,7 @@ function TeamBlock({ view, setViews, setError }: { view: TeamContextView; setVie
         <div className="ctx-group">
           <div className="results-label">{view.admin ? 'Waiting for your approval' : 'Your proposals, waiting for the admin'}</div>
           {waiting.map((e) => (
-            <Proposal key={e.id} entry={e} admin={view.admin} busy={busy} act={(approve) => act(window.api.decideContext(view.teamId, e.id, approve))} withdraw={() => act(window.api.removeContext(view.teamId, e.id))} />
+            <Proposal key={e.id} entry={e} admin={view.admin} busy={busy} act={(approve) => void act(window.api.decideContext(view.teamId, e.id, approve))} withdraw={() => void act(window.api.removeContext(view.teamId, e.id))} />
           ))}
         </div>
       )}
@@ -116,14 +139,22 @@ function TeamBlock({ view, setViews, setError }: { view: TeamContextView; setVie
       </div>
       {key && (
         <Editor
-          // A fresh editor for each team, place and saved version.
-          key={`${view.teamId}|${key}|${current?.id ?? ''}|${current?.updatedAt ?? ''}`}
+          key={place}
+          draft={mine?.set ?? savedOf(current)}
+          setDraft={keep}
+          newer={!!mine && mine.from !== versionOf(current)}
           view={view}
           scope={key}
           current={current}
           busy={busy}
-          save={(set) => act(window.api.saveContext(view.teamId, key, set))}
-          remove={current ? () => act(window.api.removeContext(view.teamId, current.id)) : undefined}
+          save={async (set) => {
+            if (await act(window.api.saveContext(view.teamId, key, set))) {
+              // Typed while it was saving: that stays.
+              if (contextDrafts.get(place)?.set === set) contextDrafts.delete(place)
+              redraw((n) => n + 1)
+            }
+          }}
+          remove={current ? async () => void (await act(window.api.removeContext(view.teamId, current.id))) : undefined}
           team={approved(TEAM_SCOPE)}
         />
       )}
@@ -176,6 +207,9 @@ function Proposal({ entry, admin, busy, act, withdraw }: { entry: ContextEntry; 
 }
 
 function Editor({
+  draft,
+  setDraft,
+  newer,
   view,
   scope,
   current,
@@ -184,6 +218,10 @@ function Editor({
   save,
   remove
 }: {
+  draft: ContextSet
+  setDraft: (set: ContextSet | null) => void
+  /** Another version was saved since you started typing. */
+  newer: boolean
   view: TeamContextView
   scope: string
   current?: ContextEntry
@@ -193,11 +231,13 @@ function Editor({
   remove?: () => Promise<void>
 }) {
   const project = scope !== TEAM_SCOPE
-  const [draft, setDraft] = useState<ContextSet>(current ? { prompt: current.prompt, mode: current.mode, files: current.files } : empty())
+  // Files are read in the background: they join what is typed by then.
+  const now = useRef(draft)
+  now.current = draft
   const [problem, setProblem] = useState('')
   const picker = useRef<HTMLInputElement>(null)
   const size = sizeOf(draft)
-  const dirty = JSON.stringify(draft) !== JSON.stringify(current ? { prompt: current.prompt, mode: current.mode, files: current.files } : empty())
+  const dirty = JSON.stringify(draft) !== JSON.stringify(savedOf(current))
   const tooBig = draft.prompt.length > CONTEXT_LIMITS.prompt || size > CONTEXT_LIMITS.totalBytes || draft.files.length > CONTEXT_LIMITS.files
   const blank = !draft.prompt.trim() && !draft.files.length
 
@@ -206,13 +246,11 @@ function Editor({
     setProblem('')
     try {
       const read = await Promise.all([...list].map(readTextFile))
-      setDraft((d) => {
-        // A file with the same name replaces the earlier one.
-        const files = [...d.files.filter((f) => !read.some((r) => r.name.toLowerCase() === f.name.toLowerCase())), ...read]
-        return { ...d, files }
-      })
+      const d = now.current
+      // A file with the same name replaces the earlier one.
+      setDraft({ ...d, files: [...d.files.filter((f) => !read.some((r) => r.name.toLowerCase() === f.name.toLowerCase())), ...read] })
     } catch (e) {
-      setProblem((e as Error).message)
+      setProblem(clean(e))
     }
   }
 
@@ -225,13 +263,22 @@ function Editor({
 
   return (
     <div className="ctx-editor">
+      {newer && (
+        <p className="warn" role="status">
+          {current ? 'This place has a saved version you did not start from. Saving replaces it.' : 'The version you started from was removed.'}{' '}
+          <button type="button" className="link" onClick={() => setDraft(null)}>
+            {current ? 'Drop my changes and show it' : 'Drop my changes'}
+          </button>
+        </p>
+      )}
       <label htmlFor={`ctx-p-${view.teamId}`}>Preprompt</label>
       <textarea
         id={`ctx-p-${view.teamId}`}
         rows={7}
+        dir="auto"
         value={draft.prompt}
         onChange={(e) => setDraft({ ...draft, prompt: e.target.value })}
-        placeholder={project ? 'How to work in this project: conventions, how to run and test it, what to avoid…' : 'How this team works: rules every project follows, tone, review habits…'}
+        placeholder={project ? 'How to work in this project: conventions, how to run and test it, what to avoid…' : view.personal ? 'How you work: rules every project follows, tone, review habits…' : 'How this team works: rules every project follows, tone, review habits…'}
       />
       <div className="muted small">
         {draft.prompt.length.toLocaleString('en')} / {CONTEXT_LIMITS.prompt.toLocaleString('en')} characters

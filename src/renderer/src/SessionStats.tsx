@@ -1,4 +1,5 @@
 import { useDialog } from './dialog'
+import { cleanError } from './errors'
 import { AskReview } from './AskReview'
 import { GivenLessons } from './GivenLessons'
 import { useEffect, useState } from 'react'
@@ -166,7 +167,7 @@ export function SessionStats({ session, onError }: { session: Session; onError?:
                 onClick={async () => {
                   setAsking(false)
                   setHanding(true)
-                  await window.api.handoff(session.id, force).catch((e: Error) => onError?.(e.message))
+                  await window.api.handoff(session.id, force).catch((e) => onError?.(cleanError(e)))
                   setHanding(false)
                   setForce(false)
                 }}

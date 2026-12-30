@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { git, normalizeRemote } from './git'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { git } from './git'
 import { writePrivate } from './backup'
 
 /**
@@ -29,12 +31,50 @@ export async function isGitRepo(dir: string): Promise<boolean> {
   )
 }
 
+/** The computer an SSH address means: your SSH settings may give github.com another name. null when ssh cannot say. */
+const sshHost = (host: string): Promise<string | null> =>
+  promisify(execFile)('ssh', ['-G', '--', host], { timeout: 10_000, windowsHide: true }).then(
+    ({ stdout }) => /^hostname (\S+)$/m.exec(stdout)?.[1] ?? null,
+    () => null
+  )
+
+/** Where a remote leads: a repository on GitHub, somewhere else (another host, a folder), or null when that cannot be told. */
+export async function whereTo(remote: string, resolve: (host: string) => Promise<string | null> = sshHost): Promise<{ github: string } | 'elsewhere' | null> {
+  const url = remote.trim()
+  let host: string
+  let path: string
+  let ssh = false
+  const web = /^([a-z][a-z0-9+.-]*):\/\/(?:[^/@]*@)?(\[[^\]]*\]|[^/:]*)(?::\d*)?\/(.*)$/i.exec(url)
+  // "host:path" as scp writes it. A drive letter, or a slash before the colon, makes it a folder.
+  const scp = web ? null : /^(?:[^/@:]+@)?([^/:@]{2,}):(.+)$/.exec(url)
+  if (web) {
+    if (web[1].toLowerCase() === 'file') return 'elsewhere'
+    ;[, , host, path] = web
+    ssh = /ssh/i.test(web[1])
+  } else if (scp) {
+    ;[, host, path] = scp
+    ssh = true
+  } else return 'elsewhere'
+  if (ssh) {
+    // A name that starts with a dash is no host, and nothing to hand to a program.
+    const real = host.startsWith('-') ? null : await resolve(host)
+    if (!real) return null
+    host = real
+  }
+  if (!/^(www\.|ssh\.)?github\.com\.?$/i.test(host)) return 'elsewhere'
+  const m = /^\/*([\w.-]+)\/([\w.-]+?)(?:\.git)?\/*$/.exec(path)
+  return m ? { github: `${m[1]}/${m[2]}` } : null
+}
+
 /** true / false from GitHub's public API (a private repository answers 404 there); null when unknown. */
-export async function githubPublic(remote: string, fetchFn: typeof fetch = fetch): Promise<boolean | null> {
-  const m = /^github\.com\/([\w.-]+)\/([\w.-]+)$/.exec(normalizeRemote(remote))
-  if (!m) return null
+export async function githubPublic(remote: string, fetchFn: typeof fetch = fetch, resolve?: (host: string) => Promise<string | null>): Promise<boolean | null> {
+  const to = await whereTo(remote, resolve)
+  return to && to !== 'elsewhere' ? repoPublic(to.github, fetchFn) : null
+}
+
+async function repoPublic(repo: string, fetchFn: typeof fetch): Promise<boolean | null> {
   try {
-    const r = await fetchFn(`https://api.github.com/repos/${m[1]}/${m[2]}`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) })
+    const r = await fetchFn(`https://api.github.com/repos/${repo}`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(8000) })
     if (r.status === 404) return false
     if (!r.ok) return null
     return (await r.json()).private === false
@@ -51,7 +91,7 @@ export interface GitBackupResult {
   note?: string
 }
 
-export async function gitBackup(dir: string, text: string, message: string, fetchFn: typeof fetch = fetch): Promise<GitBackupResult> {
+export async function gitBackup(dir: string, text: string, message: string, fetchFn: typeof fetch = fetch, resolve?: (host: string) => Promise<string | null>): Promise<GitBackupResult> {
   if (!(await isGitRepo(dir))) throw new Error('The backup folder is not the top folder of a git repository.')
   const file = join(dir, GIT_FILE)
   let before = ''
@@ -79,9 +119,16 @@ export async function gitBackup(dir: string, text: string, message: string, fetc
   if (waiting.split('\n').some((f) => f && f !== '\x01' && f !== GIT_FILE)) {
     return held('this repository has other commits that are not on origin, and pushing would publish them too. Push them yourself, or use a folder of its own.')
   }
-  const open = await githubPublic(remote, fetchFn)
-  if (open === true) return held('the GitHub repository is public, and backups hold your lessons. Make it private.')
-  if (open === null && normalizeRemote(remote).startsWith('github.com/')) return held('GitHub could not say whether the repository is private. It will be tried again.')
+  // A repository can push to other addresses than the one it reads from: each has to be private.
+  const pushes = (await git(dir, ['remote', 'get-url', '--push', '--all', 'origin'])).split('\n').map((l) => l.trim())
+  for (const url of new Set([remote, ...pushes].filter(Boolean))) {
+    const to = await whereTo(url, resolve)
+    if (to === 'elsewhere') continue
+    if (!to) return held('AgentDeck could not tell where origin leads, so not whether it is private. Check its address (git remote -v).')
+    const open = await repoPublic(to.github, fetchFn)
+    if (open === true) return held('the GitHub repository is public, and backups hold your lessons. Make it private.')
+    if (open === null) return held('GitHub could not say whether the repository is private. It will be tried again.')
+  }
   try {
     await git(dir, ['push', '--quiet', 'origin', 'HEAD'])
     return { file, committed: changed, pushed: true }

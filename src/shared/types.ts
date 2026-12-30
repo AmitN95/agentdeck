@@ -26,21 +26,21 @@ export const MODEL_NAME = /^\w[\w.:/@-]{0,99}$/
 
 /**
  * What a session means for you, from its process status and what it said last:
- * working · needs you (a question or a permission prompt) · done (finished its turn) · resolved (you, or a merged
- * pull request, closed it) · stopped (the process ended with an error).
+ * working · needs you (a question or a permission prompt) · ready (nothing was asked of it yet, or a shell) · done
+ * (finished its turn) · resolved (you, or a merged pull request, closed it) · stopped (the process ended with an error).
  */
-export type SessionState = 'working' | 'needs-you' | 'done' | 'resolved' | 'stopped'
+export type SessionState = 'working' | 'needs-you' | 'ready' | 'done' | 'resolved' | 'stopped'
 
-export const STATE_LABEL: Record<SessionState, string> = { working: 'Working', 'needs-you': 'Needs you', done: 'Done', resolved: 'Resolved', stopped: 'Stopped' }
+export const STATE_LABEL: Record<SessionState, string> = { working: 'Working', ready: 'Ready', 'needs-you': 'Needs you', done: 'Done', resolved: 'Resolved', stopped: 'Stopped' }
 
-export function sessionState(s: Pick<Session, 'status' | 'attention' | 'resolved' | 'exitCode'>): SessionState {
+export function sessionState(s: Pick<Session, 'status' | 'attention' | 'resolved' | 'exitCode' | 'idle'>): SessionState {
   if (s.resolved) return 'resolved'
   if (s.status === 'running') return 'working'
-  if (s.status === 'waiting') return s.attention === 'done' ? 'done' : 'needs-you'
+  if (s.status === 'waiting') return s.attention !== 'done' ? 'needs-you' : s.idle ? 'ready' : 'done'
   return s.exitCode === 0 ? 'done' : 'stopped'
 }
 
-export const needsYou = (s: Pick<Session, 'status' | 'attention' | 'resolved' | 'exitCode'>) => sessionState(s) === 'needs-you'
+export const needsYou = (s: Pick<Session, 'status' | 'attention' | 'resolved' | 'exitCode' | 'idle'>) => sessionState(s) === 'needs-you'
 
 /** running: output in the last few seconds; waiting: alive but quiet (probably needs you); exited: process ended. */
 export type SessionStatus = 'running' | 'waiting' | 'exited'
@@ -92,6 +92,8 @@ export interface Session {
   handoffs?: number
   /** While waiting: the agent asked something or shows a prompt (input), or finished its turn (done). */
   attention?: 'input' | 'done'
+  /** Quiet, and nothing was asked of it since it started (a new agent, or any shell): ready, not done. */
+  idle?: boolean
   /** Agents it spawned in its current conversation: how many are working, and the most recent ones. */
   subagents?: { running: number; total: number; recent: SubAgent[] }
   /** Approved lessons for its repo that arrived since its agent started, not yet sent or dismissed. */
@@ -614,6 +616,8 @@ export interface QueueState {
   spentTokens: number
   /** Swarms under way, by their lead's session id. */
   swarms?: Record<string, SwarmUse>
+  /** Finished subtasks a parent session has not been told about yet, by its id. */
+  news?: Record<string, number>
 }
 
 /** What a swarm has used since it started, or since you last allowed it more. */
@@ -831,6 +835,8 @@ export interface BackupFileTeam {
 
 export interface ImportPreview {
   file: string
+  /** Records in the file that could not be read and are left out. */
+  damaged?: number
   exportedAt: string
   teams: BackupFileTeam[]
   /** Tools in the backup (none in a backup from before tools were saved). */
@@ -900,7 +906,7 @@ export interface Api {
   /** Compares each mapped backup team (backup team id → your team id) with what that team has now. */
   reviewImport(file: string, mapping: Record<string, string>): Promise<ImportReview[]>
   /** Imports: new lessons always; each conflict as decided (keyed by lesson id). */
-  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number }>
+  applyImport(file: string, mapping: Record<string, string>, choices: Record<string, 'keep' | 'replace' | 'both'>): Promise<{ added: number; replaced: number; kept: number; refused: number; queued: number; waiting: number }>
   /** Compares the backup's tools with the ones you use now. */
   reviewToolImport(file: string): Promise<ToolImportReview>
   applyToolImport(file: string, choices: Record<string, ToolImportChoice>): Promise<{ added: number; replaced: number; kept: number }>
@@ -1016,7 +1022,8 @@ export interface Api {
   recoverSessions(): Promise<number>
   /** Returns the name of the new branch holding the restored work. */
   restoreArchived(id: string): Promise<string>
-  addLearning(id: string, text: string): Promise<string>
+  /** waiting: saved, but someone else has to approve it before sessions read it. */
+  addLearning(id: string, text: string): Promise<{ waiting?: boolean }>
   /** Turns, tool calls and tokens from the agent's transcript; null for agents without one. */
   sessionMetrics(id: string): Promise<SessionMetrics | null>
   skills(): Promise<SkillsView>
@@ -1149,6 +1156,8 @@ export interface Api {
   /** Starts the team server on this computer with Docker and adds it as a team you admin. */
   /** lan: teammates on this network can reach the server (plain HTTP); otherwise only this computer. */
   setupLocalServer(teamName: string, user: string, lan: boolean): Promise<TeamsView>
+  /** Updates a server this app set up (see TeamInfo.updatable): backs it up, restarts it with the app's own files. Takes minutes. */
+  updateServer(teamId: string): Promise<TeamInfo | null>
   /** Installs or updates the team server on a computer reached over SSH, then adds the team. */
   setupRemoteServer(target: { host: string; port?: number }, teamName: string, user: string): Promise<TeamsView>
   onSetupProgress(cb: (line: string) => void): () => void
@@ -1254,6 +1263,8 @@ export interface TeamInfo {
   version?: string
   /** Set by the app: the server is older than it and should be updated. */
   behind?: boolean
+  /** Set by the app: it set this server up, here or over SSH, and can update it (Api.updateServer). */
+  updatable?: boolean
   /** admin can invite and remove members. */
   role: 'admin' | 'member'
   /** The team's creator (holds the server's own admin token): the only one who can make members admins. */
@@ -1386,6 +1397,8 @@ export interface AgentTally {
 }
 
 export interface ReviewView {
+  /** After a decision: the lesson was changed, and somebody else has to approve it before sessions read it. */
+  waiting?: boolean
   suggested: ReviewItem[]
   approved: ReviewItem[]
   history: (Decision & { teamId: string; teamName: string; canErase?: boolean })[]
@@ -1481,7 +1494,7 @@ export const sharedTitle = (s: Pick<Session, 'id' | 'title' | 'privateTitle' | '
 /** Every ticket a session works on, in order. */
 export const ticketsOf = (s: Pick<Session, 'ticket' | 'moreTickets'>): NonNullable<Session['ticket']>[] => (s.ticket ? [s.ticket, ...(s.moreTickets ?? [])] : [])
 
-export type NoticeKind = 'waiting' | 'done' | 'invite' | 'team' | 'lesson' | 'tool' | 'pr' | 'update'
+export type NoticeKind = 'waiting' | 'done' | 'failed' | 'invite' | 'team' | 'lesson' | 'tool' | 'pr' | 'update'
 
 /** One entry behind the bell. */
 export interface Notice {

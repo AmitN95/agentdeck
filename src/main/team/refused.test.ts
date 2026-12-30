@@ -117,7 +117,7 @@ describe('a lesson the team will never take', () => {
     const lessons = ['one', 'key sk-secret', 'two'].map((text) => ({ ...input(text), id: crypto.randomUUID(), author: 'dana', createdAt: new Date().toISOString() }))
     writeFileSync(file, writeBackup({ exportedAt: new Date().toISOString(), teams: [{ id: 'a', name: 'Acme', lessons }] } as never))
     const teams = { has: () => true, get: () => t } as unknown as Teams
-    expect(await apply(teams, file, { a: 'x' }, {})).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0 })
+    expect(await apply(teams, file, { a: 'x' }, {})).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0, waiting: 0 })
     expect(taken).toEqual(['one', 'two'])
   })
 
@@ -132,15 +132,38 @@ describe('a lesson the team will never take', () => {
   it('goes on past a repository the person’s groups leave out', async () => {
     const t = member()
     const file = backup([{ repo: REPO, text: 'one' }, { repo: 'github.com/closed/repo', text: 'theirs' }, { repo: REPO, text: 'two' }])
-    expect(await restoring(t, file)).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0 })
+    expect(await restoring(t, file)).toEqual({ added: 2, replaced: 0, kept: 0, refused: 1, queued: 0, waiting: 0 })
     expect(taken).toEqual(['one', 'two'])
+  })
+
+  // The team's creator asked for a second person: the server keeps the lesson and answers `waiting`.
+  it('says when somebody else has to approve what was restored or changed', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'adk-second-'))
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ backend: 'selfhosted', user: 'dana', url: 'https://second.test', token: 't' }))
+    const stored: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', async (at: string, init: RequestInit = {}) => {
+      const path = new URL(at).pathname
+      if (path === '/v1/whoami') return Response.json({ ok: true, role: 'admin', name: 'dana', team: 'Acme', features: ['lessons', 'review'] })
+      if (path === '/v1/learnings/decide') return Response.json({ ok: true, kind: 'edited', ...((JSON.parse(String(init.body)) as { text?: string }).text === 'changed' && { waiting: true }) })
+      if (path === '/v1/learnings' && init.method === 'POST') return stored.push(JSON.parse(String(init.body))), Response.json({ ok: true, waiting: true })
+      return Response.json(path === '/v1/learnings' ? stored : {})
+    })
+    try {
+      const t = new Team(home)
+      expect(await restoring(t, backup([{ repo: REPO, text: 'one' }, { repo: REPO, text: 'two' }]))).toMatchObject({ added: 2, refused: 0, waiting: 2 })
+      const [one] = await t.learnings(REPO)
+      expect(await t.decide(REPO, one.id, 'approve', 'changed')).toBe(true)
+      expect(await t.decide(REPO, one.id, 'reject')).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('keeps what an import is too fast for, and sends it later', async () => {
     const t = member()
     room = 1
     const file = backup(['one', 'two', 'three'].map((text) => ({ repo: REPO, text })))
-    expect(await restoring(t, file)).toEqual({ added: 3, replaced: 0, kept: 0, refused: 0, queued: 2 })
+    expect(await restoring(t, file)).toEqual({ added: 3, replaced: 0, kept: 0, refused: 0, queued: 2, waiting: 0 })
     room = Infinity
     expect(await t.flush()).toBe(0)
     expect(taken).toEqual(['one', 'two', 'three'])

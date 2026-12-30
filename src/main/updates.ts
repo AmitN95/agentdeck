@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { rmSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { app, shell } from 'electron'
@@ -74,6 +75,7 @@ export async function loadUpdater(): Promise<typeof import('electron-updater').a
 export class Updates {
   status: UpdateStatus = { state: 'idle', mode: 'off', current: app.getVersion() }
   private timer?: NodeJS.Timeout
+  private first?: NodeJS.Timeout
   /** Your permission to download and install by itself (Settings). Off: a new version waits for your click. */
   private auto = false
   /** Set when this app installs the update itself, not electron-updater. */
@@ -83,7 +85,11 @@ export class Updates {
   private fetched = ''
   private ready = this.init()
 
-  constructor(private onChange: (s: UpdateStatus, prev: UpdateStatus) => void) {}
+  /** `noteFile`: where a swap that gave up after the app quit says so (see updateNote). */
+  constructor(
+    private onChange: (s: UpdateStatus, prev: UpdateStatus) => void,
+    private noteFile = ''
+  ) {}
 
   private set(patch: Partial<UpdateStatus>): void {
     const prev = this.status
@@ -148,15 +154,17 @@ export class Updates {
   /** Checks now, then every 6 hours while `enabled`. */
   schedule(enabled: boolean): void {
     clearInterval(this.timer)
+    clearTimeout(this.first)
     this.timer = undefined
     if (!enabled) return
-    setTimeout(() => void this.check(), 30_000)
+    this.first = setTimeout(() => void this.check(), 30_000)
     this.timer = setInterval(() => void this.check(), 6 * 60 * 60 * 1000)
   }
 
   async check(): Promise<UpdateStatus> {
     const u = await this.ready
-    if (!u) return this.status
+    // A download under way, or one waiting for its restart, is not forgotten for a look at the feed.
+    if (!u || this.status.state === 'downloading' || this.status.state === 'ready') return this.status
     await u.checkForUpdates().catch((e: Error) => this.set({ state: 'error', error: friendly(e) }))
     return this.status
   }
@@ -166,7 +174,7 @@ export class Updates {
     const u = await this.ready
     if (!u || this.status.state !== 'ready') return
     if (!this.own) return u.quitAndInstall(false, true)
-    if (this.own.kind === 'mac') swapAfterQuit(this.fetched, this.own.bundle)
+    if (this.own.kind === 'mac') swapAfterQuit(this.fetched, this.own.bundle, this.noteFile)
     else {
       const error = await shell.openPath(this.fetched)
       if (error) return this.set({ state: 'error', error: `Could not open the installer. It is at ${this.fetched}.` })
@@ -182,7 +190,7 @@ export class Updates {
     if (!file) throw new Error('This release has no file for this computer.')
     const dir = kind === 'deb' ? app.getPath('downloads') : join(app.getPath('temp'), 'agentdeck-download')
     const path = await downloadFile(this.status.version!, file, dir, (percent) => this.set({ percent }))
-    this.fetched = kind === 'mac' ? await unpackMac(path) : path
+    this.fetched = kind === 'mac' ? await unpackMac(path).finally(() => rmSync(path, { force: true })) : path
     this.set({ state: 'ready', percent: 100 })
   }
 }

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
@@ -32,8 +32,14 @@ export function readPin(repoDir: string): RepoPin | null {
   let text: string
   try {
     text = readFileSync(join(repoDir, PIN_FILE), 'utf8')
-  } catch {
-    return null
+  } catch (e) {
+    // Only when there is no such file. One that is there and cannot be read may say "keep this private".
+    try {
+      lstatSync(join(repoDir, PIN_FILE))
+    } catch (gone) {
+      if (['ENOENT', 'ENOTDIR'].includes((gone as NodeJS.ErrnoException).code ?? '')) return null
+    }
+    return { teams: [], invalid: `${PIN_FILE} cannot be read (${(e as NodeJS.ErrnoException).code}), so this repository is shared with no team` }
   }
   try {
     const raw = JSON.parse(text) as { teams?: unknown }

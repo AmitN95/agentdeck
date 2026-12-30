@@ -45,3 +45,15 @@ describe('LessonsHttp', () => {
     }
   })
 })
+
+it('answers 500, and goes on serving, when a request breaks', async () => {
+  let broken = true
+  const team = { hasHelp: async () => { if (broken) throw new Error('disk gone'); return false } } as unknown as Team
+  const { url, headers } = await http.register(team, { ...ctx, session: 's-broken' })
+  const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
+  const first = await call(url, headers, list)
+  expect(first.status).toBe(500)
+  expect(await first.text()).not.toContain('disk gone')
+  broken = false
+  expect((await call(url, headers, list)).status).toBe(200)
+})

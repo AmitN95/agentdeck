@@ -1,5 +1,7 @@
 import { useDialog } from './dialog'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { backdrop } from './backdrop'
+import { cleanError } from './errors'
 import type { ImportPreview, LoginSupport, Settings, UpdateStatus } from '../../shared/types'
 import { ImportFlow, LessonsSection } from './Lessons'
 import { Icon } from './Icon'
@@ -33,14 +35,13 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
   const trayName = isMac ? 'menu bar' : 'tray'
 
   return (
-    <div className="modal-bg" onClick={onClose}>
+    <div className="modal-bg" {...backdrop(onClose)}>
       <div
         ref={dialog}
         className="modal wide settings"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
-        onClick={(e) => e.stopPropagation()}
       >
         {importing ? (
           <ImportFlow preview={importing} onDone={() => setImporting(null)} />
@@ -116,14 +117,14 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
                           <span className="setting-label">Swarm time limit (minutes)</span>
                           <span className="setting-hint">A swarm, an agent and the workers it split a job between, pauses and asks you after this long. 0 means no limit.</span>
                         </span>
-                        <input className="setting-number" aria-label="Swarm time limit (minutes)" type="number" min={0} step={15} defaultValue={settings.swarmMinutes} onBlur={(e) => set({ swarmMinutes: Math.max(0, Number(e.target.value) || 0) })} />
+                        <Limit label="Swarm time limit (minutes)" step={15} value={settings.swarmMinutes} onSave={(v) => set({ swarmMinutes: v })} />
                       </label>
                       <label className="setting">
                         <span className="setting-text">
                           <span className="setting-label">Swarm token limit</span>
                           <span className="setting-hint">It also pauses after this many tokens, counted for Claude Code and Codex. 0 means no limit.</span>
                         </span>
-                        <input className="setting-number" aria-label="Swarm token limit" type="number" min={0} step={500000} defaultValue={settings.swarmTokens} onBlur={(e) => set({ swarmTokens: Math.max(0, Number(e.target.value) || 0) })} />
+                        <Limit label="Swarm token limit" step={500000} value={settings.swarmTokens} onSave={(v) => set({ swarmTokens: v })} />
                       </label>
                     </section>
                   </>
@@ -226,6 +227,26 @@ export function SettingsDialog({ settings, initialTab, onClose }: { settings: Se
       </div>
     </div>
   )
+}
+
+/** Runs when the field goes away too: Escape closes Settings without the field losing focus first. */
+function useOnLeave(save: () => void) {
+  const last = useRef(save)
+  last.current = save
+  useEffect(() => () => last.current(), [])
+}
+
+/** A number saved when you leave the field. Left empty, it stays what it was: only a 0 means no limit. */
+function Limit({ label, step, value, onSave }: { label: string; step: number; value: number; onSave: (v: number) => void }) {
+  const [text, setText] = useState(String(value))
+  const saved = useRef(value)
+  const save = () => {
+    const v = text.trim() === '' ? saved.current : Math.max(0, Number(text) || 0)
+    if (v !== saved.current) onSave((saved.current = v))
+    setText(String(v))
+  }
+  useOnLeave(save)
+  return <input className="setting-number" aria-label={label} type="number" min={0} step={step} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} />
 }
 
 function Toggle(props: { label: string; hint?: string; checked: boolean; disabled?: boolean; onChange: (v: boolean) => void }) {
@@ -372,8 +393,14 @@ function DiagnosticsRow() {
 export function PhonePing({ url, set }: { url: string; set: (patch: Partial<Settings>) => void }) {
   const [draft, setDraft] = useState(url)
   const [said, setSaid] = useState('')
+  const [sending, setSending] = useState(false)
   const bad = draft.trim() !== '' && !draft.trim().startsWith('https://')
-  const save = () => !bad && set({ phonePingUrl: draft.trim() })
+  const saved = useRef(url)
+  const save = () => {
+    if (bad || draft.trim() === saved.current) return
+    set({ phonePingUrl: (saved.current = draft.trim()) })
+  }
+  useOnLeave(save)
   return (
     <>
       <h3>Your phone</h3>
@@ -384,11 +411,13 @@ export function PhonePing({ url, set }: { url: string; set: (patch: Partial<Sett
       <div className="row field-row">
         <input type="url" aria-label="Webhook address for your phone" placeholder="https://ntfy.sh/your-own-long-topic-name" value={draft} onChange={(e) => (setDraft(e.target.value), setSaid(''))} onBlur={save} />
         <button
-          disabled={!draft.trim() || bad}
+          disabled={!draft.trim() || bad || sending}
           onClick={async () => {
             save()
             setSaid('Sending…')
-            setSaid((await window.api.testPhonePing()) || 'Sent. Look at your phone.')
+            setSending(true)
+            setSaid(await window.api.testPhonePing().then((r) => r || 'Sent. Look at your phone.', cleanError))
+            setSending(false)
           }}
         >
           Send a test

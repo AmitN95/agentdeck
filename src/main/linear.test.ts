@@ -104,11 +104,11 @@ describe('the first message on the command line', () => {
   it('is one quoted argument for every agent, and only on a new conversation', () => {
     for (const agent of ['claude', 'codex', 'gemini'] as const) {
       const cmd = agentCommand(agent, '/bin/x', false, tmpdir(), nasty)
-      expect(cmd).toContain(` ${quoteArg(nasty)}`)
-      if (process.platform !== 'win32') expect(cmd).toContain(`'Fix it'\\''; touch /tmp/pwned; echo '\\'''`)
+      expect(cmd).toContain(agent === 'gemini' ? ` ${quoteArg(`--prompt-interactive=${nasty}`)}` : ` -- ${quoteArg(nasty)}`)
+      if (process.platform !== 'win32') expect(cmd).toContain(`Fix it'\\''; touch /tmp/pwned; echo '\\'''`)
       expect(agentCommand(agent, '/bin/x', true, tmpdir(), nasty)).not.toContain('pwned')
     }
-    expect(agentCommand('gemini', '/bin/x', false, tmpdir(), 'go')).toBe(`${invoke('/bin/x')} --prompt-interactive ${quoteArg('go')}`)
+    expect(agentCommand('gemini', '/bin/x', false, tmpdir(), 'go')).toBe(`${invoke('/bin/x')} ${quoteArg('--prompt-interactive=go')}`)
   })
 })
 

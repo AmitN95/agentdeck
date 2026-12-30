@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/types'
@@ -47,8 +47,10 @@ describe('Settings dialog', () => {
       const box = screen.getByLabelText(name, { selector: 'input' })
       fireEvent.change(box, { target: { value: '-5' } })
       fireEvent.blur(box)
-      expect((box as HTMLInputElement).value).toBe('-5')
+      expect((box as HTMLInputElement).value).toBe('0')
     }
+    expect(settingsSet).toHaveBeenCalledWith({ swarmMinutes: 0 })
+    expect(settingsSet).toHaveBeenCalledWith({ swarmTokens: 0 })
   })
 
   it('shows each tab on its own and only that one is selected', async () => {
@@ -229,5 +231,34 @@ describe('Remote control setting', () => {
     open({ lessonsEverywhere: true }, { showAtomicPackage })
     await userEvent.click(screen.getByRole('button', { name: 'Show the folder' }))
     expect(showAtomicPackage).toHaveBeenCalled()
+  })
+})
+
+describe('Settings: a backup file and a bug report', () => {
+  it('opens a backup file in the same window, and Cancel comes back to the settings', async () => {
+    const preview = { file: '/b.md', exportedAt: '2026-12-01T00:00:00.000Z', teams: [], tools: 0, skills: [] }
+    open({}, { openBackup: vi.fn(() => Promise.resolve(preview)), teams: vi.fn(() => Promise.resolve({ user: 'A', teams: [] })), backupStatus: vi.fn(() => Promise.resolve(null)) })
+    fireEvent.click(tab('Backup & recovery'))
+    await userEvent.click(await screen.findByRole('button', { name: /^(Import|Restore|Open)/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy()
+    expect(tab('Backup & recovery').getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('copies diagnostics, says so for a moment, and opens the log folder', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const copy = vi.fn(() => Promise.resolve())
+      const { calls } = openUpdates({}, { copy, openLogs: vi.fn(), diagnostics: vi.fn(() => Promise.resolve('AgentDeck 0.18.0')) })
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy diagnostics' }))
+      expect(await screen.findByText(/Paste it into your issue/)).toBeTruthy()
+      expect(copy).toHaveBeenCalledWith('AgentDeck 0.18.0')
+      await act(() => vi.advanceTimersByTimeAsync(2600))
+      expect(screen.queryByText(/Paste it into your issue/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Open log folder' }))
+      expect(calls.openLogs).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

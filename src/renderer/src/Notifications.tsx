@@ -6,7 +6,8 @@ import { ConfirmDialog } from './Confirm'
 import { useClosing } from './useClosing'
 import { Icon, type IconName } from './Icon'
 
-const LOOK: Record<NoticeKind, [IconName, string]> = {
+const LOOK: Record<NoticeKind | 'failed', [IconName, string]> = {
+  failed: ['alert', 'Open'],
   waiting: ['alert', 'Open'],
   done: ['check', 'Review'],
   invite: ['invite', 'See the plan'],
@@ -63,7 +64,7 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
   }, [leaving])
   const unread = items.filter((n) => !n.read).length
   // The ones waiting on you stand out from the ones that only tell you something.
-  const urgent = items.some((n) => !n.read && (n.kind === 'waiting' || n.kind === 'invite'))
+  const urgent = items.some((n) => !n.read && (n.kind === 'waiting' || n.kind === 'failed' || n.kind === 'invite'))
   const label = unread ? `Notifications, ${unread} new` : 'Notifications'
   const act = (n: Notice) => {
     void window.api.noticeRead(n.id)
@@ -97,9 +98,9 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
                   <li key={n.id} className={`${n.read ? '' : 'new'} ${n.kind}`}>
                     <span className="bell-icon"><Icon name={LOOK[n.kind][0]} size={16} /></span>
                     <div>
-                      <strong>{n.title}</strong>
-                      <span className="muted small">{n.body} · {ago(n.at)}</span>
-                      {n.text && <span className="bell-text" tabIndex={0} role="group" aria-label="Refused text">{n.text}</span>}
+                      <strong dir="auto">{n.title}</strong>
+                      <span className="muted small" dir="auto">{n.body} · {ago(n.at)}</span>
+                      {n.text && <span className="bell-text" dir="auto" tabIndex={0} role="group" aria-label="Refused text">{n.text}</span>}
                     </div>
                     <button type="button" onClick={() => act(n)}>{n.text ? <span aria-live="polite">{copied === n.id ? 'Copied ✓' : 'Copy'}</span> : LOOK[n.kind][1]}</button>
                     <button type="button" className="ghost" aria-label={`Dismiss ${n.title}`} onClick={() => (n.text ? setDiscard(n) : void window.api.noticeDismiss(n.id))}>×</button>

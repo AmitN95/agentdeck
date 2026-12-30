@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { PrInfo, Session } from '../../shared/types'
+import { cleanError } from './errors'
 import { Icon, type IconName } from './Icon'
 
 const STATE: Record<PrInfo['state'], string> = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' }
@@ -53,7 +54,7 @@ export function NextStep({ session, onError }: { session: Session; onError: (e: 
           setBusy(true)
           window.api
             .runNext(session.id)
-            .catch((e: Error) => onError(e.message))
+            .catch((e) => onError(cleanError(e)))
             .finally(() => setBusy(false))
         }}
       >

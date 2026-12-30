@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Session } from '../../shared/types'
 import { AskedOfYou } from './AskedOfYou'
@@ -21,15 +21,18 @@ it('asks the chosen teammate, and is not offered without a pull request or a tea
   for (const s of [{ ...session, pr: undefined }, { ...session, pr: 'https://github.com/a/b/compare/main...x?expand=1' }, { ...session, teamId: 'personal' }, { ...session, hidden: true }]) expect(render(<AskReview session={s} />).container.textContent).toBe('')
 })
 
-it('lists what was asked of you and drops what is done', async () => {
-  const reviewDone = vi.fn(async () => {})
+it('lists what was asked of you, drops what is done, and keeps it when that fails', async () => {
+  const reviewDone = vi.fn(async () => {}).mockRejectedValueOnce(new Error('server is down'))
   const ask = { id: '1', from: 'Dana', repo: 'github.com/a/shop', pr: 'https://x.test/1', title: 'Coupons', teamId: 't1', teamName: 'Acme' }
   window.api = { reviewAsks: vi.fn(async () => [ask]), reviewDone } as unknown as typeof window.api
   const { container } = render(<AskedOfYou />)
   expect((await screen.findByRole('link')).getAttribute('href')).toBe(ask.pr)
   fireEvent.click(screen.getByText('Done'))
+  expect((await screen.findByRole('alert')).textContent).toBe('server is down')
+  expect(screen.getByRole('link')).toBeTruthy()
+  fireEvent.click(screen.getByText('Done'))
   expect(reviewDone).toHaveBeenCalledWith('t1', '1')
-  expect(container.textContent).toBe('')
+  await waitFor(() => expect(container.textContent).toBe(''))
 })
 
 it('says why when the team cannot be asked, and when sending fails', async () => {

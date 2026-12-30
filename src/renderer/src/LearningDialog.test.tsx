@@ -70,15 +70,19 @@ describe('Save learning dialog', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('cancels with Cancel, Escape or a click outside, without saving', async () => {
+  it('cancels with Cancel, Escape or a click outside, asking first when something was typed', async () => {
     const { onClose, addLearning, box } = open()
     await userEvent.type(box(), 'draft')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(2)
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
     await userEvent.clear(box())
     await userEvent.click(document.querySelector('.modal-bg')!)
-    expect(onClose).toHaveBeenCalledTimes(3)
+    expect(onClose).toHaveBeenCalledTimes(2)
     expect(addLearning).not.toHaveBeenCalled()
   })
 
@@ -110,5 +114,17 @@ describe('Save learning dialog', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('this looks like a key')
     expect((box() as HTMLTextAreaElement).value).toBe('key sk-123')
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('a lesson that waits for a second person', () => {
+  it('says so and stays open until closed', async () => {
+    const { save, box, onClose } = open({ addLearning: vi.fn(() => Promise.resolve({ waiting: true })) })
+    await userEvent.type(box(), 'Run the migrations first')
+    await userEvent.click(save())
+    expect((await screen.findByRole('status')).textContent).toContain('someone else on your team approves it')
+    expect(onClose).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

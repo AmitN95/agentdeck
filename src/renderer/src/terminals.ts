@@ -7,6 +7,8 @@ interface Entry {
   fit: FitAddon
   el: HTMLDivElement
   ready: boolean
+  /** The old output is on screen: from here on, what the terminal sends is yours. */
+  replayed: boolean
 }
 
 const entries = new Map<string, Entry>()
@@ -46,7 +48,12 @@ export function setTerminalTheme(light: boolean, background?: string): void {
   for (const e of entries.values()) e.term.options.theme = theme
 }
 
+/** When each session's output was first seen by this window. */
+const firstData = new Map<string, number>()
+const JUST_STARTED_MS = 3000
+
 window.api.onData((id, data) => {
+  if (!firstData.has(id)) firstData.set(id, Date.now())
   const e = entries.get(id)
   if (e?.ready) e.term.write(data)
 })
@@ -67,20 +74,26 @@ export function getTerminal(id: string): Entry {
   const fit = new FitAddon()
   term.loadAddon(fit)
   term.open(el)
-  term.onData((data) => window.api.write(id, data))
+  const entry: Entry = (e = { term, fit, el, ready: false, replayed: false })
+  entries.set(id, entry)
+  term.onData((data) => entry.replayed && window.api.write(id, data))
   term.onResize(({ cols, rows }) => window.api.resize(id, cols, rows))
-  e = { term, fit, el, ready: false }
-  entries.set(id, e)
-  const entry = e
-  // The backlog already contains anything that arrived while we waited, so start live writes after it.
-  void window.api.backlog(id).then((text) => {
-    term.write(text)
-    entry.ready = true
-  })
+  // The backlog already contains anything that arrived while we waited, so start live writes after it. When xterm reads
+  // a question a program asked long ago ("where is the cursor?") it answers again, which would type into the agent: what
+  // the terminal sends is passed on only after the replay. A program that has just started is still waiting for its answer.
+  void window.api
+    .backlog(id)
+    .catch(() => '')
+    .then((text) => {
+      if (Date.now() - (firstData.get(id) ?? 0) < JUST_STARTED_MS) entry.replayed = true
+      term.write(text ?? '', () => (entry.replayed = true))
+      entry.ready = true
+    })
   return e
 }
 
 export function disposeTerminal(id: string): void {
   entries.get(id)?.term.dispose()
   entries.delete(id)
+  firstData.delete(id)
 }

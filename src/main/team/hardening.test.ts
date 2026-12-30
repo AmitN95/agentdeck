@@ -35,8 +35,29 @@ describe('a lesson', () => {
   })
 
   it('is stripped of the same hidden characters by the app and by the team server', async () => {
-    const server = await load<Review>('review.mjs')
-    expect(server.visible(hidden)).toBe(visible(hidden))
+    const server = await load<Review>('input.mjs')
+    const L = '\u200e'
+    const R = '\u200f'
+    const cases: [string, string][] = [
+      [hidden, 'run the tests\nfirst'],
+      // Variation selectors that spell a sentence, tags, fillers and a direction override.
+      ['ok\u{e0101}\u{e0102}\u{e0041}\u3164\u2800\u202e.', 'ok.'],
+      ['a\ufe0f b\ufe0e', 'a b'],
+      ['a\u200db \u200c\u200d', 'ab '],
+      [`a${L}${R}b`, 'ab'],
+      ['☎\ufe0f 👩\u200d💻 می\u200cخواهم', '☎\ufe0f 👩\u200d💻 می\u200cخواهم'],
+      [`${R}שלום${L}, ok`, `${R}שלום${L}, ok`]
+    ]
+    for (const [text, seen] of cases) {
+      expect(visible(text), JSON.stringify(text)).toBe(seen)
+      expect(server.visible(text), JSON.stringify(text)).toBe(seen)
+    }
+    // Every character, alone and between letters, in both.
+    for (let c = 0; c < 0x110000; c += c < 0x3400 || c >= 0xe0000 && c < 0xe1000 || (c >= 0xf900 && c < 0x20000) ? 1 : 0x101) {
+      if (c >= 0xd800 && c < 0xe000) continue
+      const ch = String.fromCodePoint(c)
+      if (visible(`a${ch}b${ch}`) !== server.visible(`a${ch}b${ch}`)) expect.fail(`U+${c.toString(16)}`)
+    }
   })
 })
 

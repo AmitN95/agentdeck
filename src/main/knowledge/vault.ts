@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
+import { writeOwnFile } from '../safe-write'
 import { buildIndexes, digest, nameOf, projectDir } from './indexes'
 import {
   MAX_BODY,
@@ -98,7 +99,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
  */
 export class Vault {
   readonly root: string
-  private readonly meta: string
+
   private readonly now: () => Date
 
   constructor(
@@ -106,7 +107,7 @@ export class Vault {
     private readonly opts: VaultOptions = {}
   ) {
     this.root = join(resolve(dir), 'AgentDeck')
-    this.meta = join(this.root, '.agentdeck')
+
     this.now = opts.now ?? (() => new Date())
   }
 
@@ -170,6 +171,7 @@ export class Vault {
     this.walk('Projects', files)
     this.walk('General', files)
     const out: Note[] = []
+    const ids = new Set<string>()
     for (const f of files) {
       let n: Note | null
       try {
@@ -177,8 +179,12 @@ export class Vault {
       } catch {
         continue
       }
+      if (!n) continue
+      // Notes written by hand have no id of their own but their title: a second one with the same title gets its own.
+      const id = ids.has(n.id) && n.id.startsWith('h-') ? `h-${hash(`${n.title}\n${f}`)}` : n.id
+      ids.add(id)
       // A copy: callers may change what they are given.
-      if (n) out.push({ ...n, tags: [...n.tags], related: [...n.related] })
+      out.push({ ...n, id, tags: [...n.tags], related: [...n.related] })
     }
     return out
   }
@@ -215,7 +221,7 @@ export class Vault {
 
   // ---- Vectors (optional) --------------------------------------------------------------------------------------
 
-  private vectorsFile = () => join(this.meta, 'vectors.json')
+  private vectorsFile = () => this.inside('.agentdeck/vectors.json')
   private loadVectors(): Record<string, { h: string; v: string }> {
     try {
       const j = JSON.parse(readFileSync(this.vectorsFile(), 'utf8')) as { model?: string; items?: Record<string, { h: string; v: string }> }
@@ -248,7 +254,6 @@ export class Vault {
     }
     const ids = new Set(notes.map((n) => n.id))
     for (const id of Object.keys(items)) if (!ids.has(id)) delete items[id]
-    mkdirSync(this.meta, { recursive: true })
     this.saveVectors(items)
     return notes.length
   }
@@ -304,8 +309,8 @@ export class Vault {
 
   /** One writer at a time across processes: a lock folder, taken for a few seconds at most. */
   private async locked<T>(fn: () => Promise<T>): Promise<T> {
-    const lock = join(this.meta, 'lock')
-    mkdirSync(this.meta, { recursive: true })
+    const lock = this.inside('.agentdeck/lock')
+    mkdirSync(dirname(lock), { recursive: true })
     const until = Date.now() + 10_000
     for (;;) {
       try {
@@ -436,7 +441,9 @@ export class Vault {
       const old = input.supersedes ? this.find(String(input.supersedes), ctx.origin === 'agent' ? notes.filter((n) => n.project === project) : notes) : null
       const used = new Set(notes.map((n) => nameOf(n).toLowerCase()))
       let name = fileName(title)
-      for (let i = 2; used.has(name.toLowerCase()); i++) name = `${fileName(title)} (${i})`
+      // Also a file that is not read as a note (a link, a very large one): it keeps its name.
+      const there = (n: string) => !!lstatSync(join(this.root, projectDir(project), `${n}.md`), { throwIfNoEntry: false })
+      for (let i = 2; used.has(name.toLowerCase()) || there(name); i++) name = `${fileName(title)} (${i})`
       const rel = `${projectDir(project)}/${name}.md`
       const day = ctx.created && /^\d{4}-\d{2}-\d{2}/.test(ctx.created) ? ctx.created.slice(0, 10) : this.today()
       const note: Note = {
@@ -520,6 +527,6 @@ export class Vault {
   /** Writes `.agentdeck/KNOWLEDGE.md`-style text for a project into each target folder that exists. */
   writeDigest(project: string, targets: string[]): void {
     const text = this.digest(project)
-    for (const t of targets) if (existsSync(t)) writeFileSync(join(t, 'KNOWLEDGE.md'), text)
+    for (const t of targets) if (existsSync(t)) writeOwnFile(join(t, 'KNOWLEDGE.md'), text)
   }
 }

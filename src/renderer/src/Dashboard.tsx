@@ -3,9 +3,9 @@ import { isAsked, type TeamQueues } from '../../shared/sharedqueue'
 import { AskedOfYou } from './AskedOfYou'
 import { AwayCard } from './Away'
 import { Icon, type IconName } from './Icon'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AtomicPanel, modelName } from './AtomicPanel'
-import { AGENTS, WAIT_REASON, needsYou, sessionState, type ActivityEvent, type AtomicChat, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
+import { AGENTS, STATE_LABEL, WAIT_REASON, needsYou, sessionState, type ActivityEvent, type AtomicChat, type Insights, type Presence, type Session, type TeamsView } from '../../shared/types'
 
 /**
  * The overview: only what you would act on. What is waiting for you, what changed and needs review, who is on which
@@ -36,14 +36,27 @@ export function Dashboard({
   const [feed, setFeed] = useState<ActivityEvent[]>([])
   const [chats, setChats] = useState<AtomicChat[]>([])
   const [plans, setPlans] = useState<TeamQueues[]>([])
+  // Reads overlap: an older answer never replaces a newer one, and a failed one keeps what is shown.
+  const turn = useRef(0)
+  const shown = useRef<Record<string, number>>({})
   useEffect(() => {
-    const load = () => (
-      void window.api.insights().then(setInsights),
-      void window.api.tools().then((v) => setIdeas(v.suggestions.length)),
-      void window.api.activity().then(setFeed),
-      void window.api.atomicChats().then(setChats),
-      void window.api.sharedQueues?.().then(setPlans).catch(() => {})
-    )
+    const load = () => {
+      const mine = ++turn.current
+      const read = <T,>(what: string, p: Promise<T> | undefined, set: (v: T) => void) =>
+        void p?.then(
+          (v) => {
+            if (mine < (shown.current[what] ?? 0)) return
+            shown.current[what] = mine
+            set(v)
+          },
+          () => {}
+        )
+      read('insights', window.api.insights(), setInsights)
+      read('tools', window.api.tools(), (v) => setIdeas(v.suggestions.length))
+      read('activity', window.api.activity(), setFeed)
+      read('chats', window.api.atomicChats(), setChats)
+      read('plans', window.api.sharedQueues?.(), setPlans)
+    }
     load()
     const t = setInterval(() => (load(), setNow(Date.now())), 10_000)
     return () => clearInterval(t)
@@ -55,6 +68,9 @@ export function Dashboard({
   const invites = plans.flatMap((t) => t.queues.filter((q) => isAsked(q, t.me)).map((q) => ({ key: `${t.teamId}/${q.id}`, name: q.name, team: t.teamName })))
   const waiting = sessions.filter(needsYou).sort((a, b) => (a.statusSince ?? 0) - (b.statusSince ?? 0))
   const running = sessions.filter((s) => s.status === 'running')
+  const done = sessions.filter((s) => sessionState(s) === 'done' || sessionState(s) === 'resolved').length
+  const stopped = sessions.filter((s) => sessionState(s) === 'stopped').length
+  const people = new Set(teammates.map((t) => t.user)).size
   const remote = teammates.filter((t) => t.machine.startsWith('remote'))
   const changes = insights?.changes ?? {}
   const review = sessions
@@ -101,8 +117,8 @@ export function Dashboard({
 
       <section className="tiles">
         <Tile tone={waiting.length ? 'amber' : ''} value={waiting.length} label="Needs you" hint={waiting[0] ? `longest ${ago(waiting[0].statusSince, now)}` : 'nothing blocked'} />
-        <Tile tone="green" value={running.length} label="Working now" hint={`${sessions.length - running.length - waiting.length} done`} />
-        <Tile tone="blue" value={teammates.length} label="Teammates live" hint={remote.length ? `${remote.length} remote agent${remote.length === 1 ? '' : 's'}` : 'people in AgentDeck'} />
+        <Tile tone="green" value={running.length} label="Working now" hint={`${done} done${stopped ? ` · ${stopped} stopped` : ''}`} />
+        <Tile tone="blue" value={people} label="Teammates live" hint={`${teammates.length} session${teammates.length === 1 ? '' : 's'}${remote.length ? `, ${remote.length} remote` : ''}`} />
         <Tile
           tone="neutral"
           value={review.length}
@@ -126,7 +142,7 @@ export function Dashboard({
                 <button key={i.key} className="row-item" onClick={() => onPlan(i.key)}>
                   <span className="dot needs-you" />
                   <span className="row-main">
-                    <strong>{i.name}</strong>
+                    <strong dir="auto">{i.name}</strong>
                     <span className="muted">Work plan waiting for your answer · {i.team}</span>
                   </span>
                   <span className="chev">›</span>
@@ -136,7 +152,7 @@ export function Dashboard({
               <button key={s.id} className="row-item" onClick={() => onOpen(s.id)}>
                 <span className="dot needs-you" />
                 <span className="row-main">
-                  <strong>{s.title}</strong>
+                  <strong dir="auto">{s.title}</strong>
                   <span className="muted">
                     {project(s.repoKey)} · {AGENTS[s.agent].label}
                     {several && ` · ${teamName(s.teamId)}`}
@@ -156,7 +172,7 @@ export function Dashboard({
                 <button key={s.id} className="row-item change" onClick={() => onOpen(s.id)}>
                   <span className={`dot ${sessionState(s)}`} />
                   <span className="row-main">
-                    <strong>{s.title}</strong>
+                    <strong dir="auto">{s.title}</strong>
                     <span className="muted">
                       {project(s.repoKey)} · {c.files} file{c.files === 1 ? '' : 's'}
                       {c.commits > 0 && ` · ${c.commits} commit${c.commits === 1 ? '' : 's'}`}
@@ -200,10 +216,10 @@ export function Dashboard({
                         {initials(e.who)}
                       </span>
                       <span className="person-text">
-                        <span className="person-title">{e.title}</span>
+                        <span className="person-title" dir="auto">{e.title}</span>
                         <span className="muted">
                           {e.mine ? 'You' : e.who}
-                          {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {(e.reason && WAIT_REASON[e.reason]) || e.status}
+                          {e.remote && ' · remote'}{e.model && ` · ${e.model}`} · {(e.reason && WAIT_REASON[e.reason]) || e.state}
                           {e.from && ` · ${e.from}`}
                         </span>
                       </span>
@@ -226,7 +242,7 @@ export function Dashboard({
                     <strong>{e.who}</strong> {FEED_VERB[e.kind]}
                     {e.project ? <span className="muted"> · {e.project}</span> : null}
                   </span>
-                  <span className="muted feed-text">
+                  <span className="muted feed-text" dir="auto">
                     {e.url ? (
                       <a href={e.url} target="_blank" rel="noreferrer">
                         {e.text}
@@ -258,7 +274,7 @@ export function Dashboard({
                   {initials(l.author)}
                 </span>
                 <div>
-                  <p>{l.text}</p>
+                  <p dir="auto">{l.text}</p>
                   <span className="muted">
                     {l.author} · {project(l.repo)} · {ago(Date.parse(l.createdAt), now)}
                   </span>
@@ -335,6 +351,9 @@ function Panel({
 
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="empty-note">{children}</p>
 
+/** For sessions this computer does not run: no more is known than whether they are busy. */
+const LIVE_LABEL: Record<Session['status'], string> = { running: 'Working', waiting: 'Waiting', exited: 'Stopped' }
+
 interface BoardEntry {
   reason?: Presence['reason']
   model?: string
@@ -342,6 +361,8 @@ interface BoardEntry {
   who: string
   title: string
   status: string
+  /** The sidebar's word for it. */
+  state: string
   mine: boolean
   remote: boolean
   /** Lives in another app: there is nothing to open here. */
@@ -357,11 +378,11 @@ function buildBoard(sessions: Session[], teammates: Presence[], chats: AtomicCha
     if (!map.has(key)) map.set(key, { key, name: project(repo), team: teamName(teamId), entries: [], repo, teamId: teamId ?? 'personal' })
     return map.get(key)!
   }
-  for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, mine: true, remote: false })
+  for (const s of sessions) if (s.status !== 'exited') at(s.teamId, s.repoKey).entries.push({ id: s.id, who: 'You', title: s.title, status: s.status, state: STATE_LABEL[sessionState(s)], mine: true, remote: false })
   for (const c of chats)
-    if (c.repoKey && c.status !== 'exited') at(c.teamId, c.repoKey).entries.push({ id: `atomic-${c.id}`, who: 'You', title: c.title, status: c.status, mine: true, remote: false, outside: true, from: ['Atomic Chat', modelName(c.model)].filter(Boolean).join(' · ') })
+    if (c.repoKey && c.status !== 'exited') at(c.teamId, c.repoKey).entries.push({ id: `atomic-${c.id}`, who: 'You', title: c.title, status: c.status, state: LIVE_LABEL[c.status], mine: true, remote: false, outside: true, from: ['Atomic Chat', modelName(c.model)].filter(Boolean).join(' · ') })
   for (const t of teammates)
-    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, reason: t.reason, model: t.model, mine: false, remote: t.machine.startsWith('remote') })
+    at(t.teamId, t.repo).entries.push({ id: t.id, who: t.user, title: t.title, status: t.status, state: LIVE_LABEL[t.status], reason: t.reason, model: t.model, mine: false, remote: t.machine.startsWith('remote') })
   return [...map.values()]
     .map((p) => ({
       ...p,

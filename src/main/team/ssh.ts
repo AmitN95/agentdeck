@@ -108,6 +108,8 @@ export class SshTunnel {
   private port = 0
   private starting?: Promise<string>
   private lastError = ''
+  /** The one being opened, so close() ends it too. */
+  private opening?: ChildProcess
 
   constructor(private target: SshTarget) {
     checkTarget(target)
@@ -115,19 +117,23 @@ export class SshTunnel {
 
   /** The local base URL of the team server, opening the tunnel if needed. */
   url(): Promise<string> {
-    if (this.proc && this.proc.exitCode === null && this.port) return Promise.resolve(`http://127.0.0.1:${this.port}`)
+    // Ended by a signal, a process has no exit code.
+    if (this.proc && this.proc.exitCode === null && this.proc.signalCode === null && this.port) return Promise.resolve(`http://127.0.0.1:${this.port}`)
     this.starting ??= this.open().finally(() => (this.starting = undefined))
     return this.starting
   }
 
   private async open(): Promise<string> {
+    const closes = this.closes
     const port = await freePort()
+    if (closes !== this.closes) throw new Error('The SSH tunnel was closed.')
     const t = checkTarget(this.target)
     // -v, and no shared connection: ssh then says when its own session starts, which is after the port is its own.
     const p = spawn('ssh', sshArgs(t, ['-N', '-T', '-v', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', '-o', 'ExitOnForwardFailure=yes', '-L', `127.0.0.1:${port}:127.0.0.1:${t.remotePort}`]), {
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true
     })
+    this.opening = p
     // -v talks for as long as the tunnel is up: only the end is kept, and whether the session ever started.
     let err = ''
     let started = false
@@ -139,6 +145,7 @@ export class SshTunnel {
     let exited: number | null | undefined
     p.on('exit', (code) => {
       exited = code
+      if (this.opening === p) this.opening = undefined
       this.lastError = explain(err.replace(/^(debug\d:|OpenSSH_|Authenticated to |Transferred:|Bytes per second:).*$/gm, '').replace(/[\r\n]{2,}/g, '\n'), code)
     })
     p.on('error', (e) => {
@@ -150,6 +157,7 @@ export class SshTunnel {
       // Something answering is not enough: another program could have taken the port before ssh did.
       if (started && (await answers(port))) {
         this.proc = p
+        this.opening = undefined
         this.port = port
         return `http://127.0.0.1:${port}`
       }
@@ -159,8 +167,13 @@ export class SshTunnel {
     throw new Error('The SSH tunnel did not open within 15 seconds.')
   }
 
+  private closes = 0
+
   close(): void {
+    this.closes++
     this.proc?.kill()
+    this.opening?.kill()
+    this.opening = undefined
     this.proc = undefined
     this.port = 0
   }
@@ -169,6 +182,23 @@ export class SshTunnel {
 /** The .env for a new remote server: fresh secrets, listening only on the remote computer itself. */
 export function remoteEnv(teamName: string): string {
   return `TEAM_TOKEN=${randomBytes(24).toString('hex')}\nPOSTGRES_PASSWORD=${randomBytes(16).toString('hex')}\nPORT=${DEFAULT_REMOTE_PORT}\nTEAM_NAME=${teamName.replace(/[\r\n]/g, ' ')}\nBIND=127.0.0.1\n`
+}
+
+/** Not sent to the other computer: this one's secrets (and copies of them), and database backups made here. */
+export const NOT_COPIED = ['node_modules', '.env', '.env.*', 'agentdeck-team-*', '*.dump']
+
+/** Copies the team server's files to ~/agentdeck-server on the other computer. What is there and not here stays. */
+export async function copyServer(serverDir: string, t: SshTarget): Promise<void> {
+  const tar = spawn('tar', ['-czf', '-', ...NOT_COPIED.flatMap((p) => ['--exclude', p]), '-C', serverDir, '.'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  await remote(t, `mkdir -p ~/${REMOTE_DIR} && tar -xzf - -C ~/${REMOTE_DIR}`, tar.stdout, 120_000)
+}
+
+/** Updates a server set up here on the other computer: newer files, a backup there, a restart. Its .env and data stay. */
+export async function updateRemoteServer(serverDir: string, target: SshTarget): Promise<void> {
+  const t = checkTarget(target)
+  if (!(await remote(t, `test -f ~/${REMOTE_DIR}/.env && echo yes || echo no`)).includes('yes')) throw new Error(`That computer has no ~/${REMOTE_DIR} of this account: whoever set the server up updates it.`)
+  await copyServer(serverDir, t)
+  await remote(t, `cd ~/${REMOTE_DIR} && bash upgrade.sh --no-pull`, undefined, 900_000)
 }
 
 /**
@@ -184,8 +214,7 @@ export async function setupRemoteServer(serverDir: string, target: SshTarget, te
   if (!docker.includes('ok')) throw new Error('Docker is not installed or not running on that computer. Install Docker there (Docker Desktop, or Docker Engine on Linux) and start it.')
 
   log('Copying the server files')
-  const tar = spawn('tar', ['-czf', '-', '--exclude', 'node_modules', '--exclude', '.env', '-C', serverDir, '.'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
-  await remote(t, `mkdir -p ~/${REMOTE_DIR} && tar -xzf - -C ~/${REMOTE_DIR}`, tar.stdout, 120_000)
+  await copyServer(serverDir, t)
 
   let env = await remote(t, `cat ~/${REMOTE_DIR}/.env 2>/dev/null || true`)
   if (!/^TEAM_TOKEN=/m.test(env)) {

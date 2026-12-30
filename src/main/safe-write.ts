@@ -49,6 +49,13 @@ export interface Damaged {
 }
 export const damaged: Damaged[] = []
 
+/** Files that are there but could not be read (no permission, too many open files): not lost, so not to be written over. */
+const unread = new Set<string>()
+
+/** A saved file of another kind than what is expected (null, a list for an object) is as damaged as one that will not parse. */
+const sameKind = (value: unknown, fallback: unknown): boolean =>
+  fallback === null || typeof fallback !== 'object' || (typeof value === 'object' && value !== null && Array.isArray(value) === Array.isArray(fallback))
+
 const parsed = <T>(file: string): { value: T } | null => {
   try {
     return { value: JSON.parse(readFileSync(file, 'utf8')) as T }
@@ -61,15 +68,20 @@ const parsed = <T>(file: string): { value: T } | null => {
  * A saved JSON file, or `fallback` when there is none. A file that will not parse is set aside as `<file>.unreadable-<time>`
  * before anything writes over it, and the last good copy (`<file>.bak`, see writeWhole) is used in its place.
  */
-export function readSaved<T>(file: string, fallback: T): T {
+export function readSaved<T>(file: string, fallback: T, valid: (value: T) => boolean = () => true): T {
+  const good = (value: T) => sameKind(value, fallback) && valid(value)
   let text: string
   try {
     text = readFileSync(file, 'utf8')
-  } catch {
+    unread.delete(file)
+  } catch (e) {
+    if (!['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) unread.add(file)
     return fallback
   }
   try {
-    return JSON.parse(text) as T
+    const value = JSON.parse(text) as T
+    if (!good(value)) throw new Error('not what is kept in this file')
+    return value
   } catch {
     const kept = `${file}.unreadable-${Date.now()}`
     try {
@@ -77,7 +89,8 @@ export function readSaved<T>(file: string, fallback: T): T {
     } catch {
       return fallback // gone meanwhile
     }
-    const last = parsed<T>(`${file}.bak`)
+    const copy = parsed<T>(`${file}.bak`)
+    const last = copy && good(copy.value) ? copy : null
     if (last) copyFileSync(`${file}.bak`, file)
     damaged.push({ file, kept, restored: !!last })
     return last ? last.value : fallback
@@ -86,7 +99,15 @@ export function readSaved<T>(file: string, fallback: T): T {
 
 /** Writes a whole file or nothing: a crash part-way leaves the old one. The last readable version is kept as `<file>.bak`. */
 export function writeWhole(file: string, text: string, mode?: number): void {
-  if (parsed(file)) copyFileSync(file, `${file}.bak`)
+  if (unread.delete(file)) {
+    const kept = `${file}.unreadable-${Date.now()}`
+    try {
+      renameSync(file, kept)
+      damaged.push({ file, kept, restored: false })
+    } catch {
+      /* gone meanwhile */
+    }
+  } else if (parsed(file)) copyFileSync(file, `${file}.bak`)
   const tmp = `${file}.tmp`
   writeFileSync(tmp, text, mode === undefined ? {} : { mode })
   renameSync(tmp, file)

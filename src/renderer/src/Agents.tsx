@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AGENT_LIMITS, AGENT_TOOLS, READ_ONLY_TOOLS, type AgentDef, type AgentHubView, type AgentInput, type AgentView } from '../../shared/agents'
 import { MODEL_NAME, type Project } from '../../shared/types'
@@ -8,8 +8,9 @@ import { ToolPanel } from './ToolPanel'
 import { Icon } from './Icon'
 import { ModelPicker } from './ModelPicker'
 import { RivalModelTip } from './RivalModelTip'
+import { cleanError as reason } from './errors'
+import { useDiscard } from './Discard'
 
-const reason = (e: unknown) => String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 const BLANK: AgentInput = { title: '', when: '', checklist: [''], instructions: '', model: '', tools: [...READ_ONLY_TOOLS], project: null }
 
@@ -75,9 +76,9 @@ export function Agents() {
             <div className="panel-head">
               <h2>
                 <Icon name="agent" size={15} />
-                {a.title}
+                <bdi>{a.title}</bdi>
               </h2>
-              <span className="muted">{a.when}</span>
+              <span className="muted" dir="auto">{a.when}</span>
               <span className="muted">
                 {a.checklist.length} check{a.checklist.length === 1 ? '' : 's'} · {a.tools.join(', ')} · {a.project ? a.project.name : 'Personal, every project'}
                 {a.backupTeam ? ` · ${a.backupError ? 'Not backed up' : 'Backed up'} to ${teams.find((t) => t.id === a.backupTeam)?.name ?? 'a team you left'}` : ''}
@@ -126,7 +127,7 @@ export function Agents() {
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   const dialog = useDialog(onClose)
-  // No closing on a click outside: it would throw away what was typed.
+  // No closing on a click outside: what was typed is not lost to a stray click.
   return createPortal(
     <div className="modal-bg">
       <div ref={dialog} className="modal wide" role="dialog" aria-modal="true" aria-label={title}>
@@ -145,11 +146,19 @@ function Draft({ onClose, onDraft }: { onClose: () => void; onDraft: (d: AgentIn
   const [answers, setAnswers] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const { close, ask } = useDiscard(!!description.trim() || answers.some((x) => x?.trim()), onClose)
+  // Closed while it writes: the answer is not opened over whatever you do next.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => void (here.current = false)
+  }, [])
   const go = async () => {
     setBusy(true)
     setError('')
     try {
       const r = await window.api.draftAgent(description, questions.map((question, i) => ({ question, answer: answers[i] || 'No preference' })))
+      if (!here.current) return
       if ('draft' in r) return onDraft(r.draft)
       setQuestions(r.questions)
       setAnswers([])
@@ -159,7 +168,7 @@ function Draft({ onClose, onDraft }: { onClose: () => void; onDraft: (d: AgentIn
     setBusy(false)
   }
   return (
-    <Modal title="Draft an agent with AI" onClose={onClose}>
+    <Modal title="Draft an agent with AI" onClose={close}>
       <label htmlFor="ag-describe">What should it do, and what matters to you?</label>
       <textarea
         id="ag-describe"
@@ -178,11 +187,12 @@ function Draft({ onClose, onDraft }: { onClose: () => void; onDraft: (d: AgentIn
       <p className="muted">Claude Code writes the draft, with no tools. You review and edit it before anything is saved.</p>
       {error && <div className="error">{error}</div>}
       <div className="row end">
-        <button onClick={onClose}>Cancel</button>
+        <button onClick={close}>Cancel</button>
         <button className="primary" disabled={busy || !description.trim()} onClick={() => void go()}>
           {busy ? 'Writing…' : questions.length ? 'Write the draft' : 'Draft'}
         </button>
       </div>
+      {ask}
     </Modal>
   )
 }
@@ -203,11 +213,13 @@ function Editor({
   const [projectPath, setProjectPath] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => void window.api.projects().then((p) => setProjects(p ?? [])), [])
+  useEffect(() => void window.api.projects().then((p) => setProjects(p ?? []), () => {}), [])
   const set = (patch: Partial<AgentInput>) => setA((cur) => ({ ...cur, ...patch }))
   const items = a.checklist.length ? a.checklist : ['']
   const ready = a.title.trim() && a.when.trim() && items.some((c) => c.trim()) && a.tools.length && (!a.model || MODEL_NAME.test(a.model))
   const good = teams.filter((t) => !t.why)
+  // A draft the AI wrote is not saved anywhere yet, so it counts as a change too.
+  const { close, ask } = useDiscard((!initial.id && initial !== BLANK) || !!projectPath || JSON.stringify(a) !== JSON.stringify(initial), onClose)
   const save = async () => {
     setBusy(true)
     setError('')
@@ -219,7 +231,7 @@ function Editor({
     }
   }
   return (
-    <Modal title={initial.id ? `Edit ${initial.title}` : 'New agent'} onClose={onClose}>
+    <Modal title={initial.id ? `Edit ${initial.title}` : 'New agent'} onClose={close}>
       <label htmlFor="ag-title">Name</label>
       <input id="ag-title" autoFocus value={a.title} maxLength={AGENT_LIMITS.title} onChange={(e) => set({ title: e.target.value })} placeholder="QA agent" />
       <label htmlFor="ag-when">When to use it</label>
@@ -301,11 +313,12 @@ function Editor({
       {!good.length && <p className="muted">{teams[0]?.why ? `${teams[0].name}: ${teams[0].why}` : 'Needs a team with a team server. It is kept on this computer.'}</p>}
       {error && <div className="error">{error}</div>}
       <div className="row end">
-        <button onClick={onClose}>Cancel</button>
+        <button onClick={close}>Cancel</button>
         <button className="primary" disabled={!ready || busy} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Save agent'}
         </button>
       </div>
+      {ask}
     </Modal>
   )
 }

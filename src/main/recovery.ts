@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { AGENTS, MODEL_NAME, type AgentId, type Session } from '../shared/types'
-import { BRANCH_NAME, currentBranch, git } from './git'
+import { BRANCH_NAME, baseRef, currentBranch, git } from './git'
 import { readSaved, writeWhole } from './safe-write'
 
 /**
@@ -90,7 +90,64 @@ function readNote(worktree: string): Partial<SessionNote> {
 }
 const list = (home: string) => join(home, 'archived.json')
 
-export const archived = (home: string): Archived[] => readSaved<Archived[]>(list(home), [])
+export const archived = (home: string): Archived[] => {
+  const saved = readSaved<unknown>(list(home), [])
+  return Array.isArray(saved) ? saved.filter((a): a is Archived => !!a && typeof a === 'object' && typeof a.id === 'string' && typeof a.repo === 'string' && typeof a.ref === 'string') : []
+}
+
+export interface AtRisk {
+  /** Uncommitted files in the worktree. */
+  files: number
+  /** Commits that nothing but the session's own branch or folder holds. */
+  commits: number
+  /** Where those commits end: the folder's own commit, and the branch (which may be somewhere else). */
+  tips: { from: 'folder' | 'branch'; commit: string }[]
+  /** false: part of it could not be read, so more may be lost than is counted. */
+  known: boolean
+}
+
+type Work = { repo: string; worktree: string; branch: string; baseBranch: string }
+
+/** What removing the worktree (and the branch, when it goes too) would lose. */
+export async function atRisk(s: Work, deleteBranch: boolean): Promise<AtRisk> {
+  const read = (at: string, ...args: string[]) => git(at, args).then((o) => o.trim(), () => null)
+  const status = existsSync(s.worktree) ? await read(s.worktree, 'status', '--porcelain') : ''
+  const out: AtRisk = { files: (status ?? '').split('\n').filter(Boolean).length, commits: 0, tips: [], known: status !== null }
+  // Everything the other branches (and the base, which may be origin's) already hold is safe.
+  const base = await baseRef(s.repo, s.baseBranch).catch(() => s.baseBranch)
+  const baseTip = await read(s.repo, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`)
+  const safe = ['--not', ...(deleteBranch ? [`--exclude=${s.branch}`] : []), '--branches', ...(baseTip ? [baseTip] : [])]
+  const folder = existsSync(s.worktree) ? await read(s.worktree, 'rev-parse', 'HEAD') : null
+  const branch = deleteBranch ? await read(s.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${s.branch}`) : null
+  const held: string[] = []
+  for (const [from, commit] of [['branch', branch], ['folder', folder]] as const) {
+    if (!commit) continue
+    const count = await read(s.repo, 'rev-list', '--count', commit, ...held.map((c) => `^${c}`), ...safe)
+    // Not countable: kept, and said.
+    if (count === null) out.known = false
+    else if (!Number(count)) continue
+    out.commits += Number(count ?? 0)
+    out.tips.push({ from, commit })
+    held.push(commit)
+  }
+  return out
+}
+
+/** What the Archive question says. `kept`: at risk when the branch stays; `gone`: when it is deleted too (null: it never is). */
+export function archiveDetail(branch: string, kept: AtRisk, gone: AtRisk | null): string {
+  const n = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`
+  const copy = 'A copy is kept; restore it in Settings.'
+  const more = gone ? gone.commits - kept.commits : 0
+  return [
+    `The agent stops and its worktree is removed. Branch ${branch} can stay for later.`,
+    kept.files && `${n(kept.files, 'uncommitted file')} will leave the worktree. ${copy}`,
+    kept.commits && `${n(kept.commits, 'commit')} made in the worktree ${kept.commits === 1 ? 'is' : 'are'} on no branch. ${copy}`,
+    more > 0 && `Deleting the branch removes ${n(more, 'commit')} no other branch has. ${copy}`,
+    !(gone ?? kept).known && 'Part of its work could not be counted, so there may be more in it than this says.'
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
 
 /** A commit of everything in the worktree (ignored files left out), made without touching its branch or index. */
 async function snapshot(worktree: string): Promise<string> {
@@ -108,22 +165,31 @@ async function snapshot(worktree: string): Promise<string> {
 }
 
 /**
- * Keeps what archiving would remove: uncommitted files, and the branch's commits when the branch goes too. Nothing to
- * lose keeps nothing. A failure is thrown, so the worktree is not removed without its copy.
+ * Keeps what archiving would remove: uncommitted files, commits made in the folder that no branch has, and the branch's
+ * commits when the branch goes too. Nothing to lose keeps nothing. A failure is thrown, so nothing is removed without
+ * its copy. When the folder and the branch ended up in different places, both are kept.
  */
-export async function keepWork(home: string, s: { id: string; repo: string; worktree: string; branch: string; title: string }, commitsAtRisk: number): Promise<Archived | null> {
-  if (!existsSync(s.worktree)) return null
+export async function keepWork(home: string, s: Work & { id: string; title: string }, deleteBranch: boolean): Promise<Archived | null> {
   // A project that was deleted or moved has nowhere to keep a copy, and its session must still be removable.
-  if (!(await git(s.worktree, ['rev-parse', '--git-dir']).then(() => true, () => false))) return null
-  const files = (await git(s.worktree, ['status', '--porcelain'])).split('\n').filter(Boolean).length
-  if (!files && !commitsAtRisk) return null
-  const commit = files ? await snapshot(s.worktree) : (await git(s.worktree, ['rev-parse', 'HEAD'])).trim()
-  const entry: Archived = { id: s.id, repo: s.repo, title: s.title, branch: s.branch, ref: `refs/agentdeck/archived/${s.id}`, at: Date.now(), files }
-  await git(s.repo, ['update-ref', entry.ref, commit])
-  const all = [entry, ...archived(home).filter((a) => a.id !== s.id)]
+  if (!(await git(s.repo, ['rev-parse', '--git-dir']).then(() => true, () => false))) return null
+  const readable = existsSync(s.worktree) && (await git(s.worktree, ['rev-parse', '--git-dir']).then(() => true, () => false))
+  // Its files cannot be read: stop here rather than remove them unseen.
+  const files = readable ? (await git(s.worktree, ['status', '--porcelain'])).split('\n').filter(Boolean).length : 0
+  const { tips } = await atRisk(s, deleteBranch)
+  const folder = files ? await snapshot(s.worktree) : tips.find((t) => t.from === 'folder')?.commit
+  const branch = tips.find((t) => t.from === 'branch')?.commit
+  const entry = (id: string, name: string, title: string, n: number): Archived => ({ id, repo: s.repo, title, branch: name, ref: `refs/agentdeck/archived/${id}`, at: Date.now(), files: n })
+  const kept: { entry: Archived; commit: string }[] = []
+  // The folder's copy already holds the branch when it was made on top of it.
+  const covered = folder && branch && (await git(s.repo, ['merge-base', '--is-ancestor', branch, folder]).then(() => true, () => false))
+  if (branch && !covered) kept.push({ entry: entry(s.id, s.branch, s.title, 0), commit: branch })
+  if (folder) kept.push({ entry: kept.length ? entry(`${s.id}-folder`, `${s.branch}-folder`, `${s.title} (its folder)`, files) : entry(s.id, s.branch, s.title, files), commit: folder })
+  if (!kept.length) return null
+  for (const k of kept) await git(s.repo, ['update-ref', k.entry.ref, k.commit])
+  const all = [...kept.map((k) => k.entry), ...archived(home).filter((a) => !kept.some((k) => k.entry.id === a.id))]
   for (const old of all.slice(KEEP)) await git(old.repo, ['update-ref', '-d', old.ref]).catch(() => undefined)
   writeWhole(list(home), JSON.stringify(all.slice(0, KEEP), null, 2), 0o600)
-  return entry
+  return kept[0].entry
 }
 
 /** Brings archived work back as a new branch `recovered/…`, to open a session on or merge. Existing branches are untouched. */
@@ -142,12 +208,20 @@ export async function restoreArchived(home: string, id: string): Promise<string>
   return branch
 }
 
+const isDir = (p: string): boolean => {
+  try {
+    return statSync(p).isDirectory()
+  } catch {
+    return false // a link that leads nowhere: the others still count
+  }
+}
+
 /** Worktrees under AgentDeck's folder that no session points at, as after a lost or damaged session list. */
 export async function lostSessions(worktrees: string, known: string[]): Promise<LostSession[]> {
   const have = new Set(known.map((p) => resolve(p)))
   const dirs = (at: string) => {
     try {
-      return readdirSync(at).map((n) => join(at, n)).filter((p) => statSync(p).isDirectory())
+      return readdirSync(at).map((n) => join(at, n)).filter(isDir)
     } catch {
       return []
     }

@@ -73,6 +73,8 @@ export const holderOf = (q: Pick<SharedQueue, 'claims'>, t: SharedTask): string 
 export interface Person {
   id: string
   name: string
+  /** Invited, and has not signed in yet. */
+  invited?: boolean
 }
 
 export interface SharedQueueView extends SharedQueue {

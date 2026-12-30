@@ -143,12 +143,15 @@ export function ConnectAgent({ teamId }: { teamId: string }) {
   const [place, setPlace] = useState<Place>('web')
   const [error, setError] = useState('')
   const open = useRef<HTMLDivElement>(null)
-  useEffect(() => void window.api.mcpEndpoint(teamId).then(setEp), [teamId])
+  useEffect(() => void window.api.mcpEndpoint(teamId).then(setEp, (e) => setError(cleanError(e))), [teamId])
   // It opens at the bottom of a long dialog.
   useEffect(() => void (shown && open.current?.scrollIntoView?.({ block: 'nearest' })), [shown])
-  if (!ep) return null
+  const [busy, setBusy] = useState(false)
+  if (!ep) return error ? <div className="error" role="alert">{error}</div> : null
   // An older server makes no agent tokens: the command then carries your own, and says so.
   const show = () => {
+    if (busy) return
+    setBusy(true)
     setError('')
     void window.api.agentToken(teamId).then(
       (t) => {
@@ -158,7 +161,7 @@ export function ConnectAgent({ teamId }: { teamId: string }) {
         setShown({ token: t ?? ep.token, own: !t })
       },
       (e) => setError(cleanError(e))
-    )
+    ).finally(() => setBusy(false))
   }
   const claude = `claude mcp add --transport http agentdeck ${ep.url} --header "Authorization: Bearer ${shown?.token}"`
   const json = JSON.stringify({ mcpServers: { agentdeck: { type: 'http', url: ep.url, headers: { Authorization: `Bearer ${shown?.token}` } } } })
@@ -209,7 +212,7 @@ export function ConnectAgent({ teamId }: { teamId: string }) {
           )}
         </div>
       ) : (
-        <button type="button" className="fit" onClick={show}>
+        <button type="button" className="fit" disabled={busy} onClick={show}>
           Show how to connect
         </button>
       )}

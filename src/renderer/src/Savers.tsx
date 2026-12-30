@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { SaverInfo, SaversView } from '../../shared/types'
 import { Icon } from './Icon'
 
-const clean = (e: Error) => e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+import { cleanError as clean } from './errors'
 
 /**
  * Tools → Token savers: small read-only scripts that give an agent a short answer. Off until you switch one on for a

@@ -55,9 +55,11 @@ describe('Review lessons', () => {
     expect(onChanged).toHaveBeenCalled()
   })
 
-  it('rejects one lesson', async () => {
+  it('rejects one lesson, after asking', async () => {
     const { reviewDecide } = open()
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Reject' }))[1])
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Reject…' }))[1])
+    expect(reviewDecide).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Reject lesson' }))
     expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'b', 'reject', undefined)
   })
 
@@ -75,6 +77,17 @@ describe('Review lessons', () => {
     await userEvent.type(again, 'A better lesson')
     await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
     expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'a', 'approve', 'A better lesson')
+  })
+
+  it('says when somebody else has to approve the edit', async () => {
+    const reviewDecide = vi.fn().mockResolvedValueOnce(view({ waiting: true })).mockResolvedValueOnce(view())
+    open(view(), { reviewDecide })
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])
+    await userEvent.type(screen.getByRole('textbox', { name: 'Lesson text' }), ' more')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
+    expect((await screen.findByRole('status')).textContent).toContain('somebody else has to approve it')
+    await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[1])
+    await waitFor(() => expect(screen.queryByText(/somebody else has to approve/)).toBeNull())
   })
 
   it('approves several at once', async () => {
@@ -421,5 +434,28 @@ describe('Review while it is open', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('Review lessons: ways back', () => {
+  it('Keep leaves a lesson you were about to reject, and Suggested brings the list back', async () => {
+    const { reviewDecide } = open()
+    await screen.findByText('Lesson a')
+    await userEvent.click(screen.getAllByRole('button', { name: /^Reject/ })[0])
+    await userEvent.click(await screen.findByRole('button', { name: 'Keep' }))
+    expect(screen.queryByRole('button', { name: 'Reject lesson' })).toBeNull()
+    expect(reviewDecide).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('tab', { name: 'Approved' }))
+    expect(screen.queryByText('Lesson a')).toBeNull()
+    await userEvent.click(screen.getByRole('tab', { name: 'Suggested (2)' }))
+    expect(screen.getByText('Lesson a')).toBeTruthy()
+  })
+
+  it('still lists lessons only an admin can decide when the teams cannot be read', async () => {
+    const teams = vi.fn(() => Promise.reject(new Error('offline')))
+    open(view({ suggested: [item('a', { status: 'suggested', canReview: false, teamId: 't1', teamName: 'Acme' })] }), { teams })
+    expect(await screen.findByText('Lesson a')).toBeTruthy()
+    await waitFor(() => expect(teams).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
   })
 })

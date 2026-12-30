@@ -4,6 +4,8 @@ import type { Decision, Learning, Presence, LessonDetails } from '../../shared/t
 import { writeWhole } from '../safe-write'
 import type { TeamBackend } from './backend'
 
+/** Projects can share a file (their names differ only in letters it cannot hold), so what is read from it is checked. */
+const about = <T extends { repo?: string }>(repo: string, list: T[]): T[] => list.filter((x) => !x.repo || x.repo === repo)
 const fileName = (repo: string) => repo.replace(/[^a-zA-Z0-9]+/g, '-') + '.jsonl'
 
 /** A JSON-lines file. A line that will not parse (cut off by a crash) is skipped, not the whole file. */
@@ -55,7 +57,7 @@ export class LocalBackend implements TeamBackend {
       const files = readdirSync(this.dir).filter((f) => f.endsWith('.jsonl'))
       return files.flatMap((f) => this.read(f))
     }
-    return this.read(fileName(repo))
+    return about(repo, this.read(fileName(repo)))
   }
 
   private read(file: string): Learning[] {
@@ -99,7 +101,7 @@ export class LocalBackend implements TeamBackend {
         ? readdirSync(this.decisionsDir)
             .filter((f) => f.endsWith('.jsonl'))
             .flatMap((f) => this.readDecisions(f))
-        : this.readDecisions(fileName(repo))
+        : about(repo, this.readDecisions(fileName(repo)))
     return rows.filter((d) => !since || d.at >= since).sort((a, b) => a.at.localeCompare(b.at))
   }
 

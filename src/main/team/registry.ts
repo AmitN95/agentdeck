@@ -55,12 +55,13 @@ export class Teams {
   private migrateSingleTeam(): void {
     const legacy = join(this.home, 'config.json')
     if (!existsSync(legacy)) return
-    let config: TeamConfig
+    let config: TeamConfig | null
     try {
-      config = JSON.parse(readFileSync(legacy, 'utf8')) as TeamConfig
+      config = JSON.parse(readFileSync(legacy, 'utf8')) as TeamConfig | null
     } catch {
       return
     }
+    if (!config) return
     this.registry.user = config.user || this.registry.user
     if (config.backend !== 'local') {
       const id = newId()
@@ -214,6 +215,11 @@ export class Teams {
   }
 
   /** Teammates' live sessions, per team. */
+  /** Teams whose last look at who is working failed: what they show is old, not news. */
+  withoutPresence(): string[] {
+    return this.all().filter((t) => !t.presenceKnown).map((t) => t.id)
+  }
+
   async presence(): Promise<Presence[]> {
     const rows = await Promise.all(this.all().map((t) => (t.id === PERSONAL ? Promise.resolve([]) : t.presence('all'))))
     return rows.flat()

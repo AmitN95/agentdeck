@@ -84,6 +84,10 @@ function noSecrets(values: unknown, where: string): void {
       throw new Error(`${where}: "${name}" looks like a secret, and a profile holds none. Set it in your own environment and write \${${name.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase()}} here.`)
 }
 
+/** What an MCP server may say here. Claude Code runs more than "command": "headersHelper" is a command too. */
+const MCP_FIELDS = ['type', 'command', 'args', 'env', 'url', 'headers']
+const texts = (v: unknown) => object(v) && Object.values(v).every((x) => typeof x === 'string')
+
 function cleanMcp(text: string): string {
   if (!text) return ''
   const data = parseObject(text, 'MCP servers')
@@ -91,6 +95,11 @@ function cleanMcp(text: string): string {
   for (const [name, server] of Object.entries(servers)) {
     if (name.startsWith('agentdeck-')) throw new Error(`MCP servers: names starting with "agentdeck-" are AgentDeck's own.`)
     if (!object(server) || (typeof server.command !== 'string' && typeof server.url !== 'string')) throw new Error(`MCP servers: "${name}" needs a "command" or a "url".`)
+    const other = Object.keys(server).find((k) => !MCP_FIELDS.includes(k))
+    if (other !== undefined) throw new Error(`MCP servers: "${name}" has "${oneLine(other).slice(0, 60)}", which a profile cannot hold. It can have ${MCP_FIELDS.join(', ')}.`)
+    for (const k of ['type', 'command', 'url']) if (server[k] !== undefined && typeof server[k] !== 'string') throw new Error(`MCP servers: "${k}" of "${name}" must be text.`)
+    if (server.args !== undefined && !(Array.isArray(server.args) && server.args.every((a) => typeof a === 'string'))) throw new Error(`MCP servers: "args" of "${name}" must be a list of texts.`)
+    for (const k of ['env', 'headers']) if (server[k] !== undefined && !texts(server[k])) throw new Error(`MCP servers: "${k}" of "${name}" must be names with text values.`)
     noSecrets(server.env, `MCP server "${name}"`)
     noSecrets(server.headers, `MCP server "${name}"`)
   }
@@ -163,8 +172,15 @@ export function profileCommands(p: ProfileDef): string[] {
   if (p.setup) out.push(`Setup: ${p.setup}`)
   if (p.check) out.push(`Check: ${p.check}`)
   if (p.mcp) {
-    const servers = (JSON.parse(p.mcp) as { mcpServers: Record<string, { command?: string; args?: unknown[]; url?: string }> }).mcpServers
-    for (const [name, s] of Object.entries(servers)) out.push(`MCP server ${name}: ${s.command ? [s.command, ...(s.args ?? [])].join(' ') : s.url}`)
+    const servers = (JSON.parse(p.mcp) as { mcpServers: Record<string, Record<string, unknown>> }).mcpServers
+    for (const [name, s] of Object.entries(servers)) {
+      if (s.command) out.push(`MCP server ${name}: ${[s.command, ...list(s.args)].join(' ')}`)
+      if (s.url) out.push(`MCP server ${name}: ${s.url}`)
+      for (const [k, v] of Object.entries(object(s.env) ? s.env : {})) out.push(`MCP server ${name}, variable ${k}=${v}`)
+      for (const [k, v] of Object.entries(object(s.headers) ? s.headers : {})) out.push(`MCP server ${name}, header ${k}: ${v}`)
+      // A profile saved by an older version may hold more: never left unsaid.
+      for (const k of Object.keys(s)) if (!MCP_FIELDS.includes(k)) out.push(`MCP server ${name}, ${k}: ${typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])}`)
+    }
   }
   if (p.hooks) {
     // Whatever shape a hook takes, every command and address in it is listed.

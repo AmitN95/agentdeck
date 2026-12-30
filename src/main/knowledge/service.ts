@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { staysInside } from '../safe-write'
+import { readSaved, staysInside, writeWhole } from '../safe-write'
 import { dirname, join } from 'node:path'
 import type { AgentId, Decision, KnowledgeStatus, Settings } from '../../shared/types'
 import { ollamaUrl, type Extras } from '../commands'
 import { quoteArg, which } from '../platform'
-import { excludeInRepo } from '../git'
+import { excludeInRepo, tracksFile } from '../git'
 import { installMcpScript } from '../mcpscript'
 import { ollamaEmbedder } from './embed'
 import { ingestInbox } from './inbox'
@@ -50,16 +50,12 @@ export class KnowledgeService {
   ) {
     this.stateFile = join(home, 'knowledge-state.json')
     this.mcpDir = join(home, 'mcp')
-    let st: { vault?: string; seen?: string[]; shared?: string[]; audited?: string[] } = {}
-    try {
-      st = JSON.parse(readFileSync(this.stateFile, 'utf8')) as typeof st
-    } catch {
-      /* first run */
-    }
-    this.seen = new Set(st.seen ?? [])
+    const st = readSaved<{ vault?: string; seen?: string[]; shared?: string[]; audited?: string[] }>(this.stateFile, {})
+    const ids = (v: unknown) => new Set(Array.isArray(v) ? (v as string[]) : [])
+    this.seen = ids(st.seen)
     this.seenFor = st.vault
-    this.shared = new Set(st.shared ?? [])
-    this.audited = new Set(st.audited ?? [])
+    this.shared = ids(st.shared)
+    this.audited = ids(st.audited)
   }
 
   get enabled(): boolean {
@@ -122,6 +118,7 @@ export class KnowledgeService {
   private async writeGeminiSettings(worktree: string, node: string, args: string[]): Promise<boolean> {
     const file = join(worktree, '.gemini', 'settings.json')
     if (!staysInside(worktree, file)) return false // the repository links it somewhere else
+    if (await tracksFile(worktree, '.gemini/settings.json')) return false // this computer's paths would end up in a commit
     let cfg: { mcpServers?: Record<string, unknown> } = {}
     try {
       cfg = JSON.parse(readFileSync(file, 'utf8')) as typeof cfg
@@ -138,7 +135,7 @@ export class KnowledgeService {
 
   private persist(): void {
     mkdirSync(dirname(this.stateFile), { recursive: true })
-    writeFileSync(this.stateFile, JSON.stringify({ vault: this.seenFor, seen: [...this.seen].slice(-50_000), shared: [...this.shared].slice(-50_000), audited: [...this.audited].slice(-50_000) }))
+    writeWhole(this.stateFile, JSON.stringify({ vault: this.seenFor, seen: [...this.seen].slice(-50_000), shared: [...this.shared].slice(-50_000), audited: [...this.audited].slice(-50_000) }))
   }
 
   /** The vault to import into. A different folder than last time forgets what the last one was given. */

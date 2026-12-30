@@ -4,6 +4,9 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disa
 /** Open dialogs and popovers, oldest first: only the last one answers Escape. */
 const stack: HTMLElement[] = []
 
+/** A dialog is open (its closing animation does not count): what is behind it takes no keys, commands or focus. */
+export const modalOpen = () => !!document.querySelector('.modal-bg:not(.ghost)')
+
 /** What had focus lately, so a closing dialog can give it back (React's autoFocus runs before the dialog is seen). */
 const focused: HTMLElement[] = []
 if (typeof document !== 'undefined')

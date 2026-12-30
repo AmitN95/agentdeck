@@ -237,7 +237,18 @@ describe('updating where electron-updater cannot', () => {
     fire('update-available', release)
     await vi.waitFor(() => expect(updates.status.state).toBe('ready'))
     await updates.install()
-    expect(shellOpen.swap).toHaveBeenCalledWith('/tmp/new/AgentDeck.app', '/Applications/AgentDeck.app')
+    expect(shellOpen.swap).toHaveBeenCalledWith('/tmp/new/AgentDeck.app', '/Applications/AgentDeck.app', '')
+  })
+
+  // The check every six hours turned "ready" back into "up to date" or "error", and the downloaded version was lost.
+  it('does not look at the feed while an update downloads or waits for its restart', async () => {
+    const { updates } = await start('darwin')
+    for (const state of ['downloading', 'ready'] as const) {
+      updates.status = { ...updates.status, state, version: '9.9.9' }
+      u.autoUpdater.checkForUpdates.mockClear()
+      expect((await updates.check()).state).toBe(state)
+      expect(u.autoUpdater.checkForUpdates).not.toHaveBeenCalled()
+    }
   })
 
   it('says so when the release has no file for this computer', async () => {
@@ -247,4 +258,20 @@ describe('updating where electron-updater cannot', () => {
     await updates.download()
     expect(updates.status).toMatchObject({ state: 'error', error: expect.stringContaining('no file') })
   })
+})
+
+it('a download that breaks says so, and can be tried again', async () => {
+  try {
+    const { updates } = await start('win32')
+    fire('update-available', { version: '0.3.0' })
+    u.autoUpdater.downloadUpdate.mockRejectedValueOnce(new Error('sha512 checksum mismatch'))
+    await updates.download()
+    expect(updates.status.state).toBe('error')
+    expect(updates.status.error).toBeTruthy()
+    fire('update-available', { version: '0.3.0' })
+    await updates.download()
+    expect(updates.status.state).toBe('downloading')
+  } finally {
+    setPlatform(realPlatform)
+  }
 })

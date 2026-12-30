@@ -17,3 +17,12 @@ describe('your agents in a backup', () => {
     expect(readBackup(text).agents![0].instructions).toBe('see `id`')
   })
 })
+
+it('several agents are written by name, and one that is there twice comes back once', () => {
+  const b = cleanAgent({ id: 'b1', title: 'Zed', when: 'Last', checklist: ['one'] })
+  const text = writeBackup({ exportedAt: 'x', teams: [], agents: [b, agent] })
+  expect(text.indexOf('QA')).toBeLessThan(text.indexOf('Zed'))
+  expect(readBackup(text).agents!.map((a) => a.id)).toEqual(['a1', 'b1'])
+  const twice = `${text}\n${/<!-- agent .*"b1".*-->/.exec(text)![0]}`
+  expect(readBackup(twice).agents!.map((a) => a.id)).toEqual(['a1', 'b1'])
+})

@@ -1,5 +1,7 @@
 import { useDialog } from './dialog'
-import { useEffect, useState } from 'react'
+import { useDiscard } from './Discard'
+import { cleanError } from './errors'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
 import { createPortal } from 'react-dom'
 import type { Consent, Person, SharedQueueView, SharedTask, TeamQueues } from '../../shared/sharedqueue'
@@ -13,7 +15,23 @@ import { ConsentBoxes } from './SharedQueues'
 import { backdrop } from './backdrop'
 
 const AGENT_IDS = (Object.keys(AGENTS) as AgentId[]).filter((a) => a !== 'shell')
-const short = (s: string) => s.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+const linesOf = (text: string) => text.split('\n').map((l) => l.trim().slice(0, 4000)).filter(Boolean)
+
+/** Who does what, by line, after the text changed: a line keeps its person when others are added, removed or moved. */
+export function carryPeople(was: string[], now: string[], who: Record<number, string>): Record<number, string> {
+  const next: Record<number, string> = {}
+  const used = new Set<number>()
+  const left = now.flatMap((line, i) => {
+    const same = was.findIndex((l, at) => l === line && !used.has(at))
+    if (same < 0) return [i]
+    used.add(same)
+    if (who[same] !== undefined) next[i] = who[same]
+    return []
+  })
+  // As many lines as before: the ones that match nothing are being reworded where they stand.
+  if (was.length === now.length) for (const i of left) if (!used.has(i) && who[i] !== undefined) next[i] = who[i]
+  return next
+}
 
 /** What another dialog already knows about the work to plan. */
 export interface Prefill {
@@ -24,6 +42,8 @@ export interface Prefill {
   text: string
   /** For your own queue, not a work plan. */
   solo?: boolean
+  /** Why these tasks are here again (they could not be queued). */
+  error?: string
 }
 
 /** New tasks for your queue, or a work plan shared with teammates (also how you edit one of yours). */
@@ -38,12 +58,15 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
   onDone: () => void
 }) {
   const [repo, setRepo] = useState(() => (editing ? projects.find((p) => p.key === editing.queue.repo)?.path : prefill?.repo || projects[0]?.path) ?? '')
-  const [agent, setAgent] = useState<AgentId>(editing?.queue.tasks[0]?.agent ?? prefill?.agent ?? 'claude')
-  const [model, setModel] = useState(editing?.queue.tasks[0]?.model ?? prefill?.model ?? '')
+  const asked = editing?.queue.tasks[0]?.agent ?? prefill?.agent ?? 'claude'
+  // A shell does no tasks: your favorite agent does them, or Claude Code.
+  const [agent, setAgent] = useState<AgentId>(asked !== 'shell' ? asked : settings.favoriteAgent && settings.favoriteAgent !== 'shell' ? settings.favoriteAgent : 'claude')
+  const [model, setModel] = useState(asked === 'shell' ? '' : editing?.queue.tasks[0]?.model ?? prefill?.model ?? '')
   const [profiles, setProfiles] = useState<ProfileView[]>([])
   const [profileId, setProfileId] = useState(prefill?.profile ?? '')
   useEffect(() => void window.api.profiles?.().then((v) => setProfiles(v?.profiles ?? []), () => {}), [])
-  const [text, setText] = useState(editing?.queue.tasks.map((t) => t.prompt).join('\n') ?? prefill?.text ?? '')
+  const [start] = useState(() => editing?.queue.tasks.map((t) => t.prompt).join('\n') ?? '')
+  const [text, setText] = useState(editing ? start : prefill?.text ?? '')
   const [parallel, setParallel] = useState(settings.maxParallel > 1)
   const [atOnce, setAtOnce] = useState(Math.max(settings.maxParallel, 2))
   const [budget, setBudget] = useState(settings.queueTokenBudget)
@@ -56,36 +79,55 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
   const [dragged, setDragged] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(prefill?.error ?? '')
 
   useEffect(() => {
-    if (!repo && projects[0]) setRepo(projects[0].path)
+    // A plan keeps its own project, also when this computer has no copy of it.
+    const known = editing ? projects.find((p) => p.key === editing.queue.repo) : projects[0]
+    if (!repo && known) setRepo(known.path)
   }, [projects])
-  const dialog = useDialog(onClose)
 
   const team = teams.find((t) => t.teamId === teamId)
-  const lines = text.split('\n').map((l) => l.trim().slice(0, 4000)).filter(Boolean)
+  const lines = linesOf(text)
+  const write = (next: string) => (setWho(carryPeople(lines, linesOf(next), who)), setText(next))
+  const latest = useRef(lines)
+  latest.current = lines
+  const typed = editing ? text !== start || name !== editing.queue.name || members.join() !== editing.queue.members.join() || editing.queue.tasks.some((t, i) => who[i] !== t.assignee) : !!(text.trim() || name.trim())
+  const { close, ask } = useDiscard(typed, onClose, editing ? 'Your changes to this plan are not saved.' : 'The tasks you wrote are not queued.')
+  const dialog = useDialog(close)
   const project = projects.find((p) => p.path === repo)
   const crew: Person[] = team ? [{ id: team.me, name: 'Me' }, ...team.people.filter((p) => members.includes(p.id) && p.id !== team.me)] : []
   const assignee = (i: number) => (crew.some((p) => p.id === who[i]) ? who[i] : who[i] === '' ? '' : team?.me ?? '')
   const badModel = !!model && !MODEL_NAME.test(model)
-  const blocked = !repo || !lines.length || busy || badModel || (!!team && (!name.trim() || !project?.published))
+  // The plan being edited belongs to a project this computer has no copy of.
+  const away = editing && !project ? editing.queue.repo : ''
+  const missing =
+    !repo && !away ? 'Choose a project.'
+    : !lines.length ? 'Write at least one task.'
+    : badModel ? 'That is not a model name.'
+    : team && !name.trim() ? 'Name the plan.'
+    : team && !away && !project?.published ? 'Publish the project first.'
+    : ''
+  const blocked = busy || !!missing
 
   const saveLimits = async () => {
     await window.api.setSettings({ maxParallel: parallel ? Math.min(20, Math.max(2, atOnce || 2)) : 1, queueTokenBudget: Math.max(0, budget || 0) })
   }
   const submit = async (go: boolean) => {
+    if (go && team && away && lines.some((_, i) => assignee(i) === team.me)) return setError(`${away} is not on this computer. Clone it under Project, or give your tasks to someone else, then start the plan.`)
     setBusy(true)
     setError('')
     try {
       await saveLimits()
       if (team) {
-        const before = editing?.queue.tasks ?? []
+        // Each task that was there is matched once, so two identical lines stay two tasks.
+        const before = [...(editing?.queue.tasks ?? [])]
         const tasks: SharedTask[] = lines.map((l, i) => {
-          const old = before.find((t) => t.prompt === l)
+          const at = before.findIndex((t) => t.prompt === l)
+          const old = at < 0 ? undefined : before.splice(at, 1)[0]
           return { id: old?.id ?? '', title: l.slice(0, 120), prompt: l, agent, ...(model && { model }), assignee: assignee(i) }
         })
-        await window.api.sharedQueueSave(team.teamId, { id: editing?.queue.id, name: name.trim(), repo: project!.key, members, tasks, started: go, share }, repo, { ...(share ? consent : { send: false, receive: false }), supervisor: consent.supervisor })
+        await window.api.sharedQueueSave(team.teamId, { id: editing?.queue.id, name: name.trim(), repo: away || project!.key, members, tasks, started: go, share }, repo, { ...(share ? consent : { send: false, receive: false }), supervisor: consent.supervisor })
       } else {
         const profile = usesClaude(agent) ? profiles.find((p) => p.id === profileId) : undefined
         const chosen = model || profile?.model || settings.agentModels[agent]
@@ -93,21 +135,29 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
       }
       onDone()
     } catch (e) {
-      setError(short((e as Error).message))
+      setError(cleanError(e))
       setBusy(false)
     }
   }
   const suggest = async () => {
     setBusy(true)
     setNote('Asking Claude…')
-    const r = await window.api.sharedQueueSuggest(lines, crew.map((p) => (p.id === team!.me ? { ...p, name: team!.people.find((x) => x.id === p.id)?.name ?? 'Me' } : p)))
-    setWho(Object.fromEntries(r.assignees.map((a, i) => [i, a])))
-    setNote(r.by === 'claude' ? 'Claude suggested this split. Change anything you like.' : 'Split evenly (Claude could not be asked).')
-    setBusy(false)
+    const about = lines
+    try {
+      const r = await window.api.sharedQueueSuggest(lines, crew.map((p) => (p.id === team!.me ? { ...p, name: team!.people.find((x) => x.id === p.id)?.name ?? 'Me' } : p)))
+      // The answer is for the tasks as they were when you asked.
+      if (latest.current.join('\n') !== about.join('\n')) return setNote('The tasks changed meanwhile. Press Suggest again.')
+      setWho(Object.fromEntries(r.assignees.map((a, i) => [i, a])))
+      setNote(r.by === 'claude' ? 'Claude suggested this split. Change anything you like.' : 'Split evenly (Claude could not be asked).')
+    } catch (e) {
+      setNote(`No suggestion: ${cleanError(e)}`)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return createPortal(
-    <div className="modal-bg" {...backdrop(onClose, !!text.trim())}>
+    <div className="modal-bg" {...backdrop(onClose, typed)}>
       <form ref={dialog} className="modal wide add-tasks" role="dialog" aria-modal="true" aria-label={editing ? 'Edit work plan' : 'Add tasks'} onClick={(e) => e.stopPropagation()} onSubmit={(e) => (e.preventDefault(), !blocked && void submit(!team))}>
         <h2>{editing ? 'Edit work plan' : team ? 'Work plan' : 'Add tasks'}</h2>
         <p className="modal-sub">{team ? 'Split tasks between you and your teammates, each with their own agents.' : 'Each line runs as its own session, on its own branch.'}</p>
@@ -121,11 +171,12 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
           <h3>Where</h3>
         <label htmlFor="at-repo">Project</label>
         <ProjectPicker id="at-repo" value={repo} projects={projects} teamId={teamId} onChange={setRepo} onProjects={onProjects} />
+        {away && <div className="muted small">This plan is for {away}, which is not on this computer. It stays the plan’s project unless you choose another.</div>}
         </section>
         <section className="form-step" aria-label="What">
           <h3>What</h3>
         <label htmlFor="at-tasks">Tasks <span className="optional">one per line</span></label>
-        <textarea id="at-tasks" rows={5} autoFocus placeholder={'Fix the login redirect\nAdd tests for the date parser'} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea id="at-tasks" rows={5} autoFocus placeholder={'Fix the login redirect\nAdd tests for the date parser'} value={text} dir="auto" onChange={(e) => write(e.target.value)} />
         </section>
         <section className="form-step" aria-label="Who">
           <h3>Who</h3>
@@ -156,7 +207,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
               </>
             )}
             <label htmlFor="at-name">Plan name</label>
-            <input id="at-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Release week" />
+            <input id="at-name" dir="auto" value={name} onChange={(e) => setName(e.target.value)} placeholder="Release week" />
             <fieldset>
               <legend>Who is in <span className="optional">only they can see this plan</span></legend>
               <div className="chips">
@@ -164,6 +215,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
                   <label key={p.id} className={`chip ${members.includes(p.id) ? 'on' : ''}`}>
                     <input type="checkbox" checked={members.includes(p.id)} onChange={(e) => setMembers(e.target.checked ? [...members, p.id] : members.filter((m) => m !== p.id))} />
                     {p.name}
+                    {p.invited && <span className="muted small"> (not joined yet)</span>}
                   </label>
                 ))}
               </div>
@@ -189,7 +241,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
                         <h3>{person.name} <span className="queue-meta">{theirs.length}</span></h3>
                         {theirs.map(({ l, i }) => (
                           <div key={i} className="card" draggable onDragStart={() => setDragged(i)} onDragEnd={() => setDragged(null)}>
-                            <span title={l}>{l}</span>
+                            <span title={l} dir="auto">{l}</span>
                             <select aria-label={`Who does: ${l}`} value={assignee(i)} onChange={(e) => setWho({ ...who, [i]: e.target.value })}>
                               <option value="">Unassigned</option>
                               {crew.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -208,7 +260,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
             </label>
             {share && <ConsentBoxes value={consent} onChange={setConsent} />}
             <SupervisorBox value={consent.supervisor} tasks={lines.length} onChange={(supervisor) => setConsent({ ...consent, supervisor })} />
-            <div className="muted small">Each teammate reads their tasks and approves them before anything runs on their computer. Go starts them; editing a task asks for approval again.</div>
+            <div className="muted small">Each teammate reads their tasks and approves them before anything runs on their computer. They run once you start the plan; editing a task asks for approval again.</div>
           </div>
         )}
 
@@ -229,17 +281,18 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
 
         {error && <div className="warn" role="alert">{error}</div>}
         <div className="row end">
-          {(!repo || !lines.length) && <span className="form-hint">{!repo ? 'Choose a project.' : 'Write at least one task.'}</span>}
-          <button type="button" onClick={onClose}>Cancel</button>
+          {missing && <span className="form-hint">{missing}</span>}
+          <button type="button" onClick={close}>Cancel</button>
           {team ? (
             <>
               <button type="button" disabled={blocked} onClick={() => void submit(false)}>Save and invite</button>
-              <button type="button" className="primary" disabled={blocked} onClick={() => void submit(true)}>Go</button>
+              <button type="button" className="primary" disabled={blocked} onClick={() => void submit(true)}>Start the plan</button>
             </>
           ) : (
             <button className="primary" disabled={blocked}>{lines.length > 1 ? `Queue ${lines.length} tasks` : 'Queue task'}</button>
           )}
         </div>
+        {ask}
       </form>
     </div>,
     document.body

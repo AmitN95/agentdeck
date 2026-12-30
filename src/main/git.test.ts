@@ -126,6 +126,13 @@ describe('branches and worktrees', { timeout: 30_000 }, () => {
     expect(await listBranches(repo)).toEqual(['main'])
   })
 
+  it('takes no option for a branch to start from', async () => {
+    const { root, repo } = setup()
+    const at = join(root, 'w')
+    for (const base of ['--lock', '', '-f', 'a b']) await expect(addWorktree(repo, at, 'agent/opt', base), base).rejects.toThrow('not a branch name')
+    expect(existsSync(at)).toBe(false)
+  })
+
   it('keeps the branch when asked', async () => {
     const { root, repo } = setup()
     const wt = join(root, 'wt2')
@@ -184,4 +191,12 @@ describe('branches and worktrees', { timeout: 30_000 }, () => {
 describe('branch names', () => {
   it.each(['main', 'agent/fix-1', 'release/1.2', 'feature_x'])('accepts %s', (b) => expect(BRANCH_NAME.test(b)).toBe(true))
   it.each(['-rf', 'a..b', 'a//b', 'x@{1}', 'ends/', 'ends.', 'has space', ''])('refuses %s', (b) => expect(BRANCH_NAME.test(b)).toBe(false))
+})
+
+it('removing a session whose project was deleted, or whose branch is gone, does not fail', async () => {
+  const gone = join(tmpdir(), `agentdeck-gone-${Date.now()}`)
+  await expect(removeWorktree(gone, join(gone, 'tree'), 'agent/x', true)).resolves.toBeUndefined()
+  const repo = mkdtempSync(join(tmpdir(), 'agentdeck-git-'))
+  execFileSync('git', ['init', '-q', '-b', 'main', repo])
+  await expect(removeWorktree(repo, join(repo, 'tree'), 'agent/gone', true)).resolves.toBeUndefined()
 })

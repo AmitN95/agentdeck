@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, expect, it } from 'vitest'
-import { discardChange, restoreChange } from './git'
+import { commitAll, discardChange, restoreChange } from './git'
 
 let repo = ''
 const g = (...args: string[]) => execFileSync('git', args, { cwd: repo }).toString()
@@ -19,6 +19,22 @@ beforeEach(() => {
   writeFileSync(file('gone.txt'), 'keep\n')
   g('add', '-A')
   g('commit', '-qm', 'init')
+})
+
+it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('does not delete a new file it could not keep a copy of', async () => {
+  writeFileSync(file('secret.txt'), 'mine')
+  chmodSync(file('secret.txt'), 0)
+  await expect(discardChange(repo, 'secret.txt')).rejects.toThrow()
+  expect(existsSync(file('secret.txt'))).toBe(true)
+})
+
+it('commits only the deleted file you chose', async () => {
+  rmSync(file('gone.txt'))
+  writeFileSync(file('a.txt'), 'not yet\n')
+  writeFileSync(file('new.txt'), 'not yet\n')
+  await commitAll(repo, 'remove', ['gone.txt'])
+  expect(g('show', '--name-status', '--format=').trim()).toBe('D\tgone.txt')
+  expect(g('status', '--porcelain')).toBe(' M a.txt\n?? new.txt\n')
 })
 
 it('discards a modified file and puts it back byte for byte', async () => {

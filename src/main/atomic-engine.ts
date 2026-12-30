@@ -146,6 +146,8 @@ async function ours(bin: string, fetchFn: typeof fetch): Promise<Endpoint | null
 }
 
 let starting: Promise<unknown> = Promise.resolve()
+/** Sessions waiting for a model right now: they count as using the engine. */
+let waiting = 0
 
 /**
  * Where to send this model's requests, starting Atomic's engine if nothing serves it yet. Loading a large model takes
@@ -157,7 +159,8 @@ export function ensureModel(model: string, loading: (note: string) => void = () 
     () => ensure(model, loading, fetchFn)
   )
   starting = next
-  return next
+  waiting++
+  return next.finally(() => waiting--)
 }
 
 async function ensure(model: string, loading: (note: string) => void, fetchFn: typeof fetch): Promise<Endpoint> {
@@ -203,7 +206,8 @@ export function stopEngine(): void {
 export function stopEngineSoon(stillUsed: () => boolean, after = 120_000): void {
   clearTimeout(stopping)
   stopping = setTimeout(() => {
-    if (!stillUsed()) stopEngine()
+    if (waiting) stopEngineSoon(stillUsed, after)
+    else if (!stillUsed()) stopEngine()
   }, after)
   stopping.unref?.()
 }

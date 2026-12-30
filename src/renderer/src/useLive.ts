@@ -16,7 +16,10 @@ export function useLive(load: (fresh: () => boolean) => Promise<unknown>, ms: nu
       if (loading) return
       loading = true
       const mine = turn.current
-      void latest.current(() => alive && mine === turn.current).finally(() => (loading = false))
+      void latest
+        .current(() => alive && mine === turn.current)
+        .catch(() => {}) // the next one may work
+        .finally(() => (loading = false))
     }
     const tick = () => void (document.visibilityState !== 'hidden' && run())
     run()

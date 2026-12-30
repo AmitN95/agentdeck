@@ -98,7 +98,121 @@ describe('the done check', () => {
   })
 })
 
+describe('when a task counts as finished', () => {
+  /** A queue task under way for session `s`, started long enough ago. */
+  const underWay = (o: Orchestrator, s: Session, more = {}) => {
+    o.add([task('q')])
+    Object.assign((o as unknown as { state: { tasks: object[] } }).state.tasks[0], { status: 'running', sessionId: s.id, startedAt: Date.now() - 1e6, ...more })
+  }
+
+  it('is done when it changed no files, though the repository has a check', async () => {
+    const run = vi.fn(async () => ({ ok: true, output: '' }))
+    const s = session('w')
+    const { o } = setup([s], { repoCheck: { '/r': 'npm test' } }, { changedFiles: async () => [], runCheck: run })
+    underWay(o, s)
+    await o.tick()
+    await o.tick()
+    expect(o.queue().tasks[0].status).toBe('done')
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('checks again when only the content of a file changed', async () => {
+    const dir = temp()
+    const git = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@e.com', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...a], { cwd: dir })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(dir, 'a'), 'one\n')
+    git('add', '.')
+    git('commit', '-qm', 'i')
+    writeFileSync(join(dir, 'new'), 'bad')
+    const first = await fingerprint(dir)
+    expect(await fingerprint(dir)).toBe(first)
+    writeFileSync(join(dir, 'new'), 'yes')
+    const second = await fingerprint(dir)
+    expect(second).not.toBe(first)
+    writeFileSync(join(dir, 'a'), 'two\n')
+    const third = await fingerprint(dir)
+    writeFileSync(join(dir, 'a'), 'six\n')
+    expect(new Set([first, second, third, await fingerprint(dir)]).size).toBe(4)
+  })
+
+  it('counts an attempt only when the agent heard about it, and survives a log it cannot write', async () => {
+    let idle = true
+    const s = session('1')
+    const { o, tell } = setup([s], { repoCheck: { '/r': 'x' } }, { runCheck: async () => (Object.assign(s, { attention: idle ? 'done' : undefined }), { ok: false, output: '' }) })
+    idle = false
+    await o.checks()
+    await settle()
+    expect(s.check).toEqual({ state: 'failed', attempts: 0 })
+    expect(tell).not.toHaveBeenCalled()
+    s.attention = 'done'
+    s.worktree = join(temp(), 'archived meanwhile')
+    idle = true
+    await o.checks()
+    await settle()
+    expect(s.check).toEqual({ state: 'failed', attempts: 0 })
+  })
+
+  it('starts over when a failed task is approved again', async () => {
+    const { o } = setup([session('lead')], {}, { uncommitted: async () => true })
+    o.add([{ ...task('w'), parent: 'lead' }])
+    const t = (o as unknown as { state: { tasks: Record<string, unknown>[] } }).state.tasks[0]
+    Object.assign(t, { status: 'failed', error: 'x', reminded: 1, sessionId: 'gone', startedAt: 1, report: 'old' })
+    o.approve(t.id as string)
+    expect(o.queue().tasks[0]).toEqual(expect.objectContaining({ status: 'queued' }))
+    for (const k of ['error', 'reminded', 'sessionId', 'startedAt', 'report']) expect(t[k], k).toBeUndefined()
+  })
+})
+
 describe('the task queue', () => {
+  it('does not start a task removed while another was starting, and never starts one twice after a crash', async () => {
+    const { o, create, files } = setup([], { maxParallel: 5 })
+    const saved = () => JSON.parse(readFileSync(files.queue, 'utf8')).tasks.map((t: { status: string }) => t.status)
+    let during: string[] = []
+    create.mockImplementationOnce(async () => {
+      during = saved()
+      o.remove(o.queue().tasks[1].id)
+      return session('first')
+    })
+    o.add([task('one'), task('two')])
+    await o.advance()
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(during).toEqual(['running', 'queued'])
+    // The app ended while it was starting: the next one says so.
+    const left = JSON.parse(readFileSync(files.queue, 'utf8'))
+    delete left.tasks[0].sessionId
+    writeFileSync(files.queue, JSON.stringify(left))
+    const next = new Orchestrator({ list: () => [], isLive: () => true, canTell: () => true, tell: async () => {}, create, changed: () => {}, teamDir: () => temp() }, () => DEFAULT_SETTINGS, files)
+    await next.advance()
+    expect(next.queue().tasks[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('closed while this was starting') })
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells a lead about finished subtasks also after a restart', async () => {
+    const lead = session('lead', { status: 'running', attention: undefined })
+    const worker = session('w')
+    const { o, files, teamDir } = setup([lead, worker], {}, { uncommitted: async () => false })
+    o.add([{ ...task('w'), parent: 'lead' }])
+    Object.assign((o as unknown as { state: { tasks: object[] } }).state.tasks[0], { status: 'running', sessionId: 'w', startedAt: 1 })
+    await o.tick()
+    expect(o.queue().tasks[0].status).toBe('done')
+    Object.assign(lead, { status: 'waiting', attention: 'done' })
+    const tell = vi.fn(async () => {})
+    const next = new Orchestrator({ list: () => [lead, worker], isLive: () => true, canTell: () => true, tell, create: vi.fn(), changed: () => {}, teamDir: () => teamDir }, () => DEFAULT_SETTINGS, files, { changedFiles: async () => [], fingerprint: async () => 'v', runCheck: async () => ({ ok: true, output: '' }) })
+    await next.tick()
+    expect(tell).toHaveBeenCalledWith('lead', expect.stringContaining('1 of the subtasks'))
+  })
+
+  it('opens with saved files that hold something else', async () => {
+    for (const [queue, history] of [['null', 'null'], ['{"tasks":[null,{"id":1}]}', '{}'], ['[]', '[null]']]) {
+      const { files } = setup([])
+      writeFileSync(files.queue, queue)
+      writeFileSync(files.history, history)
+      const o = new Orchestrator({ list: () => [session('1')], isLive: () => true, canTell: () => false, tell: async () => {}, create: vi.fn(), changed: () => {}, teamDir: () => temp() }, () => DEFAULT_SETTINGS, files, { changedFiles: async () => [], fingerprint: async () => '', runCheck: async () => ({ ok: true, output: '' }) })
+      await o.tick()
+      expect(o.queue().tasks).toEqual([])
+    }
+  })
+
   it('runs no more than allowed, starts the next when one finishes, and keeps the queue', async () => {
     const sessions: Session[] = []
     const { o, create, files } = setup(sessions, { maxParallel: 2 })

@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, readdirSync, rmSync, mkdirSync } from 'node:fs'
 import { activityCsv } from '../../shared/activity-csv'
+import { contextSlug } from '../contextlink'
 import { readSaved, writeWhole } from '../safe-write'
 import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +17,7 @@ import { decodeInvite, encodeInvite, shareableUrl } from './invite'
 import { SshTunnel } from './ssh'
 import { lockReason, readPin } from './lock'
 import { visible } from '../../shared/lessons'
-import { Credentials, type CredentialStore } from './credentials'
+import { Credentials, withFileLock, type CredentialStore } from './credentials'
 import { findSecret, secretIn, secretMessage } from '../../../server/secrets.mjs'
 
 export function makeBackend(config: TeamConfig, home: string, store?: CredentialStore): TeamBackend {
@@ -138,12 +139,12 @@ export class Team {
     return readSaved<TeamConfig>(this.configFile, { backend: 'local', user: userInfo().username })
   }
 
-  /** Checks the new backend first, so a typo never replaces a working setup. */
   /** Closes what the team holds open (an SSH tunnel). */
   close(): void {
     this.backend.close?.()
   }
 
+  /** Checks the new backend first, so a typo never replaces a working setup. */
   async setConfig(config: TeamConfig): Promise<TeamStatus> {
     mkdirSync(this.dir, { recursive: true })
     const backend = makeBackend(config, this.home, this.store(config))
@@ -283,9 +284,10 @@ export class Team {
     if (this.config.team || !(this.backend instanceof SelfHostedBackend)) return
     const team = (await this.backend.whoami().catch(() => null))?.team
     if (!team) return
-    this.config = { ...this.config, team }
-    writeWhole(this.configFile, JSON.stringify(this.config, null, 2), 0o600)
-    chmodSync(this.configFile, 0o600)
+    // In place: the sign-in is saved only while this is the config the backend was made with (see store).
+    this.config.team = team
+    const saved = this.readConfig()
+    if (saved.url === this.config.url) this.writeConfig({ ...saved, team })
   }
 
   /** The team's display name. */
@@ -370,17 +372,18 @@ export class Team {
   }
 
   /** A lesson a person saves: approved at once (an AI agent's lesson goes through suggestLesson instead). */
-  async addLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<Learning> {
+  async addLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>): Promise<Learning & { waiting?: boolean }> {
     const learning = this.newLearning(input)
     this.holdBack(learning)
+    let waiting = false
     try {
-      await this.attempt(() => this.backend.addLearning(learning))
+      waiting = !!(await this.attempt(() => this.backend.addLearning(learning)))?.waiting
     } catch (e) {
       this.throwRefused(e)
-      this.queue(learning, (e as Error).message)
+      await this.queue(learning, (e as Error).message)
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('saved', learning, { actor: learning.author, by: 'person' }))
-    return learning
+    return waiting ? { ...learning, waiting } : learning
   }
 
   private newLearning(input: Omit<Learning, 'id' | 'createdAt' | 'author' | 'status'>, status?: Learning['status']): Learning {
@@ -407,11 +410,11 @@ export class Team {
     try {
       const done = await this.attempt(() => this.backend.addLearning(learning))
       // An older team server still limits how many it takes: the lesson waits here rather than being lost.
-      if (done?.skipped === 'limit') this.queue(learning, OLD_LIMIT)
+      if (done?.skipped === 'limit') await this.queue(learning, OLD_LIMIT)
       else if (done?.skipped) return { skipped: done.skipped }
     } catch (e) {
       this.throwRefused(e)
-      this.queue(learning, (e as Error).message)
+      await this.queue(learning, (e as Error).message)
     }
     if (!this.backend.auditsLessons) await this.record(lessonEvent('suggested', learning, { actor: learning.author, by: 'agent' }))
     return { learning }
@@ -442,9 +445,14 @@ export class Team {
     if (found) throw new Error(secretMessage(found))
   }
 
-  private queue(learning: Learning, why: string): void {
-    this.setOutbox([...this.outbox(), learning])
+  private async queue(learning: Learning, why: string): Promise<void> {
+    await this.outboxes(() => this.setOutbox([...this.outbox(), learning]))
     this.pendingReason = why
+  }
+
+  /** Reads and rewrites what is waiting, one process at a time: the app and each agent's lesson server share the files. */
+  private outboxes(change: () => void): Promise<void> {
+    return withFileLock(`${this.outboxFile}.lock`, async () => change(), 20, 10_000)
   }
 
   /** Adds an entry to the history, or keeps it in the outbox until the backend is back. */
@@ -454,7 +462,7 @@ export class Team {
     } catch (e) {
       // Without somebody to tell, it waits: the app's next upload says why it was refused.
       if (this.told(e, 'history entry', d.text)) return
-      this.setDecisionOutbox([...this.decisionOutbox(), d])
+      await this.outboxes(() => this.setDecisionOutbox([...this.decisionOutbox(), d]))
     }
   }
 
@@ -496,9 +504,10 @@ export class Team {
 
   /**
    * A person's decision on a lesson: approve (optionally with the text edited), or reject (an approved lesson is removed
-   * from every session). The history keeps who decided, when, and the text before an edit.
+   * from every session). The history keeps who decided, when, and the text before an edit. Answers whether the lesson
+   * now waits for somebody else, because the team asks for a second person and this changed it.
    */
-  async decide(repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<void> {
+  async decide(repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<boolean> {
     const lesson = (await this.learnings(repo)).find((l) => l.id === id)
     if (!lesson) throw new Error('That lesson is not in this team any more')
     if (this.outbox().some((l) => l.id === id)) throw new Error('That lesson has not reached the team yet; try again when it is back online')
@@ -508,21 +517,29 @@ export class Team {
     // Sent only when something differs, so an untouched form changes nothing.
     const changed = kept && JSON.stringify(kept) !== JSON.stringify(detailsOf(lesson)) ? kept : undefined
     // Approving a lesson again says it is right, which is worth sending only when a session called it wrong.
-    if (action === 'approve' && !lesson.status && !lesson.wrong && !changed && (edited === undefined || normText(edited) === normText(lesson.text))) return
-    if (action === 'reject' && lesson.status === 'rejected') return
-    await this.attempt(() => this.backend.decideLearning(id, action, edited, changed)).catch((e) => {
+    if (action === 'approve' && !lesson.status && !lesson.wrong && !changed && (edited === undefined || normText(edited) === normText(lesson.text))) return false
+    if (action === 'reject' && lesson.status === 'rejected') return false
+    const r = await this.attempt(() => this.backend.decideLearning(id, action, edited, changed)).catch((e) => {
       this.throwRefused(e)
       throw e
     })
-    if (this.backend.auditsLessons) return // the server wrote it, from who is signed in
+    if (this.backend.auditsLessons) return !!r?.waiting // the server wrote the history, from who is signed in
     const kind = decisionKind(lesson, action, edited)
     await this.record(
       lessonEvent(kind, lesson, { actor: this.config.user, by: 'person' }, kind === 'edited' ? { before: lesson.text, text: edited } : {})
     )
+    return false
   }
 
   /** Uploads learnings and history saved while offline. Returns how many are still waiting. */
-  async flush(): Promise<number> {
+  flush(): Promise<number> {
+    // One at a time: against a server that hangs, the timer would send everything again and again.
+    return (this.flushing ??= this.upload().finally(() => (this.flushing = null)))
+  }
+
+  private flushing: Promise<number> | null = null
+
+  private async upload(): Promise<number> {
     const done = new Set<string>()
     let why: string | undefined
     for (const l of this.outbox()) {
@@ -540,9 +557,7 @@ export class Team {
     }
     this.pendingReason = why
     // Read again: lessons may have been queued while the uploads ran, here or by another process.
-    const now = this.outbox()
-    const left = now.filter((l) => !done.has(l.id))
-    if (left.length !== now.length) this.setOutbox(left)
+    if (done.size) await this.outboxes(() => this.setOutbox(this.outbox().filter((l) => !done.has(l.id))))
     const sent = new Set<string>()
     for (const d of this.decisionOutbox()) {
       try {
@@ -553,10 +568,8 @@ export class Team {
         else if (paced(e)) break
       }
     }
-    const queued = this.decisionOutbox()
-    const waiting = queued.filter((d) => !sent.has(d.id))
-    if (waiting.length !== queued.length) this.setDecisionOutbox(waiting)
-    return left.length + waiting.length
+    if (sent.size) await this.outboxes(() => this.setDecisionOutbox(this.decisionOutbox().filter((d) => !sent.has(d.id))))
+    return this.outbox().length + this.decisionOutbox().length
   }
 
   /** Restores history entries from a backup, as they were. Best effort: an entry the team refuses (only the admin may restore another person's) is skipped. */
@@ -575,10 +588,20 @@ export class Team {
 
   /** The decision history of a project, or 'all'; entries still waiting to upload are included. since: from this time on. */
   async decisions(repo: string | 'all', since?: string): Promise<Decision[]> {
-    const remote = await this.attempt(() => this.backend.listDecisions(repo, since)).catch(() => [] as Decision[])
+    return (await this.history(repo, since)).decisions
+  }
+
+  /** The same, and whether the team's part could be read: a backup says when it is missing. */
+  async history(repo: string | 'all', since?: string): Promise<{ decisions: Decision[]; error?: string }> {
+    let error: string | undefined
+    const remote = await this.attempt(() => this.backend.listDecisions(repo, since)).catch((e: Error & { status?: number }) => {
+      // A server from before the history has none to miss.
+      if (e.status !== 404) error = e.message
+      return [] as Decision[]
+    })
     const ids = new Set(remote.map((d) => d.id))
     const waiting = this.decisionOutbox().filter((d) => (repo === 'all' || d.repo === repo) && (!since || d.at >= since) && !ids.has(d.id))
-    return [...remote, ...waiting].sort((a, b) => a.at.localeCompare(b.at))
+    return { decisions: [...remote, ...waiting].sort((a, b) => a.at.localeCompare(b.at)), ...(error !== undefined && { error }) }
   }
 
   /**
@@ -604,17 +627,8 @@ export class Team {
       reason = /answered 400\b|invalid repo/.test(why)
         ? 'the team server is too old to list every lesson; update it (re-run its setup or deploy script) for complete backups'
         : `the team could not be reached (${why.slice(0, 160)})`
-      remote = existsSync(this.cacheDir)
-        ? readdirSync(this.cacheDir)
-            .filter((f) => f.endsWith('.json'))
-            .flatMap((f) => {
-              try {
-                return JSON.parse(readFileSync(join(this.cacheDir, f), 'utf8')) as Learning[]
-              } catch {
-                return []
-              }
-            })
-        : []
+      const files = existsSync(this.cacheDir) ? readdirSync(this.cacheDir).filter((f) => f.endsWith('.json')) : []
+      remote = [...new Map(files.flatMap((f) => this.cached(join(this.cacheDir, f))).map((l) => [l.id, l])).values()]
     }
     const ids = new Set(remote.map((l) => l.id))
     const lessons = [...remote, ...this.outbox().filter((l) => !ids.has(l.id))]
@@ -631,10 +645,10 @@ export class Team {
 
   /**
    * Writes restored lessons as they are (ids, authors and dates kept). Returns how many the team will not take from you,
-   * and how many wait to be sent later.
+   * how many wait to be sent later, and how many wait there for somebody else's approval.
    */
-  async restore(lessons: Learning[], replace: boolean): Promise<{ refused: number; queued: number }> {
-    const done = { refused: 0, queued: 0 }
+  async restore(lessons: Learning[], replace: boolean): Promise<{ refused: number; queued: number; waiting: number }> {
+    const done = { refused: 0, queued: 0, waiting: 0 }
     // A team server holds an admin's restore to no limits when it is told that this is one.
     const restored = this.server() && !replace ? lessons.map((l) => ({ ...l, restore: true })) : lessons
     let pacedBy = ''
@@ -642,7 +656,7 @@ export class Team {
       try {
         // Once the server is pacing us the rest would be refused too: they wait without being sent.
         if (pacedBy) throw Object.assign(new Error(pacedBy), { status: 429 })
-        await this.attempt(() => this.backend.addLearning(l, replace))
+        if ((await this.attempt(() => this.backend.addLearning(l, replace)))?.waiting) done.waiting++
       } catch (e) {
         // One lesson the team will never take does not stop the others: the backup still has it.
         if (refusedForGood(e) || closedRepo(e)) {
@@ -653,14 +667,13 @@ export class Team {
         // Anyone else is held to the limits, as for any save: the lesson waits here and is sent later.
         if ((e as { status?: number }).status !== 429) throw e
         if (paced(e)) pacedBy = (e as Error).message
-        this.queue(lessons[i], (e as Error).message)
+        await this.queue(lessons[i], (e as Error).message)
         done.queued++
       }
     }
     return done
   }
 
-  /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */
   /** Whether you can erase text here: the admin of a team server that knows how. */
   async canErase(): Promise<boolean> {
     if (!this.server()) return false
@@ -673,23 +686,41 @@ export class Team {
     await this.attempt(() => this.backend.erase!(kind, id))
   }
 
+  /** Lessons still in the outbox: the team does not have them yet, so nobody can decide on them. */
   queuedIds(): Set<string> {
     return new Set(this.outbox().map((l) => l.id))
   }
 
   /** Team learnings for a repo ('all': every project), plus any still waiting in the outbox. Falls back to the last copy fetched. */
   async learnings(repo: string): Promise<Learning[]> {
-    const cache = join(this.cacheDir, repo.replace(/[^a-zA-Z0-9]+/g, '-') + '.json')
+    const cache = join(this.cacheDir, `${contextSlug(repo)}.json`)
+    // The name an older version gave it, which projects without Latin letters in theirs shared.
+    const before = join(this.cacheDir, repo.replace(/[^a-zA-Z0-9]+/g, '-') + '.json')
     let remote: Learning[]
     try {
       remote = await this.attempt(() => this.backend.listLearnings(repo))
-      writeFileSync(cache, JSON.stringify(remote))
+      try {
+        writeWhole(cache, JSON.stringify(remote))
+        rmSync(before, { force: true })
+      } catch {
+        /* a full disk: the lessons are here all the same */
+      }
     } catch {
-      remote = existsSync(cache) ? (JSON.parse(readFileSync(cache, 'utf8')) as Learning[]) : []
+      remote = existsSync(cache) ? this.cached(cache) : this.cached(before).filter((l) => repo === 'all' || l.repo === repo || l.repos?.includes(repo))
     }
     const ids = new Set(remote.map((l) => l.id))
     const pending = this.outbox().filter((l) => (repo === 'all' || l.repo === repo) && !ids.has(l.id))
     return [...remote, ...pending].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  }
+
+  /** The last copy fetched; one that was cut off counts as none. */
+  private cached(file: string): Learning[] {
+    try {
+      const saved: unknown = JSON.parse(readFileSync(file, 'utf8'))
+      return Array.isArray(saved) ? saved.filter((l): l is Learning => typeof l?.id === 'string' && typeof l.text === 'string' && typeof l.createdAt === 'string') : []
+    } catch {
+      return []
+    }
   }
 
   static readonly MARKER = '<!-- managed by AgentDeck: edit with "Save learning" -->'
@@ -751,11 +782,15 @@ export class Team {
     }))
     const liveIds = new Set(live.map((s) => s.id))
     const gone = [...this.published].filter((id) => !liveIds.has(id))
-    await this.attempt(async () => {
-      await this.backend.upsertPresence(rows)
-      await this.backend.removePresence(gone)
-    }).catch(() => undefined)
-    for (const id of gone) this.published.delete(id)
+    // With nothing to send nothing is asked, so nothing is learned about whether the team can be reached.
+    if (rows.length || gone.length)
+      await this.attempt(async () => {
+        await this.backend.upsertPresence(rows)
+        await this.backend.removePresence(gone)
+      }).then(
+        () => gone.forEach((id) => this.published.delete(id)),
+        () => undefined
+      )
     for (const id of liveIds) this.published.add(id)
     await this.report(sessions)
   }
@@ -768,6 +803,7 @@ export class Team {
     const rows = atomicPresence(chats, who).filter((r) => !this.lockReason(r.repo))
     const live = new Set(rows.map((r) => r.id))
     const gone = [...this.publishedChats].filter((id) => !live.has(id))
+    if (!rows.length && !gone.length) return
     await this.attempt(async () => {
       await this.backend.upsertPresence(rows)
       await this.backend.removePresence(gone)
@@ -864,10 +900,24 @@ export class Team {
     await this.backend.releaseClaims?.({ session }).catch(() => undefined)
   }
 
+  private lastPresence: Presence[] = []
+  /** Whether the last look at who is working got an answer. */
+  presenceKnown = true
+
   /** Teammates' sessions on the given repos, excluding this machine's. */
   async presence(repos: string[] | 'all'): Promise<Presence[]> {
     const since = new Date(Date.now() - PRESENCE_TTL_MS).toISOString()
-    const rows = await this.attempt(() => this.backend.listPresence(repos, since)).catch(() => [] as Presence[])
+    const rows = await this.attempt(() => this.backend.listPresence(repos, since)).then(
+      (now) => {
+        this.presenceKnown = true
+        return (this.lastPresence = now)
+      },
+      () => {
+        this.presenceKnown = false
+        // Not nobody: the last answer, for as long as it would have counted.
+        return this.lastPresence.filter((p) => p.updatedAt >= since && (repos === 'all' || repos.includes(p.repo)))
+      }
+    )
     return rows.filter((p) => p.machine !== this.machine).map((p) => ({ ...p, teamId: this.id }))
   }
 }

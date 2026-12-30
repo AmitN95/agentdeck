@@ -4,6 +4,8 @@ import type { SwarmView } from '../../shared/types'
 import { backdrop } from './backdrop'
 import { ConfirmDialog } from './Confirm'
 import { useDialog } from './dialog'
+import { useDiscard } from './Discard'
+import { cleanError } from './errors'
 
 const DOT: Record<string, string> = { working: 'working', done: 'done', failed: 'needs-you', 'needs you': 'needs-you' }
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -14,11 +16,13 @@ export const shortTitle = (title: string): string => {
 }
 
 /** One swarm: who is in it, what was said, and your say: write to it, pause it, or stop it. */
-export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView; onOpen: (sessionId: string) => void; onChanged: () => void; onClose: () => void }) {
+export function Swarm({ swarm, onOpen, onChanged, onClose: closed }: { swarm: SwarmView; onOpen: (sessionId: string) => void; onChanged: () => void; onClose: () => void }) {
   const [to, setTo] = useState('all')
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [stopping, setStopping] = useState(false)
+  const [sending, setSending] = useState(false)
+  const { close: onClose, leave, ask } = useDiscard(!!text.trim(), closed, 'Your message is not sent.')
   const dialog = useDialog(onClose)
   const { use } = swarm
   const tokens = Object.values(use?.used ?? {}).reduce((a, b) => a + b, 0)
@@ -31,14 +35,19 @@ export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView;
     const m = swarm.members.find((x) => x.name === name)
     return m ? shortTitle(m.title) : 'You'
   }
-  const act = (p: Promise<unknown>) => p.then(() => (setError(''), onChanged()), (e: Error) => setError(e.message))
-  const send = () => text.trim() && void act(window.api.swarmSend(swarm.leadId, open.some((m) => m.name === to) ? to : 'all', text).then(() => setText('')))
+  const act = (p: Promise<unknown>) => p.then(() => (setError(''), onChanged()), (e) => setError(cleanError(e)))
+  const send = () => {
+    if (!text.trim() || sending) return
+    setSending(true)
+    // Only what was sent goes: you may have typed the next message meanwhile.
+    void act(window.api.swarmSend(swarm.leadId, open.some((m) => m.name === to) ? to : 'all', text).then(() => setText((now) => (now === text ? '' : now)))).finally(() => setSending(false))
+  }
 
   return createPortal(
     <div className="modal-bg" {...backdrop(onClose, !!text.trim())}>
       <div ref={dialog} className="modal swarm" role="dialog" aria-modal="true" aria-labelledby="swarm-title" onClick={(e) => e.stopPropagation()}>
         <header>
-          <h2 id="swarm-title" title={swarm.title}>{shortTitle(swarm.title)}</h2>
+          <h2 id="swarm-title" dir="auto" title={swarm.title}>{shortTitle(swarm.title)}</h2>
           <p className="muted">
             Swarm · {swarm.members.length - 1} worker{swarm.members.length === 2 ? '' : 's'}
             {use && !use.paused && ` · ${Math.round((Date.now() - use.startedAt) / 60_000)} min · ${(tokens / 1e6).toFixed(1)}M tokens`}
@@ -49,9 +58,9 @@ export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView;
         <ul className="swarm-members" aria-label="Members">
           {swarm.members.map((m) => (
             <li key={m.sessionId}>
-              <button type="button" title={`${m.title}: open its session`} onClick={() => onOpen(m.sessionId)}>
+              <button type="button" title={`${m.title}: open its session`} onClick={() => leave(() => onOpen(m.sessionId))}>
                 <span className={`dot ${DOT[m.state] ?? ''}`} />
-                <strong>{who(m.name)}</strong>
+                <strong dir="auto">{who(m.name)}</strong>
                 <span className="muted">{m.state}</span>
               </button>
             </li>
@@ -69,10 +78,10 @@ export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView;
               {m.text.length > 280 || m.text.split('\n').length > 5 ? (
                 <details>
                   <summary>{m.text.slice(0, 200).trimEnd()}…</summary>
-                  <p>{m.text}</p>
+                  <p dir="auto">{m.text}</p>
                 </details>
               ) : (
-                <p>{m.text}</p>
+                <p dir="auto">{m.text}</p>
               )}
             </li>
           ))}
@@ -83,8 +92,8 @@ export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView;
               <option value="all">Everyone</option>
               {open.map((m) => <option key={m.name} value={m.name}>{who(m.name)}</option>)}
             </select>
-            <input aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Write to your agents" />
-            <button type="button" className="primary" disabled={!text.trim()} onClick={send}>Send</button>
+            <input dir="auto" aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && send()} placeholder="Write to your agents" />
+            <button type="button" className="primary" disabled={!text.trim() || sending} onClick={send}>{sending ? 'Sending…' : 'Send'}</button>
           </div>
         )}
         {error && <div className="error">{error}</div>}
@@ -96,6 +105,7 @@ export function Swarm({ swarm, onOpen, onChanged, onClose }: { swarm: SwarmView;
           <button type="button" className="swarm-close" onClick={onClose}>Close</button>
         </footer>
       </div>
+      {ask}
       {stopping && (
         <ConfirmDialog title="Stop every agent in this swarm?" confirmLabel="Stop all" danger onCancel={() => setStopping(false)} onConfirm={() => act(window.api.swarmStop(swarm.leadId)).then(() => setStopping(false))}>
           <p>The lead and its workers stop where they are. Their worktrees stay, and Resume continues a session.</p>

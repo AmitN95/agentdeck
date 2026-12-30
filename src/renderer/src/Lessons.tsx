@@ -1,6 +1,7 @@
 import { CopyList } from './Profiles'
 import { useEffect, useState } from 'react'
-import { Ticks } from './Tools'
+import { Ticks } from './Ticks'
+import { cleanError } from './errors'
 import { Icon } from './Icon'
 import type { BackupStatus, ImportPreview, TeamSkillsView, ImportReview, Settings, TeamSummary, TeamTool, ToolImportChoice, ToolImportReview } from '../../shared/types'
 
@@ -36,7 +37,7 @@ export function LessonsSection({
     try {
       await fn()
     } catch (e) {
-      setNote(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
+      setNote(cleanError(e))
     } finally {
       setBusy(false)
     }
@@ -193,7 +194,7 @@ export function ImportFlow({ preview, onDone }: { preview: ImportPreview; onDone
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
+      setError(cleanError(e))
     } finally {
       setBusy(false)
     }
@@ -231,6 +232,11 @@ export function ImportFlow({ preview, onDone }: { preview: ImportPreview; onDone
           {preview.file.split(/[\\/]/).pop()} · exported {when(preview.exportedAt || null)}
         </p>
         <p>Choose where each team's lessons go. Nothing changes until you confirm on the next step.</p>
+        {!!preview.damaged && (
+          <p className="warn" role="status">
+            {preview.damaged === 1 ? '1 entry in this file is damaged and is' : `${preview.damaged} entries in this file are damaged and are`} left out. The rest can be imported.
+          </p>
+        )}
         <div className="import-map">
           {preview.teams.map((t) => (
             <label key={t.id} className="setting">
@@ -415,6 +421,7 @@ export function ImportFlow({ preview, onDone }: { preview: ImportPreview; onDone
                 if (r.replaced) parts.push(`${r.replaced} replaced`)
                 if (r.kept) parts.push(`${r.kept} kept as they were`)
                 if (r.queued) parts.push(`${r.queued} of them waiting to be sent`)
+                if (r.waiting) parts.push(`${r.waiting} waiting for somebody else to approve ${r.waiting === 1 ? 'it' : 'them'}`)
                 if (r.refused) parts.push(`${r.refused} refused by the team (the backup file still has ${r.refused === 1 ? 'it' : 'them'})`)
                 if (unchanged) parts.push(`${unchanged} already there`)
                 sentences.push(parts.join(', ') + '.')
@@ -542,7 +549,7 @@ function AgentsImport({ file, agents }: { file: string; agents: NonNullable<Impo
         onClick={() =>
           void window.api.importAgents(file, picked).then(
             (n) => setDone(`Restored ${n} agent${n === 1 ? '' : 's'}.${n < picked.length ? ' One whose name you already use was left out.' : ''}`),
-            (e: Error) => setDone(e.message)
+            (e) => setDone(cleanError(e))
           )
         }
       >
@@ -567,7 +574,7 @@ function ProfilesImport({ file, profiles }: { file: string; profiles: NonNullabl
         onClick={() =>
           void window.api.importProfiles(file, picked).then(
             (n) => setDone(`Restored ${n} profile${n === 1 ? '' : 's'}.${n < picked.length ? ' One whose name you already use was left out.' : ''}`),
-            (e: Error) => setDone(e.message)
+            (e) => setDone(cleanError(e))
           )
         }
       >

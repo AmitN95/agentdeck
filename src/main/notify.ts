@@ -17,6 +17,7 @@ export interface Note {
 export const NOTE_SETTING: Record<NoteKind, keyof Settings> = {
   waiting: 'notifyWaiting',
   done: 'notifyDone',
+  failed: 'notifyWaiting',
   invite: 'notifyTeam',
   team: 'notifyTeam',
   lesson: 'notifyLessons',
@@ -68,8 +69,11 @@ export function prNote(s: Session, prev: BranchState | undefined, now: BranchSta
   return null
 }
 
-/** A session of yours needs you or has ended. */
-export function sessionNote(s: Session, why: 'waiting' | 'exited'): Note {
+/** A session of yours needs you or has ended. null: nothing to say (nobody asked it anything yet). */
+export function sessionNote(s: Session, why: 'waiting' | 'exited'): Note | null {
+  if (why === 'exited' && s.exitCode)
+    return { kind: 'failed', title: s.title, body: `Stopped with an error (code ${s.exitCode}) · ${project(s.repoKey)}. Its terminal says why.`, command: { type: 'open-session', id: s.id } }
+  if (why === 'waiting' && s.attention === 'done' && s.idle) return null
   if (why === 'waiting' && s.attention === 'done')
     return { kind: 'done', title: s.title, body: `Done · ${project(s.repoKey)}. Review it, or mark it resolved.`, command: { type: 'open-session', id: s.id } }
   return why === 'waiting'
@@ -86,6 +90,8 @@ export class TeamWatch {
   private seenSessions = new Set<string>()
   private seenLessons = new Set<string>()
   private primed = false
+  /** Teams that have not said who is working since the app opened: their first answer is not news. */
+  private unheard = new Set<string>()
 
   /**
    * @param mine your sessions
@@ -93,21 +99,24 @@ export class TeamWatch {
    * @param lessons recent lessons on your projects, tagged with their team
    * @param me your name in a team (lessons you saved yourself are not news)
    * @param teamOf the team a session of yours shares with
+   * @param away teams that could not be asked this time
    */
   diff(
     mine: Session[],
     teammates: Presence[],
     lessons: (Learning & { teamId: string })[],
     me: (teamId: string) => string,
-    teamOf: (s: Session) => string
+    teamOf: (s: Session) => string,
+    away: string[] = []
   ): Note[] {
+    if (!this.primed) this.unheard = new Set(away)
     const notes: Note[] = []
     const live = mine.filter((s) => s.status !== 'exited')
     for (const p of teammates) {
       const key = `${p.teamId}:${p.id}`
       if (this.seenSessions.has(key)) continue
       this.seenSessions.add(key)
-      if (!this.primed) continue
+      if (!this.primed || this.unheard.has(p.teamId ?? '')) continue
       const overlap = live.filter((s) => s.repoKey === p.repo && teamOf(s) === p.teamId)
       if (!overlap.length) continue
       const who = p.machine.startsWith('remote') ? `${p.user} (remote agent)` : p.user
@@ -126,6 +135,7 @@ export class TeamWatch {
       notes.push({ kind: 'lesson', title: `New lesson on ${project(l.repo)}`, body: `${l.author} saved one. Open the Overview to read it.`, command: { type: 'overview' } })
     }
     this.primed = true
+    for (const t of this.unheard) if (!away.includes(t)) this.unheard.delete(t)
     // Several at once read better as one.
     if (notes.length > 3) {
       return [{ kind: notes[0].kind, title: `${notes.length} updates from your team`, body: notes.map((n) => n.title).join(' · '), command: { type: 'overview' } }]

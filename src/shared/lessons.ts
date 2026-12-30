@@ -34,6 +34,8 @@ export interface Backup {
   profiles?: ProfileDef[]
   /** The decision history of each team's projects: append-only, kept whole. Added with suggested lessons. */
   decisions?: BackupDecision[]
+  /** Set when reading: records that were damaged and left out. The rest of the file is still good. */
+  damaged?: number
 }
 
 export type BackupDecision = Decision & {
@@ -269,9 +271,17 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
 // eslint-disable-next-line no-control-regex
 const CONTROL_KEEP_TABS = /[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g
+/** Characters that show nothing: text can carry whole sentences in them. Same rule as the team server's (server/input.mjs). */
+const UNSEEN = /[\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu
+/** Joiners, direction marks and emoji marks where writing does not need them: in a row, or between Latin letters. */
+const MISPLACED = /(?<=^|[\p{ASCII}\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{P}\p{Z}\u061c\u200c-\u200f])[\u200c\u200d]|(?<=[\u061c\u200c-\u200f])[\u061c\u200e\u200f]|(?<=\p{Script=Latin})[\u061c\u200e\u200f](?=[\u061c\u200c-\u200f]*\p{Script=Latin})|(?<!\p{Emoji})[\ufe0e\ufe0f]/gu
 /** Text with nothing a person approving it could not see: characters with no shape go, odd line breaks become ones. */
-export const visible = (s: string): string => s.replace(/[\u00ad\u180e\u200b\u2060-\u2064\ufeff\u{e0000}-\u{e007f}]/gu, '').replace(/[\u2028\u2029]/g, '\n')
-const cut = (v: unknown, max: number) => (typeof v === 'string' ? visible(v.replace(CONTROL, '')).slice(0, max) : '')
+export const visible = (s: string): string => s.replace(UNSEEN, '').replace(MISPLACED, '').replace(/[\u2028\u2029]/g, '\n')
+/** The first `max` characters, never ending in half of one: a database refuses that. */
+const cut = (v: unknown, max: number) => {
+  const out = typeof v === 'string' ? visible(v.replace(CONTROL, '')).slice(0, max) : ''
+  return /[\ud800-\udbff]$/.test(out) ? out.slice(0, -1) : out
+}
 
 /**
  * A backup is a file from anywhere: every field is checked and bounded the way the team server checks a new lesson.
@@ -289,7 +299,7 @@ export function clean(raw: Partial<Learning>, fallbackDate: string): Learning | 
     text,
     author: oneLine(cut(raw.author, 200)) || 'unknown',
     createdAt: at || (Number.isNaN(Date.parse(fallbackDate)) ? new Date().toISOString() : new Date(fallbackDate).toISOString()),
-    agent: typeof raw.agent === 'string' && raw.agent in AGENTS ? raw.agent : 'shell',
+    agent: typeof raw.agent === 'string' && Object.hasOwn(AGENTS, raw.agent) ? raw.agent : 'shell',
     session: oneLine(cut(raw.session, 500)),
     // Anything but the two statuses is approved: a file from anywhere cannot make up a third.
     ...(raw.status === 'suggested' || raw.status === 'rejected' ? { status: raw.status } : {})
@@ -321,17 +331,32 @@ export function readBackup(text: string): Backup {
   let team: BackupTeam | undefined
   let repo = ''
   let item: string[] | undefined
+  let damaged = 0
+  /** One record that cannot be read is left out and counted: it does not cost the rest of the file. */
+  const attempt = <T,>(read: () => T | null | undefined): T | undefined => {
+    try {
+      const got = read()
+      if (got) return got
+    } catch {
+      /* counted below */
+    }
+    damaged++
+    return undefined
+  }
   const close = (metaLine: string) => {
+    const lesson = attempt(() => closed(metaLine))
+    if (lesson) team!.lessons.push(lesson)
+    item = undefined
+  }
+  const closed = (metaLine: string) => {
     const meta = JSON.parse(META.exec(metaLine)![1]) as Partial<Learning>
-    if (!team || !repo || !item || typeof meta.id !== 'string') throw new Error('A lesson is outside a team or project heading.')
+    if (!team || !repo || !item || typeof meta.id !== 'string') return null
     // Drop the byline written for people, keep the lesson.
     const body = item
       .filter((l, i) => !(i === item!.length - 1 && /^— /.test(l)))
       .join('\n')
       .trim()
-    const lesson = clean({ ...meta, repo, text: body }, exportedAt)
-    if (lesson) team.lessons.push(lesson)
-    item = undefined
+    return clean({ ...meta, repo, text: body }, exportedAt)
   }
   for (const raw of lines) {
     if (raw === PROFILES_HEADING) {
@@ -342,13 +367,12 @@ export function readBackup(text: string): Backup {
     if (inProfiles) {
       const m = PROFILE.exec(raw.trim())
       if (m) {
-        try {
+        const p = attempt(() => {
           // Never sent to a server until you switch that on again.
-          const { backupTeam: _, ...p } = JSON.parse(m[1]) as ProfileDef
-          if (typeof p.id === 'string' && !profiles.some((x) => x.id === p.id)) profiles.push(p)
-        } catch {
-          /* not a definition: left out */
-        }
+          const { backupTeam: _, ...def } = JSON.parse(m[1]) as ProfileDef
+          return typeof def.id === 'string' && def
+        })
+        if (p && !profiles.some((x) => x.id === p.id)) profiles.push(p)
       }
       continue
     }
@@ -360,13 +384,12 @@ export function readBackup(text: string): Backup {
     if (inAgents) {
       const m = AGENT.exec(raw.trim())
       if (m) {
-        try {
+        const a = attempt(() => {
           // Cleaned like anything from outside, and never sent to a server until you switch that on again.
-          const { backupTeam: _, ...a } = cleanAgent(JSON.parse(m[1]))
-          if (a.id && !agents.some((x) => x.id === a.id)) agents.push(a)
-        } catch {
-          /* not a definition: left out */
-        }
+          const { backupTeam: _, ...def } = cleanAgent(JSON.parse(m[1]))
+          return def.id && def
+        })
+        if (a && !agents.some((x) => x.id === a.id)) agents.push(a)
       }
       continue
     }
@@ -380,9 +403,12 @@ export function readBackup(text: string): Backup {
     if (inDecisions) {
       const m = DECISION.exec(raw.trim())
       if (m) {
-        const raw2 = JSON.parse(m[1]) as Partial<BackupDecision>
-        const d = cleanDecision(raw2)
-        if (d && !decisions.some((x) => x.id === d.id)) decisions.push({ ...d, teamId: String(raw2.teamId ?? '').slice(0, 200) })
+        const d = attempt(() => {
+          const one = JSON.parse(m[1]) as Partial<BackupDecision>
+          const ok = cleanDecision(one)
+          return ok && { ...ok, teamId: String(one.teamId ?? '').slice(0, 200) }
+        })
+        if (d && !decisions.some((x) => x.id === d.id)) decisions.push(d)
       }
       continue
     }
@@ -395,7 +421,7 @@ export function readBackup(text: string): Backup {
     }
     if (inSkills) {
       const m = SKILL.exec(raw.trim())
-      const s = m ? cleanBackupSkill(JSON.parse(m[1]) as Partial<BackupSkill>) : null
+      const s = m && attempt(() => cleanBackupSkill(JSON.parse(m[1]) as Partial<BackupSkill>))
       if (s) skills.push(s)
       continue
     }
@@ -409,11 +435,10 @@ export function readBackup(text: string): Backup {
       const t = TOOL.exec(raw.trim())
       const d = DISMISSED.exec(raw.trim())
       if (t) {
-        const tool = cleanTool(JSON.parse(t[1]) as Partial<TeamTool>)
+        const tool = attempt(() => cleanTool(JSON.parse(t[1]) as Partial<TeamTool>))
         if (tool && !tools.accepted.some((x) => x.id === tool.id)) tools.accepted.push(tool)
       } else if (d) {
-        const ids = JSON.parse(d[1]) as unknown[]
-        tools.dismissed = ids.filter((x): x is string => typeof x === 'string' && TOOL_ID.test(x)).slice(0, 5000)
+        tools.dismissed = attempt(() => (JSON.parse(d[1]) as unknown[]).filter((x): x is string => typeof x === 'string' && TOOL_ID.test(x)).slice(0, 5000)) ?? []
       }
       continue
     }
@@ -429,17 +454,14 @@ export function readBackup(text: string): Backup {
     }
     const t = TEAM.exec(raw)
     if (t) {
-      team = {
-        id: String((JSON.parse(t[2]) as { id?: string }).id ?? ''),
-        name: t[1],
-        lessons: []
-      }
-      teams.push(team)
+      // Without its team, the lessons under a damaged heading belong to nobody: they are counted too.
+      team = attempt(() => ({ id: String((JSON.parse(t[2]) as { id?: string }).id ?? ''), name: t[1], lessons: [] }))
+      if (team) teams.push(team)
       repo = ''
     } else if (raw.startsWith('### ')) repo = raw.slice(4).trim()
     else if (raw.startsWith('- ') && repo) item = [raw.slice(2)]
   }
-  return { exportedAt, teams, ...(tools.accepted.length || tools.dismissed.length || lines.includes(TOOLS_HEADING) ? { tools } : {}), ...(skills.length ? { skills } : {}), ...(decisions.length ? { decisions } : {}), ...(agents.length ? { agents } : {}), ...(profiles.length ? { profiles } : {}) }
+  return { exportedAt, teams, ...(damaged && { damaged }), ...(tools.accepted.length || tools.dismissed.length || lines.includes(TOOLS_HEADING) ? { tools } : {}), ...(skills.length ? { skills } : {}), ...(decisions.length ? { decisions } : {}), ...(agents.length ? { agents } : {}), ...(profiles.length ? { profiles } : {}) }
 }
 
 export type ImportChoice = 'keep' | 'replace' | 'both'

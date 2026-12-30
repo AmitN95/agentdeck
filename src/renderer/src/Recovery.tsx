@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import type { Recovery } from '../../shared/types'
 import { Icon } from './Icon'
+import { cleanError } from './errors'
 
 /** Settings → Backup & recovery: sessions that went missing, and work that Archive removed. */
 export function RecoverySection() {
@@ -9,7 +10,7 @@ export function RecoverySection() {
   // What the last action did, shown under the row it came from ('lost', or an archive's id).
   const [note, setNote] = useState<{ at: string; text: string } | null>(null)
   const [all, setAll] = useState(false)
-  const load = () => window.api.recovery().then(setState, (e: Error) => setNote({ at: 'lost', text: e.message }))
+  const load = () => window.api.recovery().then(setState, (e) => setNote({ at: 'lost', text: cleanError(e) }))
   useEffect(() => void load(), [])
 
   const run = async (at: string, work: () => Promise<string>) => {
@@ -19,7 +20,7 @@ export function RecoverySection() {
       setNote({ at, text: await work() })
       await load()
     } catch (e) {
-      setNote({ at, text: (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') })
+      setNote({ at, text: cleanError(e) })
     }
     setBusy(false)
   }
@@ -46,7 +47,7 @@ export function RecoverySection() {
         <Fragment key={a.id}>
           <div className="setting">
             <div className="setting-text">
-              <span className="setting-label">{a.title}</span>
+              <span className="setting-label" dir="auto">{a.title}</span>
               <span className="setting-hint">
                 Archived {new Date(a.at).toLocaleDateString()} · {a.files ? `${a.files} uncommitted file${a.files === 1 ? '' : 's'}` : 'commits'} · {a.repo.split(/[\\/]/).pop()}
               </span>

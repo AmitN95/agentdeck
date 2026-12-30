@@ -2,6 +2,8 @@ import { REVIEW_CHANGED, ReviewBadge, ReviewDialog, useReviewCount } from './Rev
 import { useEffect, useState } from 'react'
 import { Icon, type IconName } from './Icon'
 import { ConfirmDialog } from './Confirm'
+import { cleanError } from './errors'
+import { Ticks } from './Ticks'
 import { TeamSkills } from './Skills'
 import { InitialContextPanel } from './InitialContext'
 import { TeamTools } from './TeamTools'
@@ -12,14 +14,6 @@ import { Profiles } from './Profiles'
 import { AGENTS, type ToolDraft, type ToolsView, type ToolSuggestion } from '../../shared/types'
 
 /** `code` spans in suggestion text. */
-export function Ticks({ text }: { text: string }) {
-  return (
-    <>
-      {text.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : <span key={i}>{part}</span>))}
-    </>
-  )
-}
-
 const PATTERN_ICON: Record<ToolSuggestion['pattern'], IconName> = {
   sequence: 'repeat',
   heavy: 'bolt',
@@ -68,18 +62,18 @@ const ADVANCED = [
   ['savers', 'Token savers', 'bolt']
 ] as const
 
-export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAddTeam?: () => void }) {
+export function ToolsPanel({ tab = 'review', asked = 0, onAddTeam }: { tab?: ToolsTab; /** Goes up with every request to show `tab`. */ asked?: number; onAddTeam?: () => void }) {
   const waiting = useReviewCount()
   const [view, setView] = useState<ToolsView | null>(null)
   const [busy, setBusy] = useState(false)
   const [sub, setSub] = useState<ToolsTab>(tab)
   const advanced = ADVANCED.some(([id]) => id === sub)
-  useEffect(() => setSub(tab), [tab])
+  useEffect(() => setSub(tab), [tab, asked])
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<ToolsView['accepted'][number] | null>(null)
   useEffect(() => {
-    void window.api.tools().then((v) => (v.scannedAt ? setView(v) : scan()))
-    const t = setInterval(() => void window.api.tools().then(setView), 30_000)
+    void window.api.tools().then((v) => (v.scannedAt ? setView(v) : scan()), (e) => setError(cleanError(e)))
+    const t = setInterval(() => void window.api.tools().then(setView, () => {}), 30_000)
     return () => clearInterval(t)
   }, [])
   const scan = async () => {
@@ -88,7 +82,7 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
     try {
       setView(await window.api.scanTools())
     } catch (e) {
-      setError(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+      setError(cleanError(e))
     } finally {
       setBusy(false)
     }
@@ -98,7 +92,7 @@ export function ToolsPanel({ tab = 'review', onAddTeam }: { tab?: ToolsTab; onAd
     try {
       setView(await p)
     } catch (e) {
-      setError(String((e as Error).message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+      setError(cleanError(e))
     }
   }
 
@@ -227,6 +221,7 @@ function Suggestion({ s, onAccept, onDismiss }: { s: ToolSuggestion; onAccept: (
   const [name, setName] = useState(s.draft.name)
   const [content, setContent] = useState(s.draft.content)
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
   const command = s.draft.type === 'command'
   return (
     <article className="panel suggestion" aria-labelledby={`sg-${s.id}`}>
@@ -294,7 +289,7 @@ function Suggestion({ s, onAccept, onDismiss }: { s: ToolSuggestion; onAccept: (
             <Icon name="close" size={13} />
             Not useful
           </button>
-          <button className="primary" onClick={() => void onAccept({ ...s.draft, name, content })}>
+          <button className="primary" disabled={busy} onClick={() => (setBusy(true), void onAccept({ ...s.draft, name, content }).finally(() => setBusy(false)))}>
             <Icon name="check" size={14} />
             Use it
           </button>

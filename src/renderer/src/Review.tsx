@@ -1,7 +1,11 @@
 import { useDialog } from './dialog'
+import { useDiscard } from './Discard'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepOrder, useLive } from './useLive'
 import { Icon } from './Icon'
+import { Ticks } from './Ticks'
+import { cleanError } from './errors'
+import { backdrop } from './backdrop'
 import { agentLabel, similarLessons } from '../../shared/review'
 import type { Learning, LessonDetails as Details, ReviewItem, ReviewView } from '../../shared/types'
 
@@ -81,7 +85,7 @@ const FIELDS: [keyof Form, string, string][] = [
 function LessonForm({ value, onChange }: { value: Editing; onChange: (v: Editing) => void }) {
   return (
     <>
-      <textarea aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
+      <textarea dir="auto" aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
       {FIELDS.map(([name, label, hint]) => (
         <label key={name}>
           {label}
@@ -136,10 +140,13 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [erasing, setErasing] = useState('')
   const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
   const [removing, setRemoving] = useState('')
+  const [handedOver, setHandedOver] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [only, setOnly] = useState('')
 
   const [loadError, setLoadError] = useState('')
+  // Teams that cannot be reached now: nobody is told they are not the admin when it is only unknown.
+  const [away, setAway] = useState<string[]>([])
   const waiting = useRef<number | null>(null)
   /** Shows a newer view without moving what is already on screen, and keeps the badge in step with it. */
   const show = (next: ReviewView) => {
@@ -152,8 +159,12 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const drop = useLive(
     (fresh) =>
       window.api.reviewList().then(
-        (v) => fresh() && show(v),
-        (e: Error) => fresh() && setLoadError(e.message)
+        (v) => {
+          if (!fresh()) return
+          show(v)
+          if (v.suggested.some((l) => !l.canReview && !l.queued)) void window.api.teams().then((t) => fresh() && setAway((t?.teams ?? []).filter((x) => !x.ok).map((x) => x.id)), () => {})
+        },
+        (e) => fresh() && setLoadError(cleanError(e))
       ),
     5_000
   )
@@ -168,7 +179,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       drop()
       show(next)
     } catch (e) {
-      setError((e as Error).message)
+      setError(cleanError(e))
     }
     setBusy(false)
   }
@@ -177,18 +188,26 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
     if (busy || !items.length) return
     setBusy(true)
     setError('')
+    setHandedOver(false)
     try {
       let next: ReviewView | undefined
+      let waits = false
+      const handled = new Set(items.map((l) => l.id))
       // Details go only with an edit, which is of one lesson.
-      for (const l of items) next = await window.api.reviewDecide(l.teamId, l.repo, l.id, action, text, ...(details ? [details] : []))
+      for (const l of items) {
+        next = await window.api.reviewDecide(l.teamId, l.repo, l.id, action, text, ...(details ? [details] : []))
+        waits ||= !!next?.waiting
+      }
+      setHandedOver(waits)
       drop()
       if (next) show(next)
-      setEditing(null)
+      // An edit or ticks on other lessons stay.
+      setEditing((e) => (e && handled.has(e.id) ? null : e))
       setRemoving('')
-      setPicked(new Set())
+      setPicked((p) => new Set([...p].filter((id) => !handled.has(id))))
       onChanged?.()
     } catch (e) {
-      setError((e as Error).message)
+      setError(cleanError(e))
     } finally {
       setBusy(false)
     }
@@ -203,7 +222,8 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
   const similar = useMemo(() => similarLessons(view?.suggested ?? [], [...(view?.suggested ?? []), ...(view?.approved ?? [])]), [view])
 
-  const dialog = useDialog(onClose)
+  const { close, ask } = useDiscard(!!editing, onClose)
+  const dialog = useDialog(close)
   const body = (
       <div className={`modal review ${inline ? 'inline' : ''}`} role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : true} aria-labelledby="review-title" onClick={(e) => e.stopPropagation()} ref={inline ? undefined : dialog}>
         <h2 id="review-title"><Icon name="bulb" size={16} />Review lessons</h2>
@@ -225,6 +245,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
         </div>
 
         {(error || (!view && loadError)) && <div className="error" role="alert">{error || loadError}</div>}
+        {handedOver && <p className="muted" role="status">Your change is saved. This team asks for a second person, so somebody else has to approve it before sessions read it.</p>}
         {!view && !error && !loadError && <p className="muted">Loading…</p>}
 
         {view && tab === 'suggested' && (
@@ -242,7 +263,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
             )}
             {view.suggested.map((l) => (
               <article key={l.id} className="review-item">
-                <label className="row">
+                <label className="row review-by">
                   {l.canReview && open.length > 1 && (
                     <input
                       type="checkbox"
@@ -260,7 +281,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   <LessonForm value={editing} onChange={setEditing} />
                 ) : (
                   <>
-                    <p className="review-text">{l.text}</p>
+                    <p className="review-text" dir="auto"><Ticks text={l.text} /></p>
                     <LessonDetails lesson={l} />
                   </>
                 )}
@@ -278,10 +299,18 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                           Approve with my edit
                         </button>
                       </>
+                    ) : removing === l.id ? (
+                      <>
+                        <span className="muted">Reject it? No session will read it.</span>
+                        <button onClick={() => setRemoving('')}>Keep</button>
+                        <button className="danger" disabled={busy} onClick={() => void run([l], 'reject')}>
+                          Reject lesson
+                        </button>
+                      </>
                     ) : (
                       <>
-                        <button disabled={busy} onClick={() => void run([l], 'reject')}>
-                          Reject
+                        <button disabled={busy} onClick={() => setRemoving(l.id)}>
+                          Reject…
                         </button>
                         <button disabled={busy} onClick={() => setEditing(editingOf(l))}>
                           Edit
@@ -293,7 +322,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     )}
                   </div>
                 ) : (
-                  <p className="muted">{l.queued ? `Waiting to upload to ${l.teamName}: it can be approved once it arrives.` : `Only the admin of ${l.teamName} approves or rejects lessons.`}</p>
+                  <p className="muted">{l.queued ? `Waiting to upload to ${l.teamName}: it can be approved once it arrives.` : away.includes(l.teamId) ? `Cannot reach the server of ${l.teamName}. Lessons can be approved once it is back.` : `Only the admin of ${l.teamName} approves or rejects lessons.`}</p>
                 )}
               </article>
             ))}
@@ -320,7 +349,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                   </>
                 ) : (
                   <>
-                    <p className="review-text">{l.text}</p>
+                    <p className="review-text" dir="auto"><Ticks text={l.text} /></p>
                     <LessonDetails lesson={l} />
                   </>
                 )}
@@ -422,7 +451,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     </p>
                   </>
                 )}
-                {h.kind !== 'edited' && <p className="review-text">{h.text}</p>}
+                {h.kind !== 'edited' && <p className="review-text" dir="auto"><Ticks text={h.text} /></p>}
                 {h.canErase && !h.text.startsWith('Erased by ') && (
                   <div className="row end">
                     <Erase sure={erasing === h.id} onSure={(sure) => setErasing(sure ? h.id : '')} disabled={busy} onErase={() => void erase(h.teamId, h.repo, 'history', h.id)} />
@@ -435,14 +464,15 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
 
         {!inline && (
           <div className="row end">
-            <button onClick={onClose}>Close</button>
+            <button onClick={close}>Close</button>
           </div>
         )}
       </div>
   )
   return inline ? body : (
-    <div className="modal-bg" onClick={onClose}>
+    <div className="modal-bg" {...backdrop(close, !!editing)}>
       {body}
+      {ask}
     </div>
   )
 }

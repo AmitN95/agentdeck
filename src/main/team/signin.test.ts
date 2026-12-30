@@ -56,3 +56,8 @@ describe('signing in with a company account', () => {
     expect(() => safeServer('http://team.test')).toThrow('https')
   })
 })
+
+it('says which server answered when the answer is not JSON (a proxy’s own page)', async () => {
+  const w = world({ 'GET https://id.test/.well-known/openid-configuration': () => new Response('<html>Bad gateway</html>', { status: 502 }) })
+  await expect(signIn('https://team.test', w.browser((s) => `state=${s}&code=c`), w.get)).rejects.toThrow('id.test answered 502.')
+})
