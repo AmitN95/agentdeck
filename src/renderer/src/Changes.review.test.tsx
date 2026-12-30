@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { Changes, patchLines } from './Changes'
 import { stubApi } from './test/dom'
@@ -99,7 +99,8 @@ it('Escape asks before it drops a comment you typed, and the box goes on where t
   v.unmount()
   render(<Changes session={s} onError={vi.fn()} />)
   const box = (await screen.findByRole('textbox', { name: 'Comment on line 4 of a.ts' })) as HTMLTextAreaElement
-  expect([box.value, box.selectionStart]).toEqual(['half a tho', 10])
+  // The caret is set after the box is drawn.
+  await waitFor(() => expect([box.value, box.selectionStart]).toEqual(['half a tho', 10]))
   fireEvent.keyDown(box, { key: 'Escape' })
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   expect(screen.queryByRole('textbox', { name: 'Comment on line 4 of a.ts' })).toBeNull()

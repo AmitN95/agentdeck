@@ -236,6 +236,18 @@ it('keeps the folder of an archived session when git cannot read it', async () =
   }
 })
 
+it('keeps the folder when the project is gone, even though git still reads the worktree', async () => {
+  manager()
+  const r = repo()
+  const s = await make(r)
+  writeFileSync(join(s.worktree, 'mine.txt'), 'not committed')
+  // The project moved, and its worktree was pointed at the new place (git worktree repair).
+  renameSync(r, `${r}-elsewhere`)
+  git(`${r}-elsewhere`, 'worktree', 'repair', s.worktree)
+  await m.archive(s.id, true)
+  expect(readFileSync(join(home, 'set-aside', basename(s.worktree), 'mine.txt'), 'utf8')).toBe('not committed')
+})
+
 it('takes back the local branch it made for a session that could not start, never one that was there', async () => {
   manager()
   const r = repo()

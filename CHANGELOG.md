@@ -91,7 +91,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 ### Fixed: app
 
 - **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
-  When git cannot read the worktree (its project was moved, say), the folder is moved to `~/.agentdeck/set-aside` instead of
+  When git cannot read the worktree, or its project was moved or removed, the folder is moved to `~/.agentdeck/set-aside` instead of
   removed. Nothing can start in a session while it is archived.
 - **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh, another tab or Escape.
 - **Review comments** follow their line when the agent moves it, and are sent with the line it is on now. One whose line is gone stays in view.

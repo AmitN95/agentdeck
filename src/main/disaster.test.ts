@@ -243,7 +243,7 @@ it('a folder that is no longer a git checkout still gives up its branch’s comm
 
 it('says that a folder git cannot read is moved, and moves it beside an earlier one', async () => {
   const { home, repo, worktree, session } = setup()
-  expect(await setAside(home, worktree)).toBeNull()
+  expect(await setAside(home, repo, worktree)).toBeNull()
   rmSync(repo, { recursive: true, force: true })
   const risk = await atRisk(session, false)
   expect(risk).toMatchObject({ unread: true, known: false })
@@ -251,7 +251,7 @@ it('says that a folder git cannot read is moved, and moves it beside an earlier 
   expect(text).toContain('moved to set-aside')
   expect(text).not.toContain('is removed')
   mkdirSync(join(home, 'set-aside', 'fix-login-0a1b2c3d'), { recursive: true })
-  expect(await setAside(home, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
+  expect(await setAside(home, repo, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
   expect(existsSync(worktree)).toBe(false)
-  expect(await setAside(home, worktree)).toBeNull()
+  expect(await setAside(home, repo, worktree)).toBeNull()
 })

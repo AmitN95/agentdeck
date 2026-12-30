@@ -1344,8 +1344,8 @@ export class SessionManager extends EventEmitter {
     await keepWork(HOME, s, deleteBranch && !s.borrowed)
     // Remove the link to the shared context first, so deleting the worktree can never reach into it.
     unlinkDir(join(s.worktree, LINK))
-    // What git could not read is in no copy: the folder itself is kept.
-    await setAside(HOME, s.worktree)
+    // What could not be copied: the folder itself is kept.
+    await setAside(HOME, s.repo, s.worktree)
     // A branch that was here before the session is never deleted with it.
     await g.removeWorktree(s.repo, s.worktree, s.branch, deleteBranch && !s.borrowed)
     removeSessionFiles(HOME, s.id, s.worktree)
