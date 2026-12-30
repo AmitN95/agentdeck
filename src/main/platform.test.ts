@@ -78,6 +78,11 @@ describe('folder links', () => {
   })
 })
 
+it('has a home of its own in tests, never the one you use', () => {
+  expect(process.env.AGENTDECK_HOME).toContain('agentdeck-tests-')
+  expect(askDir()).toBe(join(process.env.AGENTDECK_HOME!, 'ask'))
+})
+
 it('asks one-off questions from a folder only you can write, not the shared temporary folder', () => {
   const home = mkdtempSync(join(tmpdir(), 'agentdeck-ask-'))
   const dir = askDir(home)
