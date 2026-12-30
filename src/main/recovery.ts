@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { AGENTS, MODEL_NAME, type AgentId, type Session } from '../shared/types'
 import { BRANCH_NAME, baseRef, currentBranch, git } from './git'
@@ -104,6 +104,31 @@ export interface AtRisk {
   tips: { from: 'folder' | 'branch'; commit: string }[]
   /** false: part of it could not be read, so more may be lost than is counted. */
   known: boolean
+  /** The folder is there and git cannot read it: Archive moves it aside instead of removing it (see setAside). */
+  unread?: boolean
+}
+
+/** Whether git can tell what is in the worktree. One whose own link is broken may answer for a repository around it: that is a no. */
+async function readable(worktree: string): Promise<boolean> {
+  try {
+    return realpathSync.native((await git(worktree, ['rev-parse', '--show-toplevel'])).trim()) === realpathSync.native(worktree)
+  } catch {
+    return false
+  }
+}
+
+/** Where the folders of archived sessions go that git could not read (their project was moved, or their link to it broke). */
+export const ASIDE = 'set-aside'
+
+/** Moves a worktree git cannot read out of the way, with everything in it. Returns where to; null when there is nothing to move. */
+export async function setAside(home: string, worktree: string): Promise<string | null> {
+  if (!existsSync(worktree) || !readdirSync(worktree).length || (await readable(worktree))) return null
+  const name = basename(worktree)
+  mkdirSync(join(home, ASIDE), { recursive: true, mode: 0o700 })
+  let to = join(home, ASIDE, name)
+  for (let i = 2; existsSync(to); i++) to = join(home, ASIDE, `${name}-${i}`)
+  renameSync(worktree, to)
+  return to
 }
 
 type Work = { repo: string; worktree: string; branch: string; baseBranch: string }
@@ -111,13 +136,15 @@ type Work = { repo: string; worktree: string; branch: string; baseBranch: string
 /** What removing the worktree (and the branch, when it goes too) would lose. */
 export async function atRisk(s: Work, deleteBranch: boolean): Promise<AtRisk> {
   const read = (at: string, ...args: string[]) => git(at, args).then((o) => o.trim(), () => null)
-  const status = existsSync(s.worktree) ? await read(s.worktree, 'status', '--porcelain') : ''
-  const out: AtRisk = { files: (status ?? '').split('\n').filter(Boolean).length, commits: 0, tips: [], known: status !== null }
+  const there = existsSync(s.worktree)
+  const open = there && (await readable(s.worktree))
+  const status = open ? await read(s.worktree, 'status', '--porcelain') : there ? null : ''
+  const out: AtRisk = { files: (status ?? '').split('\n').filter(Boolean).length, commits: 0, tips: [], known: status !== null, ...(there && !open && { unread: true }) }
   // Everything the other branches (and the base, which may be origin's) already hold is safe.
   const base = await baseRef(s.repo, s.baseBranch).catch(() => s.baseBranch)
   const baseTip = await read(s.repo, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`)
   const safe = ['--not', ...(deleteBranch ? [`--exclude=${s.branch}`] : []), '--branches', ...(baseTip ? [baseTip] : [])]
-  const folder = existsSync(s.worktree) ? await read(s.worktree, 'rev-parse', 'HEAD') : null
+  const folder = open ? await read(s.worktree, 'rev-parse', 'HEAD') : null
   const branch = deleteBranch ? await read(s.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${s.branch}`) : null
   const held: string[] = []
   for (const [from, commit] of [['branch', branch], ['folder', folder]] as const) {
@@ -139,11 +166,13 @@ export function archiveDetail(branch: string, kept: AtRisk, gone: AtRisk | null)
   const copy = 'A copy is kept; restore it in Settings.'
   const more = gone ? gone.commits - kept.commits : 0
   return [
-    `The agent stops and its worktree is removed. Branch ${branch} can stay for later.`,
+    kept.unread
+      ? `The agent stops. Git cannot read its worktree, so the folder is moved to ${ASIDE} in AgentDeck’s own folder, with everything in it. Look there for work that was not committed.`
+      : `The agent stops and its worktree is removed. Branch ${branch} can stay for later.`,
     kept.files && `${n(kept.files, 'uncommitted file')} will leave the worktree. ${copy}`,
     kept.commits && `${n(kept.commits, 'commit')} made in the worktree ${kept.commits === 1 ? 'is' : 'are'} on no branch. ${copy}`,
     more > 0 && `Deleting the branch removes ${n(more, 'commit')} no other branch has. ${copy}`,
-    !(gone ?? kept).known && 'Part of its work could not be counted, so there may be more in it than this says.'
+    !kept.unread && !(gone ?? kept).known && 'Part of its work could not be counted, so there may be more in it than this says.'
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -172,9 +201,8 @@ async function snapshot(worktree: string): Promise<string> {
 export async function keepWork(home: string, s: Work & { id: string; title: string }, deleteBranch: boolean): Promise<Archived | null> {
   // A project that was deleted or moved has nowhere to keep a copy, and its session must still be removable.
   if (!(await git(s.repo, ['rev-parse', '--git-dir']).then(() => true, () => false))) return null
-  const readable = existsSync(s.worktree) && (await git(s.worktree, ['rev-parse', '--git-dir']).then(() => true, () => false))
-  // Its files cannot be read: stop here rather than remove them unseen.
-  const files = readable ? (await git(s.worktree, ['status', '--porcelain'])).split('\n').filter(Boolean).length : 0
+  // Files git cannot read are not in this copy: their folder is moved aside whole (setAside).
+  const files = (await readable(s.worktree)) ? (await git(s.worktree, ['status', '--porcelain'])).split('\n').filter(Boolean).length : 0
   const { tips } = await atRisk(s, deleteBranch)
   const folder = files ? await snapshot(s.worktree) : tips.find((t) => t.from === 'folder')?.commit
   const branch = tips.find((t) => t.from === 'branch')?.commit

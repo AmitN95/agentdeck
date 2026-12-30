@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { archiveDetail, archived, atRisk, keepWork, lostSessions, noteSession, restoreArchived } from './recovery'
+import { archiveDetail, archived, atRisk, keepWork, lostSessions, noteSession, restoreArchived, setAside } from './recovery'
 import type { Session } from '../shared/types'
 import { damaged, readSaved, writeWhole } from './safe-write'
 
@@ -239,4 +239,19 @@ it('a folder that is no longer a git checkout still gives up its branch’s comm
   rmSync(join(worktree, '.git'), { force: true })
   expect(await keepWork(home, session, true)).toMatchObject({ id: session.id, files: 0 })
   expect(sh(repo, 'log', '-1', '--format=%s', `refs/agentdeck/archived/${session.id}`).trim()).toBe('precious')
+})
+
+it('says that a folder git cannot read is moved, and moves it beside an earlier one', async () => {
+  const { home, repo, worktree, session } = setup()
+  expect(await setAside(home, worktree)).toBeNull()
+  rmSync(repo, { recursive: true, force: true })
+  const risk = await atRisk(session, false)
+  expect(risk).toMatchObject({ unread: true, known: false })
+  const text = archiveDetail('agent/x', risk, null)
+  expect(text).toContain('moved to set-aside')
+  expect(text).not.toContain('is removed')
+  mkdirSync(join(home, 'set-aside', 'fix-login-0a1b2c3d'), { recursive: true })
+  expect(await setAside(home, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
+  expect(existsSync(worktree)).toBe(false)
+  expect(await setAside(home, worktree)).toBeNull()
 })

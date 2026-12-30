@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 import type { NewSessionInput, Session } from '../shared/types'
 
@@ -196,4 +196,59 @@ it('is ready, not done, until something was asked of it', async () => {
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('starts nothing in a session that is being archived, and can resume it when that failed', async () => {
+  manager()
+  const s = await make(repo())
+  await m.pause(s.id)
+  const before = procs.length
+  const broken = vi.spyOn(m, 'stop').mockRejectedValueOnce(new Error('no'))
+  await expect(m.archive(s.id, false)).rejects.toThrow('no')
+  broken.mockRestore()
+  await m.restart(s.id)
+  expect(alive(before)).toBe(1)
+  const going = m.archive(s.id, false)
+  expect(m.archive(s.id, false)).toBe(going)
+  await expect(m.restart(s.id)).rejects.toThrow('being archived')
+  await expect(m.handoff(s.id)).rejects.toThrow('being archived')
+  await going
+  expect(alive(before)).toBe(0)
+  expect(m.list().some((x) => x.id === s.id)).toBe(false)
+})
+
+it('keeps the folder of an archived session when git cannot read it', async () => {
+  manager()
+  const r = repo()
+  const [unlinked, moved] = [await make(r), await make(r)]
+  for (const s of [unlinked, moved]) writeFileSync(join(s.worktree, 'mine.txt'), 'not committed')
+  rmSync(join(unlinked.worktree, '.git'))
+  await m.archive(unlinked.id, true)
+  renameSync(r, `${r}-moved`)
+  await m.archive(moved.id, true)
+  for (const s of [unlinked, moved]) {
+    expect(m.list().some((x) => x.id === s.id)).toBe(false)
+    expect(existsSync(s.worktree)).toBe(false)
+    expect(readFileSync(join(home, 'set-aside', basename(s.worktree), 'mine.txt'), 'utf8')).toBe('not committed')
+  }
+})
+
+it('takes back the local branch it made for a session that could not start, never one that was there', async () => {
+  manager()
+  const r = repo()
+  const origin = mkdtempSync(join(tmpdir(), 'adk-life-origin-'))
+  git(origin, 'init', '-q', '--bare')
+  git(r, 'remote', 'add', 'origin', origin)
+  git(r, 'switch', '-qc', 'theirs')
+  mkdirSync(join(r, '.agentdeck'))
+  writeFileSync(join(r, '.agentdeck', 'x.md'), 'x')
+  git(r, 'add', '-A')
+  git(r, 'commit', '-qm', 'two')
+  git(r, 'push', '-q', 'origin', 'theirs')
+  git(r, 'switch', '-q', 'main')
+  await expect(make(r, { from: 'theirs' })).rejects.toThrow('has its own ".agentdeck" in git')
+  expect(git(r, 'branch', '--list', 'theirs')).toContain('theirs')
+  git(r, 'branch', '-qD', 'theirs')
+  await expect(make(r, { from: 'theirs' })).rejects.toThrow('has its own ".agentdeck" in git')
+  expect(git(r, 'branch', '--list', 'theirs')).toBe('')
 })

@@ -16,7 +16,7 @@ import { HANDOFF_PHASE, onlyDecoration, quietReason, stopAgent, type HandoffPhas
 import { readSubagents } from './subagents'
 import { claudeFiles } from './tools/reader'
 import { INSTALL_HINT, resolveAgent } from './agents'
-import { keepWork, lostSessions, noteSession, type LostSession } from './recovery'
+import { keepWork, lostSessions, noteSession, setAside, type LostSession } from './recovery'
 import { CONTEXT, HOME, WORKTREES, loadSessions, saveSessions } from './store'
 import { LINK, TRACKED_CONTEXT, contextFolder, linkContext, tracksContext } from './contextlink'
 import { Starts } from './starts'
@@ -421,8 +421,9 @@ export class SessionManager extends EventEmitter {
     branch ??= `agent/${name}`
     const worktree = join(WORKTREES, slug(basename(repo)), name)
     this.creating.add(worktree)
+    let made = !existing
     try {
-      if (existing) await g.addExistingWorktree(repo, worktree, branch)
+      if (existing) made = await g.addExistingWorktree(repo, worktree, branch)
       else await g.addWorktree(repo, worktree, branch, baseBranch)
       if (await tracksContext(worktree, 'HEAD')) throw new Error(TRACKED_CONTEXT)
       await this.prepare(repo, worktree, key, teamId, !from?.help)
@@ -432,7 +433,7 @@ export class SessionManager extends EventEmitter {
       // Half a session helps nobody: nothing was worked on in it yet. A branch that was there before stays.
       this.creating.delete(worktree)
       unlinkDir(join(worktree, LINK))
-      if (existsSync(worktree)) await g.removeWorktree(repo, worktree, branch, !existing).catch((err) => console.error('undoing', worktree, err))
+      if (existsSync(worktree)) await g.removeWorktree(repo, worktree, branch, made).catch((err) => console.error('undoing', worktree, err))
       throw e
     }
 
@@ -498,6 +499,7 @@ export class SessionManager extends EventEmitter {
 
   /** One start per session at a time; `current()` is false once it was stopped, archived, or the app is quitting. */
   private begin(s: Session, start: (current: () => boolean) => Promise<void>): Promise<void> {
+    if (this.archiving.has(s.id)) return Promise.reject(new Error('This session is being archived.'))
     return this.starts.run(s.id, (current) => start(() => current() && !this.disposed && this.sessions.includes(s)))
   }
 
@@ -941,6 +943,7 @@ export class SessionManager extends EventEmitter {
     const s = this.get(id)
     if (s.agent === 'shell') throw new Error('A shell has no conversation to hand off')
     await this.starts.settled(id)
+    if (this.archiving.has(id)) throw new Error('This session is being archived.')
     if (s.handoff) throw new Error('A handoff is already under way.')
     const note = (text: string) => {
       const line = `\r\n\x1b[2m[handoff · ${text}]\x1b[0m\r\n`
@@ -1312,8 +1315,22 @@ export class SessionManager extends EventEmitter {
     if (moved) this.changed()
   }
 
-  async archive(id: string, deleteBranch: boolean): Promise<void> {
+  /** Sessions being archived. Nothing starts in one: its folder is on its way out, and nobody would see the agent. */
+  private readonly archiving = new Map<string, Promise<void>>()
+
+  /** A second call joins the first. When it fails, the session is as before and can be resumed. */
+  archive(id: string, deleteBranch: boolean): Promise<void> {
+    const under = this.archiving.get(id)
+    if (under) return under
+    const done = this.remove(id, deleteBranch).finally(() => this.archiving.delete(id))
+    this.archiving.set(id, done)
+    return done
+  }
+
+  private async remove(id: string, deleteBranch: boolean): Promise<void> {
     const s = this.get(id)
+    // A handoff under way must not start its new conversation either.
+    this.stopped.add(id)
     // A start under way ends first: it must not write into the folder while it is removed.
     const started = this.starts.stop(id, 10_000)
     await this.stop(id)
@@ -1322,6 +1339,8 @@ export class SessionManager extends EventEmitter {
     await keepWork(HOME, s, deleteBranch && !s.borrowed)
     // Remove the link to the shared context first, so deleting the worktree can never reach into it.
     unlinkDir(join(s.worktree, LINK))
+    // What git could not read is in no copy: the folder itself is kept.
+    await setAside(HOME, s.worktree)
     // A branch that was here before the session is never deleted with it.
     await g.removeWorktree(s.repo, s.worktree, s.branch, deleteBranch && !s.borrowed)
     removeSessionFiles(HOME, s.id, s.worktree)
