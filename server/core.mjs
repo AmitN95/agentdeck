@@ -725,7 +725,9 @@ export function teamServer({
     return token
   }
 
-  const desk = helpDesk({ pool, maySee, acceptRepo, teamName, creator: adminTokens.length > 0 })
+  // A server with teams (teams.mjs) has the owner's switch. A host that runs one team itself has none, and help stays on.
+  const helpOn = async () => !serverSettings || !!(await serverSettings()).help
+  const desk = helpDesk({ pool, maySee, acceptRepo, teamName, creator: adminTokens.length > 0, enabled: helpOn })
 
   const routes = {
     ...(serverAdmin ? serverRoutes(serverAdmin, body, HttpError) : {}),
@@ -912,7 +914,7 @@ export function teamServer({
       return { ok: true }
     },
 
-    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, ...(who.reader ? { readOnly: true } : {}), team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), personalData: await personalMode(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', 'help', 'help-app', 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
+    'GET /v1/whoami': async (_req, _url, who) => ({ ok: true, role: who.role, owner: !!who.owner, name: who.name, ...(who.reader ? { readOnly: true } : {}), team: teamName, version, review: true, reviewBy: await reviewBy(), secondPerson: await secondPerson(), personalData: await personalMode(), features: ['lessons', 'claims', 'versions', 'agent-tokens', 'board', 'review-asks', 'sessions', 'limits', ...((await helpOn()) ? ['help', 'help-app'] : []), 'erase'], ...(hostMembers ? { hostMembers } : {}), ...(Object.hasOwn(pages, '/board') ? {} : { boardPage: false }) }),
 
     // What newer approvals replaced: skills, team tools and initial context. The admin can read and restore them.
     'GET /v1/versions': async (_req, _url, who) => {

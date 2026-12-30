@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Ask the team for help is off until the server's owner turns it on** (web page → **Teams & server** → **For every team**). This also
+  applies to servers that already use it: turn it on after updating. Open requests wait, and still run out after 72 hours.
+- **The app follows the owner's switch:** it has none of its own, and shows help only for a team whose server has it on,
+  also while that server is out of reach.
+- **Help always asks you, in Claude Code's auto mode too:** offering to help, choosing a helper and starting approved work
+  show you a permission prompt on every call, also in auto and bypass-permissions mode. A run with nobody to answer is
+  refused. Other agents and apps may not honour this; what help sends still waits for your approval on the server.
 - **CI security testing:** OWASP ZAP runs against a throwaway team server (passive on pull requests that touch the server,
   with attacks every week), Semgrep reads the JavaScript and TypeScript, and a HIGH or CRITICAL Terraform or Dockerfile
   misconfiguration now fails the build. CONTRIBUTING.md says how to run them.

@@ -16,6 +16,7 @@ import { oneLine, stored, visible } from './input.mjs'
 import { normalizeRepo } from './mcp.mjs'
 
 export const HELP_HOURS = 72
+export const HELP_IS_OFF = 'asking the team for help is turned off on this server'
 export const HELP_TOOLS_NOTE = `${HELP_JUDGE} Check help_inbox when you start. In start_session and update_session, pass can_help with short names of what your connected tools let you do. Helping and asking are asynchronous: carry on with your own task, and do approved help in a subagent or a separate session.`
 export const CONFIDENCE = ['low', 'medium', 'high']
 export const MAX_NEED = 4000
@@ -76,7 +77,7 @@ const live = 'expires_at > now()'
  * pool: the storage. maySee(repo, who) and acceptRepo(repo, who): which repositories a person has here. creator: whether
  * the team has a creator who signs in with the server's own token, and so is no member.
  */
-export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreator = true }) {
+export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreator = true, enabled = async () => true }) {
   const me = (who) => who.id ?? 'admin'
 
   /** Everybody in the team now. Somebody removed is nobody: what they asked or offered stops counting at once. */
@@ -136,6 +137,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
    * any session of theirs is listed right now (the same minute the team view shows); those come first.
    */
   async function helpers(who, { repo, tags }, known) {
+    if (!(await enabled())) return []
     const [team, book] = await Promise.all([people(), known ?? readBook()])
     const { rows } = await pool.query("select distinct owner from presence where updated_at >= now() - interval '1 minutes'")
     const online = new Set(rows.map((r) => r.owner))
@@ -359,6 +361,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   /** Counts for an agent that is starting or checking in: no names and no text. */
   async function waiting(who) {
+    if (!(await enabled())) return { toApprove: 0, toDo: 0, toOffer: 0, reports: 0 }
     const { asked, toHelp } = await inbox(who, { forAgent: true })
     const n = (list, test) => list.filter(test).length
     return {
@@ -403,6 +406,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   /** What an agent says it can do with the tools it has: names only, and nothing is offered until a person says so. */
   async function reportSkills(who, names, minutes) {
+    if (!(await enabled())) return []
     const tags = [...new Set((Array.isArray(names) ? names : []).slice(0, MAX_REPORTED).map((t) => (typeof t === 'string' ? t.trim().toLowerCase().replace(/\s+/g, '-') : '')))].filter((t) => TAG.test(t) && !hasSecret(t))
     const id = me(who)
     const until = `now() + interval '${Math.min(Math.max(Math.trunc(minutes) || 1, 1), 1440)} minutes'`
@@ -429,6 +433,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
 
   /** What waits, for a notifier: ids, the kind of step, a version and the repository to match. No name and no text. */
   async function notices(who) {
+    if (!(await enabled())) return []
     const { asked, toHelp } = await inbox(who)
     const steps = { open: 'offer', chosen: 'approve-work', approved: 'do', drafted: 'approve-report' }
     const mine = (r) => {
@@ -576,7 +581,7 @@ export function helpDesk({ pool, maySee, acceptRepo, teamName, creator: hasCreat
     await pool.query(`delete from help_log where at < now() - interval '30 days'`)
   }
 
-  return { addApprover, approves, approvers, removeApprover, reportSkills, decideSkill, skills, notices, notifyToken, notifyOff, notifying, notifier, ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
+  return { enabled, addApprover, approves, approvers, removeApprover, reportSkills, decideSkill, skills, notices, notifyToken, notifyOff, notifying, notifier, ask, offer, choose, task, report, cancel, inbox, waiting, helpers, settingsOf, saveSettings, openRequest, approve, pending, prompt, answerPrompt, forget, people }
 }
 
 /**
@@ -589,6 +594,7 @@ export function helpRoutes({ desk, body, HttpError }) {
     const app = !who.only && !who.agent && !who.feed && !who.board && !who.link
     const full = who.only === 'web' || (app && (await desk.approves(who, req.headers['x-agentdeck-approval'])))
     if (!full && !(app && reads)) throw new HttpError(403, app ? 'allow approvals from this computer first' : 'do this on the team’s web page')
+    if (!(await desk.enabled())) throw new HttpError(403, HELP_IS_OFF)
     try {
       return await fn(who, req.method === 'POST' ? await body(req) : undefined, full)
     } catch (e) {

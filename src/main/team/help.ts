@@ -111,13 +111,20 @@ export interface HelpSource {
 }
 
 /**
- * Every team whose server can show help in the app. A server that does not even say what it can do is left out (it may
- * have no help at all); one that has help and then fails says why.
+ * Every team whose server has help turned on. `had` is which did, by their server's last answer: one of those that
+ * cannot be asked now says why, and any other stays out, so help never shows where its owner left it off.
  */
-export async function helpTeams(teams: HelpSource[], approvals: HelpApprovals): Promise<HelpTeam[]> {
+export async function helpTeams(teams: HelpSource[], approvals: HelpApprovals, had: Set<string> = new Set()): Promise<HelpTeam[]> {
   const found = await Promise.all(
     teams.map(async (t): Promise<HelpTeam | null> => {
-      if (!(await t.helpInApp().catch(() => false))) return null
+      try {
+        const on = await t.helpInApp()
+        if (on) had.add(t.id)
+        else had.delete(t.id)
+        if (!on) return null
+      } catch (e) {
+        return had.has(t.id) ? { id: t.id, name: t.name, error: (e as Error).message } : null
+      }
       try {
         const server = (await t.helpUrl()).replace(/\/board(#.*)?$/, '')
         return { id: t.id, name: t.name, server, data: await t.helpCall<HelpData>('', approvals.secret(t.id, t.helpServer())) }

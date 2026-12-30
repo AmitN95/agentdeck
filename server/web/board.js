@@ -1014,6 +1014,7 @@ function drawServer(keepTyped) {
   $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
   if (!server?.teams) return
   drawTeamMenu(server)
+  $('help-on').checked = !!server.help
   const teamRows = () =>
     server.teams.map((t) => {
       const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed }, $('teams'))
@@ -1671,8 +1672,7 @@ async function load() {
     me = who
     for (const name of ['lessons', 'people']) document.querySelector(`[data-view="${name}"]`).hidden = name === 'people' && (!admin() || !!me.hostMembers)
     document.querySelector('[data-view="settings"]').hidden = !manages()
-    document.querySelector('[data-view="help"]').hidden = !me.features?.includes('help')
-    document.querySelector('[data-view="account"]').hidden = !me.features?.includes('help')
+    showHelpTabs()
     view = home()
   }
   data = next
@@ -1714,6 +1714,13 @@ async function load() {
 }
 
 /** A reload, or a link from the all-teams view, lands where the address says. */
+/** Help’s tabs, where it is on. My account also holds passkeys, so it stays where those work. */
+function showHelpTabs() {
+  const help = !!me.features?.includes('help')
+  document.querySelector('[data-view="help"]').hidden = !help
+  document.querySelector('[data-view="account"]').hidden = !help && !passkeysHere()
+}
+
 let asked = location.hash.startsWith('#code=') ? '' : location.hash.slice(1)
 async function goWhereAsked() {
   const at = asked
@@ -1919,6 +1926,12 @@ onSubmit('server-settings', async () => {
     return
   }
   if (await set('v1/server/settings', serverChange(), $('save-server').parentElement)) $('server-saved').textContent = 'Saved.'
+})
+$('help-on').addEventListener('change', async () => {
+  if (!(await set('v1/server/settings', { help: $('help-on').checked }, $('help-on').closest('.setting')))) return
+  // What this server offers changed: ask again, so the tabs follow without a reload.
+  me = await api('v1/whoami').catch(() => me)
+  showHelpTabs()
 })
 $('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
 onSubmit('limits', async () => {

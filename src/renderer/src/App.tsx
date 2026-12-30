@@ -272,8 +272,8 @@ export function App() {
   const ordered = tree.flatMap((t) => t.projects.flatMap((p) => p.sessions))
   const multiTeam = (teams?.teams.length ?? 1) > 1
   const offline = teams?.teams.filter((t) => !t.ok) ?? []
-  // Only a self-hosted server has help. Out of reach, it cannot say whether it does: Help stays, and says so.
-  const helpAway = offline.filter((t) => t.backend === 'selfhosted')
+  // Help stays for a team out of reach only where it was on: the list then still names it, with what went wrong.
+  const helpAway = offline.filter((t) => help.teams.some((h) => h.id === t.id))
   const pending = teams?.teams.reduce((n, t) => n + t.pending, 0) ?? 0
 
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null
