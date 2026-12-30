@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Allowing approvals from the app says which code goes where:** the app and the sign-in page now say to sign in with
+  your own code, and that the code the app shows is only for comparing.
+
 ## 0.18.1
 
 Asking the team for help is now off until the server's owner turns it on. **If your team already uses it, turn it on after
