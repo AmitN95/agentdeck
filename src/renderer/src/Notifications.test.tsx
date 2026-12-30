@@ -38,6 +38,13 @@ describe('the notifications bell', () => {
   })
 })
 
+it('a Hebrew title does not turn our own sentence around', async () => {
+  stubApi({ notices: vi.fn(() => Promise.resolve([{ ...notice('h', 'team'), body: '“תיקון”. You have 2 sessions there.' }])), onNotices: vi.fn(() => () => {}) })
+  render(<Notifications onOpen={vi.fn()} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 1 new' }))
+  expect(screen.getByText(/You have 2 sessions/).getAttribute('dir')).toBeNull()
+})
+
 describe('a failed session', () => {
   it('marks the bell urgent', async () => {
     stubApi({ notices: vi.fn(() => Promise.resolve([notice('f', 'failed')])), onNotices: vi.fn(() => () => {}) })

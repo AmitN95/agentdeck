@@ -198,6 +198,8 @@ kbd { font: 11px system-ui; opacity: 0.6; margin-inline-start: 6px; letter-spaci
 .session:hover:not(:disabled) { background: rgba(var(--ink), 0.07); border-color: transparent; }
 .session.active { background: color-mix(in srgb, var(--accent) 24%, transparent); border-color: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent); }
 .session.active .session-title { font-weight: 600; }
+/* A Hebrew title reads right to left, and starts where the others do. */
+.session-title, .ticket-title, .person-title, .bell-panel strong { text-align: left; }
 .session-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent { color: var(--muted); font-size: 11px; }
 /* The second line of a session row: its state in words, so colour is never the only signal. */
@@ -516,7 +518,7 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .conflict .versions p { margin: 4px 0 0; white-space: pre-wrap; }
 .conflict .versions span { font-size: 11.5px; }
 .conflict .tabs { align-self: flex-start; }
-.modal { max-height: calc(100vh - 48px); overflow-y: auto; }
+.modal { max-height: calc(100vh - 48px); overflow-y: auto; scroll-padding-block: 16px 72px; }
 /* On light glass the buttons' row showed as a white band: the dialog is the same surface. */
 :root[data-theme='light'] .modal { background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--panel); }
 /* Room between the last field and the buttons under it. */
@@ -607,7 +609,9 @@ h2 > .icon, h3 > .icon { color: var(--muted); }
   .tabs .act { padding-inline: 9px; }
   .tabs .act-label { display: none; }
   .toolbar .meta .meta-rest { display: none; }
-  .toolbar { gap: 8px; }
+  /* A split, or the Overview beside it: the buttons go on a line of their own, so none is cut off. */
+  .toolbar { gap: 8px; flex-wrap: wrap; }
+  .toolbar .actions { flex: 0 1 auto; flex-wrap: wrap; margin-inline-start: auto; }
 }
 .view-switch button { flex: 1 1 0; min-width: 0; padding: 4px 2px; gap: 4px; font-size: 11.5px; }
 .view-switch button[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 14%, transparent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: none; color: var(--accent-text); }
@@ -914,7 +918,6 @@ button.news-item:active:not(:disabled) { transform: none; box-shadow: none; }
 /* Narrow windows: the Overview floats over the right of the window, so the session makes room for it, its terminal
    too: lines cut off under the panel cannot be read. */
 @media (max-width: 1280px) {
-  .app.with-panel .split:not(.on) .toolbar { flex-wrap: wrap; }
   .app.with-panel .split, .app.with-panel .main > .dash { padding-inline-end: 368px; }
 }
 .panel-bar .icon-button { height: 26px; width: 30px; flex: none; }
@@ -967,7 +970,7 @@ div.queue-row:hover { background: rgba(var(--ink), 0.07); }
 .queue-clear { align-self: flex-start; font-size: 12px; margin-top: 4px; }
 .queue-meta { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .session.queue-row { display: flex; }
-.session.queue-row .session-title { flex: 1; text-align: start; font-size: 12.5px; }
+.session.queue-row .session-title { flex: 1; font-size: 12.5px; }
 .session.queue-row .badge { margin: 0; }
 
 .add-tasks { display: flex; flex-direction: column; gap: 6px; overflow-x: hidden; }
@@ -1313,6 +1316,18 @@ li.not_checked .run-mark { color: var(--t-amber); }
   /* Beside the word, not over it. */
   .view-switch button { flex-direction: row; }
   .view-switch .tab-badge { position: static; translate: none; }
+  /* Four names (Help is there) fit only a wide sidebar. */
+  @container (max-width: 340px) {
+    .view-switch:has(> button:nth-child(4)) .view-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .view-switch:has(> button:nth-child(4)) button > .icon { display: inline-block; }
+  }
+}
+
+/* Shorter still (large text in a small window): the name goes too. Its badge stays. */
+@media (max-height: 520px) {
+  .sidebar .brand { padding: 0; font-size: 0; }
+  .sidebar .brand img { display: none !important; }
+  .sidebar > .primary, .sidebar > .tickets-open { padding-block: 4px; }
 }
 
 /* A narrow sidebar: icons only. The names stay for screen readers, and each button says its name on hover. */
@@ -1411,6 +1426,10 @@ li.not_checked .run-mark { color: var(--t-amber); }
 @media (max-width: 1080px) {
   .overview-panel { width: 300px; }
   .app.with-panel .split, .app.with-panel .main > .dash { padding-inline-end: 308px; }
+  /* No room for two sessions side by side as well: one above the other. */
+  .app.with-panel .split.on { flex-direction: column; overflow-y: auto; }
+  .app.with-panel .split.on > .pane { min-height: 320px; overflow: hidden; }
+  .app.with-panel .split.on > .pane + .pane { border-inline-start: 0; border-top: 1px solid var(--line-strong, var(--line)); }
 }
 .queue-pop:focus { outline: none; }
 

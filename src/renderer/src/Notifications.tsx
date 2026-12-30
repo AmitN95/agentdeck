@@ -99,7 +99,8 @@ export function Notifications({ onOpen }: { onOpen: (n: Notice) => void }) {
                     <span className="bell-icon"><Icon name={LOOK[n.kind][0]} size={16} /></span>
                     <div>
                       <strong dir="auto">{n.title}</strong>
-                      <span className="muted small" dir="auto">{n.body} · {ago(n.at)}</span>
+                      {/* Our own words, so left to right, also when a title in them is Hebrew. */}
+                      <span className="muted small">{n.body} · {ago(n.at)}</span>
                       {n.text && <span className="bell-text" dir="auto" tabIndex={0} role="group" aria-label="Refused text">{n.text}</span>}
                     </div>
                     <button type="button" onClick={() => act(n)}>{n.text ? <span aria-live="polite">{copied === n.id ? 'Copied ✓' : 'Copy'}</span> : LOOK[n.kind][1]}</button>
