@@ -25,6 +25,17 @@ describe('a repository’s context folder', () => {
     expect(readFileSync(join(contextFolder(root, 't', 'h/o/r'), 'note.md'), 'utf8')).toBe('mine')
     expect(existsSync(join(root, 't', 'h-o-r'))).toBe(false)
   })
+
+  it('leaves a folder two projects shared to the one it was last written for', () => {
+    const root = temp()
+    const old = join(root, 't', 'h-o-r')
+    mkdirSync(old, { recursive: true })
+    writeFileSync(join(old, 'LEARNINGS.md'), '<!-- x -->\n# Learnings for h/o/r\n')
+    expect(existsSync(join(contextFolder(root, 't', 'h/o-r'), 'LEARNINGS.md'))).toBe(false)
+    expect(existsSync(old)).toBe(true)
+    expect(existsSync(join(contextFolder(root, 't', 'h/o/r'), 'LEARNINGS.md'))).toBe(true)
+    expect(existsSync(old)).toBe(false)
+  })
 })
 
 describe('the link in a worktree', () => {

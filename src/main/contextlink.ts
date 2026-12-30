@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readlinkSync, realpathSync, renameSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { git } from './git'
 import { linkDir, unlinkDir } from './platform'
@@ -19,12 +19,22 @@ export function contextSlug(repoKey: string): string {
   return `${short(repoKey)}-${createHash('sha256').update(repoKey).digest('hex').slice(0, 8)}`
 }
 
+/** Projects could share a folder of the old name. The one its lessons were last written for takes it; another starts a new one. */
+function ownedBy(dir: string, repoKey: string): boolean {
+  try {
+    const title = /^# Learnings for (.+)$/m.exec(readFileSync(join(dir, 'LEARNINGS.md'), 'utf8'))?.[1].trim()
+    return !title || title === repoKey.replace(/\s+/g, ' ').trim()
+  } catch {
+    return true
+  }
+}
+
 /** The context folder of a team and repo when there is one, or null. */
 export function knownContext(root: string, teamId: string, repoKey: string): string | null {
   const dir = join(root, teamId, contextSlug(repoKey))
   // The name from before the hash, moved once.
   const older = join(root, teamId, short(repoKey))
-  if (!existsSync(dir) && existsSync(older)) {
+  if (!existsSync(dir) && existsSync(older) && ownedBy(older, repoKey)) {
     try {
       renameSync(older, dir)
     } catch {

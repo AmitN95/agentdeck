@@ -7,6 +7,11 @@ import type { Context, Vault } from './vault'
 const MAX_FILES = 20
 const MAX_BYTES = 60_000
 
+/** What passes by itself: a busy vault, a full disk, a folder out of reach. Anything else would fail the same way every time. */
+const PASSING = ['EMFILE', 'ENFILE', 'EBUSY', 'EAGAIN', 'ENOSPC', 'EDQUOT', 'EIO', 'EROFS', 'EACCES', 'EPERM', 'ENOENT', 'ETIMEDOUT']
+const passes = (e: Error & { code?: string }, read: boolean) =>
+  read ? PASSING.includes(e.code ?? '') || /vault is busy/.test(e.message) : ['EMFILE', 'ENFILE', 'EBUSY'].includes(e.code ?? '')
+
 /**
  * The fallback for agents without the notes tools (Gemini, or any agent when `node` is missing): a Markdown file dropped
  * in `.agentdeck/inbox/` with `title`, `type` and `tags` in its frontmatter. Each file goes through the same Vault.save as a
@@ -48,7 +53,7 @@ export async function ingestInbox(vault: Vault, dir: string, project: string): P
       if (r.status === 'rejected') renameSync(file, `${file}.rejected`)
       else rmSync(file)
     } catch (e) {
-      if (read || ['EMFILE', 'ENFILE', 'EBUSY'].includes((e as NodeJS.ErrnoException).code ?? '')) {
+      if (passes(e as Error, read)) {
         lines.push(`- ${f}: not filed yet (${(e as Error).message}) It is tried again by itself.`)
         continue
       }

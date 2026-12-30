@@ -53,6 +53,10 @@ describe('backups versioned with git', () => {
     for (const url of ['https://gitlab.com/o/r', 'git@git.acme.dev:o/r.git', '/srv/backups.git', '../origin.git', 'C:\\backups\\origin', 'file:///srv/x', './a:b/c'])
       expect(await whereTo(url, ssh), url).toBe('elsewhere')
     for (const url of ['git@nobody-knows:o/r', 'git@-oProxyCommand=x:o/r', 'https://github.com/o']) expect(await whereTo(url, ssh), url).toBeNull()
+    // A gist can be public, and a single letter can be a name in your SSH settings; on Windows it is a drive.
+    for (const url of ['git@gist.github.com:0a1b.git', 'https://gist.github.com/0a1b.git']) expect(await whereTo(url, async (h) => h), url).toBeNull()
+    expect(await whereTo('g:o/r', async () => 'github.com', 'darwin')).toEqual({ github: 'o/r' })
+    expect(await whereTo('g:o/r', async () => 'github.com', 'win32')).toBe('elsewhere')
     // The real ssh, on a name your settings do not mention.
     expect(await whereTo('git@github.com:o/r.git')).toEqual({ github: 'o/r' })
   })

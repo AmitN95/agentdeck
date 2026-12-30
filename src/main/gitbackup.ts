@@ -39,14 +39,15 @@ const sshHost = (host: string): Promise<string | null> =>
   )
 
 /** Where a remote leads: a repository on GitHub, somewhere else (another host, a folder), or null when that cannot be told. */
-export async function whereTo(remote: string, resolve: (host: string) => Promise<string | null> = sshHost): Promise<{ github: string } | 'elsewhere' | null> {
+export async function whereTo(remote: string, resolve: (host: string) => Promise<string | null> = sshHost, platform = process.platform): Promise<{ github: string } | 'elsewhere' | null> {
   const url = remote.trim()
   let host: string
   let path: string
   let ssh = false
   const web = /^([a-z][a-z0-9+.-]*):\/\/(?:[^/@]*@)?(\[[^\]]*\]|[^/:]*)(?::\d*)?\/(.*)$/i.exec(url)
-  // "host:path" as scp writes it. A drive letter, or a slash before the colon, makes it a folder.
-  const scp = web ? null : /^(?:[^/@:]+@)?([^/:@]{2,}):(.+)$/.exec(url)
+  // "host:path" as scp writes it. A slash before the colon makes it a folder, and so does a drive letter: C:\x anywhere,
+  // and on Windows every single letter. Elsewhere a single letter can be a name in your SSH settings.
+  const scp = web || /^[a-z]:\\/i.test(url) || (platform === 'win32' && /^[a-z]:/i.test(url)) ? null : /^(?:[^/@:]+@)?([^/:@]+):(.+)$/.exec(url)
   if (web) {
     if (web[1].toLowerCase() === 'file') return 'elsewhere'
     ;[, , host, path] = web
@@ -61,7 +62,8 @@ export async function whereTo(remote: string, resolve: (host: string) => Promise
     if (!real) return null
     host = real
   }
-  if (!/^(www\.|ssh\.)?github\.com\.?$/i.test(host)) return 'elsewhere'
+  // GitHub's other addresses (gists) can be public too, and cannot be asked about.
+  if (!/^(www\.|ssh\.)?github\.com\.?$/i.test(host)) return /\.github\.com\.?$/i.test(host) ? null : 'elsewhere'
   const m = /^\/*([\w.-]+)\/([\w.-]+?)(?:\.git)?\/*$/.exec(path)
   return m ? { github: `${m[1]}/${m[2]}` } : null
 }
