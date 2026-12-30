@@ -93,7 +93,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 ### Fixed: app
 
 - **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
-  When git cannot read the worktree, or its project was moved or removed, the folder is moved to `~/.agentdeck/set-aside` instead of
+  When git cannot read the worktree, or its project was moved or removed, the folder is moved to `~/.agentdeck/set-aside` (on another disk, see below) instead of
   removed. Nothing can start in a session while it is archived.
 - **Archiving a worktree with another repository, worktree or submodule in it** lost what was only there, also in an ignored folder, or
   failed when that repository had no commits. The whole folder is now moved to `~/.agentdeck/set-aside`, and the question says so. The

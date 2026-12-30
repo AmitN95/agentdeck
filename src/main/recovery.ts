@@ -370,7 +370,7 @@ export function archiveDetail(branch: string, kept: AtRisk, gone: AtRisk | null)
   const more = gone ? gone.commits - kept.commits : 0
   return [
     kept.aside
-      ? `The agent stops. ${kept.aside === 'unread' ? 'Git cannot read its worktree or its project' : 'A copy in git cannot hold all of its worktree (it has another repository, worktree or submodule in it, or something that git or AgentDeck cannot read or copy)'}, so the folder is moved to ${ASIDE} in AgentDeck’s own folder, with everything in it. Look there for work that was not committed.${kept.aside === 'partly' ? ` Branch ${branch} can stay for later.` : ''}`
+      ? `The agent stops. ${kept.aside === 'unread' ? 'Git cannot read its worktree or its project' : 'A copy in git cannot hold all of its worktree (it has another repository, worktree or submodule in it, or something that git or AgentDeck cannot read or copy)'}, so the folder is moved to ${ASIDE} in AgentDeck’s own folder (or to .set-aside beside the worktrees, when they are on another disk), with everything in it. Look there for work that was not committed.${kept.aside === 'partly' ? ` Branch ${branch} can stay for later.` : ''}`
       : `The agent stops and its worktree is removed. Branch ${branch} can stay for later.`,
     kept.files && `${n(kept.files, 'uncommitted file')} will leave the worktree. ${copy}`,
     kept.commits && `${n(kept.commits, 'commit')} made in the worktree ${kept.commits === 1 ? 'is' : 'are'} on no branch. ${copy}`,

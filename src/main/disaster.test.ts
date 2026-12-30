@@ -248,6 +248,7 @@ it('says that a folder git cannot read is moved, and moves it beside an earlier 
   expect(risk).toMatchObject({ aside: 'unread', known: false })
   const text = archiveDetail('agent/x', risk, null)
   expect(text).toContain('moved to set-aside')
+  expect(text).toContain('.set-aside beside the worktrees')
   expect(text).not.toContain('is removed')
   mkdirSync(join(home, 'set-aside', 'fix-login-0a1b2c3d'), { recursive: true })
   expect(await setAside(home, worktree)).toBe(join(home, 'set-aside', 'fix-login-0a1b2c3d-2'))
