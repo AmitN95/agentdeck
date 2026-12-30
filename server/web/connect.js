@@ -19,10 +19,30 @@ if (location.protocol !== 'https:') {
   warn.textContent = 'This server is not on a public HTTPS address, so claude.ai cannot reach it. Claude Code on this computer or network still can.'
   warn.hidden = false
 }
-for (const b of document.querySelectorAll('[data-copy]'))
-  b.addEventListener('click', async () => {
-    await navigator.clipboard?.writeText(document.getElementById(b.dataset.copy).textContent)
-    b.textContent = 'Copied'
-    setTimeout(() => (b.textContent = 'Copy'), 1500)
-  })
+/**
+ * Copies what `code` shows, and says on the button whether it did. A page on plain HTTP has no clipboard: the browser's
+ * older way is tried, and failing that the text is left selected with the keys to press.
+ */
+window.copyFrom = async (button, code) => {
+  const label = (button.dataset.label ??= button.textContent)
+  let copied = false
+  try {
+    await navigator.clipboard.writeText(code.textContent)
+    copied = true
+  } catch {
+    getSelection().selectAllChildren(code)
+    try {
+      copied = document.execCommand('copy')
+    } catch {
+      // Left selected.
+    }
+    if (copied) getSelection().removeAllRanges()
+  }
+  const said = copied ? 'Copied' : /Mac|iPhone|iPad/.test(navigator.platform) ? 'Press ⌘C' : 'Press Ctrl+C'
+  button.textContent = said
+  document.getElementById('announce').textContent = copied ? 'Copied' : `Not copied. The text is selected: ${said.replace('Press', 'press')}.`
+  clearTimeout(button.back)
+  button.back = setTimeout(() => (button.textContent = label), copied ? 1500 : 6000)
+}
+for (const b of document.querySelectorAll('[data-copy]')) b.addEventListener('click', () => void window.copyFrom(b, document.getElementById(b.dataset.copy)))
 }

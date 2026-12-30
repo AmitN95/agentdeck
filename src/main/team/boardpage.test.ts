@@ -26,6 +26,9 @@ let server: { board: unknown; events: unknown[]; fail: Record<string, number | '
 let sent: { path: string; method: string; body?: Record<string, unknown> }[]
 let asked: string[]
 let timers: (() => void)[]
+/** How far the clock was moved on: a second press right after the first counts as a double-click. */
+let later = 0
+const pause = (ms = 1000): void => void (later += ms)
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
 const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(selector)]
@@ -51,7 +54,7 @@ async function open(hash = '#code=adl_once'): Promise<void> {
 }
 
 // One document for the whole file, so listeners added to it by a script must be taken off between tests.
-let listeners: [string, EventListenerOrEventListenerObject][] = []
+let listeners: [EventTarget, string, EventListenerOrEventListenerObject][] = []
 
 beforeEach(() => {
   document.body.innerHTML = web('board.html').split('<body>')[1].split('<script')[0]
@@ -61,11 +64,17 @@ beforeEach(() => {
   sent = []
   asked = []
   timers = []
-  const add = document.addEventListener.bind(document)
-  vi.spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject) => {
-    listeners.push([type, listener])
-    add(type, listener)
-  })
+  later = 0
+  document.title = 'AgentDeck team console'
+  const clock = Date.now.bind(Date)
+  vi.spyOn(Date, 'now').mockImplementation(() => clock() + later)
+  for (const target of [document, window]) {
+    const add = target.addEventListener.bind(target)
+    vi.spyOn(target, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject) => {
+      listeners.push([target, type, listener])
+      add(type, listener)
+    })
+  }
   vi.stubGlobal('setInterval', (fn: () => void) => timers.push(fn))
   vi.stubGlobal('clearInterval', () => undefined)
   vi.stubGlobal('CSS', { escape: (s: string) => s.replace(/[\\"]/g, '\\$&') })
@@ -89,7 +98,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  for (const [type, listener] of listeners) document.removeEventListener(type, listener)
+  for (const [target, type, listener] of listeners) target.removeEventListener(type, listener)
   listeners = []
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -139,7 +148,7 @@ describe('signing in', () => {
 
   it('says when a token is refused, or the server cannot be reached', async () => {
     await open('')
-    for (const [failure, said] of [[401, 'That code or token was not accepted.'], ['offline', 'Failed to fetch']] as const) {
+    for (const [failure, said] of [[401, 'That code or token was not accepted.'], ['offline', 'Cannot reach the server. Check your connection.']] as const) {
       server.fail['v1/web/session'] = failure
       server.fail['v1/board/session'] = failure
       type('code', 'wrong')
@@ -184,7 +193,7 @@ describe('the board', () => {
   it('puts each ticket in its column and counts them', () => {
     expect(all('.column h2').map((h) => h.textContent)).toEqual(['Needs a person1', 'Working1', 'In review1', 'Merged1'])
     expect(all('.tile').map((t) => t.querySelector('b')!.textContent)).toEqual(['1', '1', '1', '1'])
-    expect($('subtitle').textContent).toBe('4 tickets in the last 30 days · 2 people working now')
+    expect($('subtitle').textContent).toBe('4 tickets in the last 30 days · 1 person working now, 1 waiting')
     expect(card('ENG-1').textContent).toContain('claude · working')
     expect(card('ENG-1').textContent).toContain('2k yours')
     expect(card('ENG-2').textContent).toContain('codex · waiting')
@@ -386,6 +395,7 @@ describe('the console, signed in with a code', () => {
     expect($('lessons').textContent).toContain('<img src=x onerror=alert(1)>')
     expect(all('#lessons img')).toEqual([])
     await click(button('#lessons', 'Remove'))
+    pause()
     await click(button('#lessons', 'Remove: sure?'))
     expect(sent.filter((x) => x.path === 'v1/learnings/decide').at(-1)!.body).toEqual({ id: 'b', action: 'reject' })
   })
@@ -400,6 +410,10 @@ describe('the console, signed in with a code', () => {
     await click(button('#members', 'Make admin'))
     await click(button('#members', 'Remove'))
     expect(sent.some((x) => x.path === 'v1/members/revoke')).toBe(false)
+    // The second half of a double-click is not a yes.
+    await click(button('#members', 'Remove: sure?'))
+    expect(sent.some((x) => x.path === 'v1/members/revoke')).toBe(false)
+    pause()
     await click(button('#members', 'Remove: sure?'))
     expect(sent.find((x) => x.path === 'v1/members/revoke')!.body).toEqual({ id: '1' })
     await click($('out'))
@@ -589,7 +603,9 @@ describe('the Settings tab', () => {
     expect($('save-limits').textContent).toBe('Save and delete older activity')
     await fire('limits', 'submit')
     expect($('save-limits').textContent).toBe('Delete older activity: sure?')
+    await fire('limits', 'submit')
     expect(posted()).toEqual([])
+    pause()
     await fire('limits', 'submit')
     expect(posted()).toEqual([['v1/settings/limits', { lessonsPerMinute: null, historyDays: 90 }]])
     expect($('limits-saved').textContent).toBe('Saved.')
@@ -670,6 +686,7 @@ describe('the Settings tab', () => {
     close.click()
     await settle()
     expect(close.textContent).toBe('Stop this team: sure?')
+    pause()
     close.click()
     await settle()
     expect(reopen.textContent).toBe('Reopen')
@@ -686,6 +703,7 @@ describe('the Settings tab', () => {
     await fire('server-settings', 'submit')
     expect(posted().filter(([p]) => p === 'v1/server/settings')).toEqual([])
     expect(document.getElementById('save-server')!.textContent).toBe('Delete older activity: sure?')
+    pause()
     await fire('server-settings', 'submit')
     ;(document.getElementById('team-name') as HTMLInputElement).value = 'Mobile'
     ;(document.getElementById('team-slug') as HTMLInputElement).value = 'mobile'
@@ -771,13 +789,13 @@ describe('the Settings tab', () => {
     for (let i = 0; i < 3; i++) await settle()
     press('#help-chips button')
     await settle()
-    expect(posted().at(-1)![1]).toMatchObject({ capabilities: [] })
+    expect(posted().at(-1)![1]).toMatchObject({ capabilities: ['aws', 'product-spec'] })
     for (let i = 0; i < 3; i++) await settle()
     $<HTMLInputElement>('help-some').checked = true
     $('help-some').dispatchEvent(new Event('change'))
     expect($('help-askers').hidden).toBe(false)
     await settle()
-    expect($('help-saved').textContent).toBe('Pick at least one person.')
+    expect($('help-saved').textContent).toBe('Not saved yet: everyone can still ask. Pick at least one person.')
     all('#help-askers input')[1].click()
     await settle()
     expect(posted().at(-1)![1]).toMatchObject({ askers: ['b'] })
@@ -807,5 +825,530 @@ describe('the Settings tab', () => {
   it('names the token savers the app has', async () => {
     const { SAVERS } = await import('../savers')
     for (const saver of SAVERS) expect(web('board.js')).toContain(`${saver.id}: '${saver.title}'`)
+  })
+})
+
+describe('what a review of the pages found', () => {
+  const HELP = { asked: [], toHelp: [], reported: [], apps: [], settings: { capabilities: ['figma'], askers: null, reads: false, prompts: false }, teammates: [{ id: 'a', name: 'Noa' }, { id: 'b', name: 'Omer' }, { id: 'c', name: 'Gil' }] }
+  const LESSONS = [
+    { id: 'a', repo: 'github.com/acme/app', text: 'Run the seed first', author: 'Dana', status: 'suggested', createdAt: now },
+    { id: 'b', repo: 'github.com/acme/app', text: 'Second', author: 'Dana', status: 'suggested', createdAt: now },
+    { id: 'r', repo: 'github.com/acme/app', text: 'Turned down', author: 'Dana', status: 'rejected', createdAt: now }
+  ]
+  const day = (n: number, hour = 12): string => {
+    const d = new Date()
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, hour).toISOString()
+  }
+  const request = (over: Record<string, unknown>) => ({ id: 'q1', repo: 'github.com/acme/shop', tags: ['figma'], need: 'x', hash: 'h', state: 'open', nobody: false, expiresAt: day(3), offers: [], ...over })
+  const nav = (view: string): HTMLButtonElement => document.querySelector<HTMLButtonElement>(`[data-view="${view}"]`)!
+  const button = (within: string, label: string): HTMLButtonElement => all(`${within} button`).find((b) => b.textContent === label) as HTMLButtonElement
+  const long = async (): Promise<void> => {
+    for (let i = 0; i < 6; i++) await settle()
+  }
+  const go = async (view: string): Promise<void> => {
+    nav(view).click()
+    await long()
+  }
+  const submit = (id = 'signin'): boolean => $(id).dispatchEvent(new Event('submit', { cancelable: true }))
+  const slash = (): KeyboardEvent => {
+    const e = new KeyboardEvent('keydown', { key: '/', cancelable: true, bubbles: true })
+    document.activeElement!.dispatchEvent(e)
+    return e
+  }
+  const signIn = async (who: Record<string, unknown> = {}, more: Record<string, unknown> = {}, hash = ''): Promise<void> => {
+    server.more = {
+      'v1/web/session': { token: 'at_1', refreshToken: 'rt_1', kind: 'selfhosted' },
+      'v1/whoami': { role: 'admin', owner: true, name: 'Dana', features: ['help'], reviewBy: 'admin', ...who },
+      'v1/learnings': LESSONS,
+      'v1/learnings/decide': { ok: true },
+      'v1/members': [{ id: '1', name: 'Dana', role: 'member', revoked: false }],
+      'v1/members/invite': { token: 'inv_new', expiresAt: now },
+      'v1/help': structuredClone(HELP),
+      'v1/session': { ok: true },
+      ...more
+    }
+    await open(hash)
+    type('code', 'inv_abc')
+    submit()
+    await long()
+  }
+  /** Holds every request until let go, one at a time. */
+  const hold = (match: RegExp): { waiting: (() => void)[] } => {
+    const was = globalThis.fetch
+    const held = { waiting: [] as (() => void)[] }
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (match.test(path)) await new Promise<void>((r) => held.waiting.push(r))
+      return was(path, init)
+    })
+    return held
+  }
+
+  it('spends a one-time code once, however often Sign in is pressed', async () => {
+    await signIn()
+    press('#out')
+    const held = hold(/v1\/web\/session/)
+    const before = sent.length
+    type('code', 'inv_abc')
+    submit()
+    submit()
+    await settle()
+    expect(button('#signin', 'Signing in…')).toBeDefined()
+    held.waiting.forEach((go) => go())
+    await long()
+    expect(sent.slice(before).filter((c) => c.path === 'v1/web/session')).toHaveLength(1)
+    expect($('app').hidden).toBe(false)
+    expect(document.activeElement).toBe($('title'))
+  })
+
+  it('leaves "/" to whoever is typing, and to views with no search', async () => {
+    await signIn()
+    await go('lessons')
+    document.querySelector('textarea')!.focus()
+    expect(slash().defaultPrevented).toBe(false)
+    ;(document.activeElement as HTMLElement).blur()
+    expect(slash().defaultPrevented).toBe(true)
+    ;(document.activeElement as HTMLElement).blur()
+    await go('help')
+    expect(slash().defaultPrevented).toBe(false)
+  })
+
+  it('leaves a lesson being edited alone when the board changes', async () => {
+    await signIn()
+    await go('lessons')
+    const text = document.querySelector('textarea')!
+    text.focus()
+    server.board = { ...structuredClone(BOARD), days: 31 }
+    await tick()
+    expect(document.querySelector('textarea')).toBe(text)
+    expect(document.activeElement).toBe(text)
+  })
+
+  it('keeps the keyboard and the caret in one lesson while another is approved', async () => {
+    await signIn()
+    await go('lessons')
+    const held = hold(/decide/)
+    button('[data-id="a"]', 'Approve').click()
+    const text = document.querySelector<HTMLTextAreaElement>('[data-id="b"] textarea')!
+    text.focus()
+    text.setSelectionRange(2, 3)
+    server.more['v1/learnings'] = LESSONS.slice(1)
+    held.waiting[0]()
+    await long()
+    const after = document.querySelector<HTMLTextAreaElement>('[data-id="b"] textarea')!
+    expect(after).not.toBe(text)
+    expect(document.activeElement).toBe(after)
+    expect([after.selectionStart, after.selectionEnd]).toEqual([2, 3])
+  })
+
+  it('goes to the next lesson after one is approved, and never to another button', async () => {
+    await signIn()
+    await go('lessons')
+    const approve = button('[data-id="a"]', 'Approve')
+    approve.focus()
+    approve.click()
+    server.more['v1/learnings'] = LESSONS.slice(1)
+    await long()
+    expect((document.activeElement as HTMLElement).dataset.id).toBe('b')
+  })
+
+  it('does not add a skill the server would refuse, and says so beside the form', async () => {
+    await signIn()
+    await go('account')
+    type('help-add', 'Figma Plugins!, aws')
+    press('#help-add-button')
+    await long()
+    expect(sent.at(-1)!.path).toBe('v1/help')
+    expect(sent.filter((c) => c.path === 'v1/help/settings').map((c) => c.body!.capabilities)).toEqual([['figma', 'aws']])
+    expect($<HTMLInputElement>('help-add').value).toBe('figma-plugins!')
+    expect($('help-saved').textContent).toContain('Not added: figma-plugins!')
+  })
+
+  it('goes back to what is saved when a change is refused', async () => {
+    await signIn()
+    await go('account')
+    server.fail['v1/help/settings'] = 400
+    $<HTMLInputElement>('help-reads').click()
+    await long()
+    expect($<HTMLInputElement>('help-reads').checked).toBe(false)
+    expect($('help-saved').textContent).toBe('Not saved: no')
+    expect($('live').textContent).toBe('Live')
+  })
+
+  it('saves every one of several quick ticks', async () => {
+    await signIn()
+    await go('account')
+    const held = hold(/help\/settings/)
+    $<HTMLInputElement>('help-some').click()
+    const boxes = all('#help-askers input')
+    boxes[0].click()
+    boxes[1].click()
+    await settle()
+    // The first save answers while more are being ticked.
+    held.waiting.shift()!()
+    await long()
+    all('#help-askers input')[2].click()
+    await settle()
+    for (let i = 0; i < 4; i++) {
+      held.waiting.splice(0).forEach((go) => go())
+      await long()
+    }
+    expect(sent.filter((c) => c.path === 'v1/help/settings').at(-1)!.body!.askers).toEqual(['a', 'b', 'c'])
+    expect(all('#help-askers input')).toEqual(boxes)
+    expect($('help-saved').textContent).toBe('Saved')
+  })
+
+  it('says why an action was refused in its own row, still after a refresh, with the board live', async () => {
+    await signIn()
+    await go('lessons')
+    server.fail['v1/learnings/decide'] = 409
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    await tick()
+    expect(document.querySelector('[data-id="b"] [role="alert"]')!.textContent).toBe('no')
+    expect($('live').textContent).toBe('Live')
+    await go('board')
+    expect(all('.said')).toEqual([])
+  })
+
+  it('brings a new code into view, with the keyboard on it', async () => {
+    await signIn()
+    await go('people')
+    button('#members', 'New code').click()
+    await long()
+    expect(document.activeElement).toBe($('code-box'))
+  })
+
+  it('invites one person however often the button is pressed', async () => {
+    await signIn()
+    await go('people')
+    const held = hold(/v1\/members$/)
+    type('invitee', 'Gil')
+    submit('invite')
+    submit('invite')
+    await settle()
+    expect(held.waiting).toHaveLength(1)
+  })
+
+  it('says Copied only when something was copied', async () => {
+    await signIn()
+    new Function(web('connect.js'))()
+    await go('connect')
+    const copy = document.querySelector<HTMLButtonElement>('[data-copy="cli"]')!
+    copy.click()
+    await settle()
+    expect(copy.textContent).toMatch(/^Press /)
+    expect(getSelection()!.toString()).toContain('claude mcp add')
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { platform: 'MacIntel', clipboard: { writeText } })
+    copy.click()
+    await settle()
+    expect(copy.textContent).toBe('Copied')
+    expect(writeText).toHaveBeenCalledWith($('cli').textContent)
+  })
+
+  it('offers somebody who only reads just the way out of a request', async () => {
+    const toHelp = [request({ id: 'o', from: 'Noa' }), request({ id: 'c', from: 'Noa', state: 'chosen' }), request({ id: 'd', from: 'Noa', state: 'drafted', report: 'done', reportHash: 'x' })]
+    const asked = [request({ id: 'w', state: 'waiting' }), request({ id: 'p', offers: [{ member_id: 'a', name: 'Noa', state: 'offered' }] })]
+    await signIn({ role: 'member', readOnly: true }, { 'v1/help': { ...HELP, toHelp, asked } })
+    await go('help')
+    expect(new Set(all('#help-mine button').map((b) => b.textContent))).toEqual(new Set(['Not for me', 'Decline', 'Discard report', 'Cancel request']))
+    expect(nav('help').dataset.count).toBe('0')
+    expect($('help-mine').textContent).not.toContain('Approving')
+    expect(all('#help-mine h2').map((h) => h.firstChild!.textContent)).toEqual(['In progress'])
+  })
+
+  it('sets the direction of what people wrote from the text itself', async () => {
+    await signIn({}, { 'v1/help': { ...HELP, toHelp: [request({ from: 'Noa', need: 'בקשה' })] } })
+    await go('lessons')
+    expect(document.querySelector('#lessons textarea')!.getAttribute('dir')).toBe('auto')
+    await go('help')
+    expect(document.querySelector('#help-mine pre')!.getAttribute('dir')).toBe('auto')
+    expect(document.querySelector('#help-mine bdi')!.textContent).toBe('Noa')
+  })
+
+  const SERVER = { teams: [{ slug: 'mobile', name: 'Mobile', closed: false, path: 't/mobile' }], defaults: {}, maximums: {}, most: {} }
+
+  it('names the team it is on after switching to another failed', async () => {
+    await signIn({}, { 'v1/server': SERVER })
+    server.fail['/v1/server/teams/enter'] = 500
+    $<HTMLSelectElement>('team-switch').value = 'mobile'
+    $('team-switch').dispatchEvent(new Event('change'))
+    await long()
+    expect($<HTMLSelectElement>('team-switch').value).toBe('')
+    expect(all('.said').map((e) => e.textContent)).toEqual(['no'])
+  })
+
+  it('redraws all teams only on a change, and keeps the keyboard there', async () => {
+    const team = (days: number) => ({ slug: 'mobile', name: 'Mobile', days, tickets: [ticket({ ticket: 'MOB-1', column: 'waiting' })] })
+    await signIn({}, { 'v1/server': SERVER, 'v1/server/overview': { teams: [team(1)] } })
+    await go('teams')
+    const tile = document.querySelector<HTMLElement>('#team-cards button')!
+    tile.focus()
+    await tick()
+    await long()
+    expect(document.querySelector('#team-cards button')).toBe(tile)
+    server.more['v1/server/overview'] = { teams: [team(2)] }
+    await tick()
+    await long()
+    expect(document.querySelector('#team-cards button')).not.toBe(tile)
+    expect((document.activeElement as HTMLElement).dataset.id).toBe('team:mobile')
+  })
+
+  it('says a damaged code is not complete', async () => {
+    await open('')
+    for (const code of ['adk1_%%%', `adk1_${btoa('{}')}`]) {
+      type('code', code)
+      submit()
+      await long()
+      expect($('signin-error').textContent).toBe('That code is not complete. Copy all of it and try again.')
+    }
+    expect(document.activeElement).toBe($('code'))
+  })
+
+  it('takes a link opened in a tab that is already here, and never leaves its code in the address', async () => {
+    await open('')
+    history.replaceState(null, '', '/board#code=adl_two')
+    window.dispatchEvent(new Event('hashchange'))
+    await long()
+    expect(asked[0]).toBe('v1/board/session Bearer adl_two')
+    expect([location.hash, $('app').hidden]).toEqual(['', false])
+    await signIn()
+    history.replaceState(null, '', '/board#code=adl_three')
+    window.dispatchEvent(new Event('hashchange'))
+    await long()
+    expect(asked.some((a) => a.includes('adl_three'))).toBe(false)
+    expect(location.hash).toBe('')
+  })
+
+  it('clears the person too with Clear filters', async () => {
+    await open()
+    press('#people-filter button')
+    type('search', 'nothing like it')
+    press('#empty button')
+    expect(cards()).toHaveLength(4)
+  })
+
+  it('leaves nothing of one person for the next to sign in', async () => {
+    await signIn()
+    await go('lessons')
+    await go('people')
+    await go('board')
+    type('search', 'ENG-1')
+    press('#mine')
+    press('[data-layout="list"]')
+    press('#out')
+    for (const id of ['lessons', 'members', 'list', 'columns', 'repos', 'totals', 'team', 'who']) expect($(id).textContent, id).toBe('')
+    type('code', 'inv_abc')
+    submit()
+    await long()
+    expect(cards()).toHaveLength(4)
+    expect($<HTMLInputElement>('search').value).toBe('')
+  })
+
+  it('does not come back after Sign out when an answer was still on its way', async () => {
+    await signIn()
+    const held = hold(/v1\/board/)
+    timers.at(-1)!()
+    await settle()
+    press('#out')
+    held.waiting[0]()
+    await long()
+    expect($('app').hidden).toBe(true)
+    expect($('signin-error').hidden).toBe(true)
+  })
+
+  it('keeps "ago" true on a board where nothing changes, and moves in only new cards', async () => {
+    await open()
+    expect(card('ENG-1').querySelector('time')!.textContent).toBe('just now')
+    pause(5 * 60_000)
+    await tick()
+    expect(card('ENG-1').querySelector('time')!.textContent).toBe('5m ago')
+    server.board = { ...structuredClone(BOARD), tickets: [...BOARD.tickets, ticket({ ticket: 'ENG-9' })] }
+    await tick()
+    expect(all('.card.fresh').map((c) => c.dataset.ticket)).toEqual(['ENG-9'])
+  })
+
+  it('makes each view a step for the Back button, with its own title, opened at the top', async () => {
+    await signIn()
+    const steps = history.length
+    document.querySelector('.content')!.scrollTop = 300
+    await go('help')
+    expect([location.hash, history.length, document.querySelector('.content')!.scrollTop]).toEqual(['#help', steps + 1, 0])
+    expect(document.title).toBe('Help · AgentDeck team console')
+    expect(nav('help').getAttribute('aria-current')).toBe('page')
+    history.replaceState(null, '', '/board')
+    window.dispatchEvent(new Event('hashchange'))
+    await long()
+    expect($('view-board').hidden).toBe(false)
+    expect(document.title).toBe('Board · AgentDeck team console')
+  })
+
+  it('shows an agent that waits beside one that works, on the card and in the ticket', async () => {
+    server.board = { ...structuredClone(BOARD), tickets: [ticket({ holder: { user: 'Dana', mine: true }, sessions: [{ user: 'Dana', agent: 'claude', status: 'running' }, { user: 'Noa', agent: 'codex', status: 'waiting', reason: 'question' }] })] }
+    await open()
+    expect(card('ENG-1').textContent).toContain('needs a person')
+    expect($('tiles').textContent).toContain('and 1 more in other columns')
+    card('ENG-1').click()
+    await settle()
+    expect($('sheet-facts').textContent).toContain('codex · waiting for an answer')
+  })
+
+  it('finds a person’s pull requests after their session ended', async () => {
+    server.board = { ...structuredClone(BOARD), tickets: [ticket({ column: 'review', people: ['Noa'], pr: { number: 7, state: 'open', checks: 'pass' } }), ticket({ ticket: 'ENG-2', people: ['Gil'] })] }
+    await open()
+    press('#people-filter [aria-label="Noa"]')
+    expect(cards()).toEqual(['ENG-1'])
+    expect(card('ENG-1').textContent).toContain('Noa')
+  })
+
+  it('names people in a menu once there are too many for initials', async () => {
+    server.board = { ...structuredClone(BOARD), tickets: Array.from({ length: 9 }, (_, i) => ticket({ ticket: `ENG-${i}`, sessions: [{ user: `Extra Person ${i}`, agent: 'claude', status: 'running' }] })) }
+    await open()
+    const menu = $<HTMLSelectElement>('people-menu')
+    expect([menu.hidden, menu.options.length, all('#people-filter button').length]).toEqual([false, 10, 0])
+    menu.value = 'Extra Person 3'
+    menu.dispatchEvent(new Event('change'))
+    expect(cards()).toEqual(['ENG-3'])
+  })
+
+  it('says where each of your requests stands', async () => {
+    const o = (name: string, state: string) => ({ member_id: name, name, state })
+    const asked = [
+      request({ id: '1', state: 'closed', offers: [o('Noa', 'sent')] }),
+      request({ id: '2', offers: [o('Noa', 'chosen')] }),
+      request({ id: '3', offers: [o('Noa', 'approved'), o('Omer', 'chosen')] }),
+      request({ id: '4', nobody: true, offers: [o('Noa', 'declined')] }),
+      request({ id: '5', state: 'closed' })
+    ]
+    await signIn({}, { 'v1/help': { ...HELP, asked } })
+    await go('help')
+    const status = (id: string): string => document.querySelector(`#help-mine [data-id="${id}"] summary .chip`)!.textContent!
+    expect(['1', '2', '3', '4', '5'].map(status)).toEqual(['Answered', 'Waiting for their approval', 'Working', 'Nobody can help', 'Cancelled'])
+    expect(document.querySelector('#help-mine section')!.textContent).toMatch(/^Needs you1.*Nobody can help/)
+    expect(nav('help').dataset.count).toBe('1')
+  })
+
+  it('counts days to an end by the calendar', async () => {
+    const at = (id: string, expiresAt: string) => request({ id, from: 'Noa', expiresAt })
+    // Noon, whenever the test runs.
+    later = Date.parse(day(0)) - Date.now()
+    await signIn({}, { 'v1/help': { ...HELP, toHelp: [at('1', day(1, 1)), at('2', day(0, 23)), at('3', day(4, 1))] } })
+    await go('help')
+    expect(all('.ticket-head time').map((t) => t.textContent)).toEqual(['Expires tomorrow', 'Expires today', 'Expires in 4 days'])
+  })
+
+  it('reads on to the newest events of a long history', async () => {
+    await open()
+    const page = (user: string, next: number) => ({ events: [{ type: 'ticket.claimed', user, at: now }], next })
+    const was = globalThis.fetch
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (!path.startsWith('v1/events')) return was(path, init)
+      const after = Number(/after=(\d+)/.exec(path)?.[1] ?? 0)
+      return { ok: true, status: 200, json: async () => (after === 0 ? page('Oldest', 1000) : after === 1000 ? page('Newest', 1500) : { events: [], next: after }) }
+    })
+    card('ENG-1').click()
+    await long()
+    expect(all('#events strong').map((e) => e.textContent)).toEqual(['Newest', 'Oldest'])
+  })
+
+  it('can approve a rejected lesson after all', async () => {
+    await signIn()
+    await go('lessons')
+    press('[data-kind="rejected"]')
+    button('#lessons', 'Approve after all').click()
+    await long()
+    expect(sent.find((c) => c.path === 'v1/learnings/decide')!.body).toEqual({ id: 'r', action: 'approve' })
+  })
+
+  it('stops waiting for a second press after a while', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await signIn()
+    await go('people')
+    const remove = button('#members', 'Remove')
+    remove.click()
+    await settle()
+    expect(remove.textContent).toBe('Remove: sure?')
+    vi.advanceTimersByTime(8000)
+    expect(remove.textContent).toBe('Remove')
+    vi.useRealTimers()
+  })
+
+  it('sends the owner to the first team’s page for a passkey', async () => {
+    vi.stubGlobal('passkeys', { here: () => true })
+    sessionStorage.setItem('mobile:board', 'at_1')
+    sessionStorage.setItem('mobile:refresh', 'rt_1')
+    server.more = { 'v1/whoami': { role: 'admin', owner: true, features: ['help'] }, 'v1/learnings': [], 'v1/help': HELP, 'v1/web/passkeys': [] }
+    history.replaceState(null, '', '/t/mobile/board#account')
+    new Function(web('board.js'))()
+    await long()
+    expect($('add-passkey').hidden).toBe(true)
+    expect($('passkeys-note').textContent).toContain('first team’s page')
+  })
+
+  const HASH = 'ab12cd34'.repeat(8)
+
+  it('keeps the app’s question when allowing it failed, and says when it is allowed', async () => {
+    await signIn({}, {}, `#approve=${HASH}&name=Laptop`)
+    server.fail['v1/help/app'] = 500
+    press('#app-yes')
+    await long()
+    expect($('app-ask').hidden).toBe(false)
+    expect(all('.said').map((e) => e.textContent)).toEqual(['no'])
+    delete server.fail['v1/help/app']
+    press('#app-yes')
+    await long()
+    expect([$('app-ask').hidden, $('app-done').textContent]).toEqual([true, 'Allowed. Go back to AgentDeck.'])
+  })
+
+  it('does not ask somebody who only reads about the app', async () => {
+    await signIn({ readOnly: true }, {}, `#approve=${HASH}&name=Laptop`)
+    expect($('app-ask').hidden).toBe(true)
+    expect(all('.said')[0].textContent).toContain('can only read')
+  })
+
+  it('names a limit as the page does when the server refuses it', async () => {
+    const LIMITS = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: {}, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
+    await signIn({}, { 'v1/repos': { rules: [] }, 'v1/savers': { savers: [] }, 'v1/settings/limits': LIMITS })
+    await go('settings')
+    const was = globalThis.fetch
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => (init.method === 'POST' ? { ok: false, status: 400, json: async () => ({ error: 'the standard historyDays cannot be above the maximum' }) } : was(path, init)))
+    submit('limits')
+    await long()
+    expect($('settings-error').textContent).toBe('the standard “Days of activity history” cannot be above the maximum')
+    expect($('settings-error').previousElementSibling!.contains($('save-limits'))).toBe(true)
+  })
+
+  it('shows who only reads and whose code ran out', async () => {
+    await signIn({}, { 'v1/members': [{ id: '1', name: 'Rita', role: 'member', revoked: false, readOnly: true }, { id: '2', name: 'Pat', role: 'member', revoked: false, neverJoined: true, inviteExpires: day(-2) }] })
+    await go('people')
+    expect(all('.member small').map((e) => e.textContent)).toEqual(['member · read-only', 'invited, not joined yet · code ran out'])
+  })
+
+  it('has a real button in each row of the list, and filters by repository from a menu', async () => {
+    await open()
+    press('[data-layout="list"]')
+    const row = document.querySelector<HTMLButtonElement>('#list button[data-ticket="ENG-3"]')!
+    row.click()
+    await settle()
+    expect($('sheet-title').textContent).toBe('ENG-3')
+    const menu = $<HTMLSelectElement>('repo-menu')
+    menu.value = 'github.com/acme/site'
+    menu.dispatchEvent(new Event('change'))
+    expect(all('#list tbody tr')).toHaveLength(1)
+  })
+
+  it('shows the board before anything else has answered', async () => {
+    const held = hold(/learnings|help|server/)
+    await signIn()
+    expect(held.waiting.length).toBeGreaterThan(0)
+    expect(cards()).toHaveLength(4)
+  })
+
+  it('tells people that a code works once, names each Copy button, and sets the theme before the page is drawn', () => {
+    for (const page of ['board.html', 'connect.html']) {
+      expect(web(page)).toContain('A code works once')
+      expect(web(page).split('</head>')[0]).toContain('<script src="theme.js">')
+      expect(web(page).match(/data-copy="[\w-]+"(?! aria-label="Copy the )/g)).toBeNull()
+    }
   })
 })
