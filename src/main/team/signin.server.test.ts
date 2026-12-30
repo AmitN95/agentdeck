@@ -235,6 +235,20 @@ it('reads the rest of a request that is too large, so that the answer reaches it
   expect(sent).toBe(12)
 })
 
+it('also reads it when the request says how long it is', async () => {
+  const t = newTeam()
+  let sent = 0
+  const send = (length: number) =>
+    t.server.handle(
+      { method: 'POST', url: '/v1/learnings', headers: { host: 'team.test', authorization: `Bearer ${OWNER}`, 'content-length': String(length) }, async *[Symbol.asyncIterator]() { for (; sent < 12; sent++) yield Buffer.alloc(1_000_000) } },
+      { address: '192.0.2.1' }
+    )
+  expect([(await send(12_000_000)).status, sent]).toEqual([413, 12])
+  // More than is worth reading to throw away.
+  sent = 0
+  expect([(await send(60_000_000)).status, sent]).toEqual([413, 0])
+})
+
 it('ends a board link’s sign-in when it signs out', async () => {
   const t = newTeam()
   const lee = await t.member('Lee')

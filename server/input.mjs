@@ -38,7 +38,8 @@ const DRAIN = 16_000_000
 
 /** A request's body, or null when it is longer than `max`. Leaving the loop early would close the connection before the answer. */
 export async function readBody(req, max) {
-  if (Number(req.headers?.['content-length']) > max) return null
+  // Too long even to throw away: nobody waits for that.
+  if (Number(req.headers?.['content-length']) > max + DRAIN) return null
   let size = 0
   let chunks = []
   for await (const c of req) {
