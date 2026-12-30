@@ -4,7 +4,6 @@ import { readdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { AGENTS, MODEL_NAME, type AgentId, type Session } from '../shared/types'
-import { copyWhole, removeWhole } from './copy-whole'
 import { BRANCH_NAME, baseRef, currentBranch, git, gitInput, removeWorktree } from './git'
 import { readSaved, unusedPath, writeOwnFile, writeWhole } from './safe-write'
 
@@ -306,16 +305,16 @@ export async function setAside(home: string, worktree: string): Promise<string |
     links.push({ dir, folder, back: names(back, join(dir, '.git')), trees })
   }
   mkdirSync(join(home, ASIDE), { recursive: true, mode: 0o700 })
-  const to = unusedPath(join(home, ASIDE, basename(worktree)))
-  // On another disk it is copied instead; the original goes last, once the copy is whole and works.
-  const copied = await renamed(worktree, to).then(
-    () => false,
-    async (e: NodeJS.ErrnoException) => {
-      if (e.code !== 'EXDEV') throw e
-      await copyWhole(from, to)
-      return true
-    }
-  )
+  let to = unusedPath(join(home, ASIDE, basename(worktree)))
+  // Always a rename, never a copy and delete, so nothing can be lost on the way. Where the worktrees are on another disk
+  // than AgentDeck's own folder, it goes beside them instead.
+  await renamed(worktree, to).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== 'EXDEV') throw e
+    const beside = join(dirname(from), `.${ASIDE}`)
+    mkdirSync(beside, { recursive: true, mode: 0o700 })
+    to = unusedPath(join(beside, basename(from)))
+    await renamed(from, to)
+  })
   const moved = (path: string) => (inside(path) ? join(real(to), path.slice(from.length)) : path)
   for (const l of links) {
     const [dir, folder] = [moved(l.dir), moved(l.folder)]
@@ -333,7 +332,6 @@ export async function setAside(home: string, worktree: string): Promise<string |
     const head = (await git(to, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '')).trim()
     if (head) await git(to, ['update-ref', '--no-deref', 'HEAD', head])
   }
-  if (copied) removeWhole(from)
   return to
 }
 

@@ -1,18 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Dirent } from 'node:fs'
-import { copyFile, readdir, rename } from 'node:fs/promises'
-import { createServer } from 'node:net'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync, type Dirent } from 'node:fs'
+import { readdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { copyWhole } from './copy-whole'
 import { removeWorktree } from './git'
 import { archiveDetail, archived, atRisk, branchLeft, contents, keepWork, restoreArchived, setAside, takeAway } from './recovery'
 
 // As they are, until a test makes one behave as on another disk or on Windows.
 vi.mock('node:fs/promises', async (original) => {
   const real = await original<typeof import('node:fs/promises')>()
-  return { ...real, rename: vi.fn(real.rename), readdir: vi.fn(real.readdir), copyFile: vi.fn(real.copyFile) }
+  return { ...real, rename: vi.fn(real.rename), readdir: vi.fn(real.readdir) }
 })
 const failing = (code: string) => Promise.reject(Object.assign(new Error(code), { code }))
 
@@ -302,63 +300,19 @@ it('removing a worktree leaves the record of another whose disk is away', async 
 })
 
 describe('a folder that cannot simply be renamed', () => {
-  it.runIf(posix)('is copied from another disk, checked, and only then removed', async () => {
-    const { home, repo, worktree, aside, session } = setup()
+  it('stays on its own disk, beside the worktrees, when AgentDeck’s folder is on another', async () => {
+    const { home, repo, worktree, session } = setup()
     const inner = project(join(worktree, 'lib'))
     commit(inner, 'only here')
-    mkdirSync(join(worktree, 'shut'))
-    writeFileSync(join(worktree, 'shut', 'run.sh'), 'x\n', { mode: 0o755 })
-    writeFileSync(join(worktree, 'big'), Buffer.alloc(3 << 20, 7))
-    const elsewhere = join(temp(), 'keep.txt')
-    writeFileSync(elsewhere, 'keep\n')
-    for (const [name, to] of [['out', elsewhere], ['nowhere', 'not/there'], ['folder', 'shut']]) symlinkSync(to, join(worktree, name))
-    chmodSync(join(worktree, 'shut'), 0o555)
-    // It holds nothing, and cannot be copied. Made from inside: the whole path is too long for one.
-    const server = createServer()
-    const cwd = process.cwd()
-    try {
-      process.chdir(worktree)
-      await new Promise<void>((r) => server.listen('s', r))
-    } finally {
-      process.chdir(cwd)
-    }
+    writeFileSync(join(worktree, 'mine.txt'), 'not committed')
     vi.mocked(rename).mockImplementationOnce(() => failing('EXDEV'))
     await takeAway(home, session, true)
-    server.close()
+    const beside = join(realpathSync(dirname(worktree)), '.set-aside', basename(worktree))
     expect(existsSync(worktree)).toBe(false)
-    expect(readFileSync(elsewhere, 'utf8')).toBe('keep\n')
-    expect(['out', 'nowhere', 'folder'].map((f) => readlinkSync(join(aside, f)))).toEqual([elsewhere, 'not/there', 'shut'])
-    expect(readFileSync(join(aside, 'big')).equals(Buffer.alloc(3 << 20, 7))).toBe(true)
-    expect([statSync(join(aside, 'shut')).mode & 0o777, statSync(join(aside, 'shut', 'run.sh')).mode & 0o777]).toEqual([0o555, 0o755])
-    expect(lstatSync(join(aside, 's'), { throwIfNoEntry: false })).toBeUndefined()
+    expect(readFileSync(join(beside, 'mine.txt'), 'utf8')).toBe('not committed')
     sh(repo, 'worktree', 'prune', '--expire=now')
-    expect(sh(aside, 'log', '-1', '--format=%s').trim()).toBe('start')
-    expect(sh(join(aside, 'lib'), 'log', '-1', '--format=%s').trim()).toBe('only here')
-    chmodSync(join(aside, 'shut'), 0o755)
-  })
-
-  it('stays where it is when the copy is not the same', async () => {
-    const { home, worktree, aside, session } = setup()
-    project(join(worktree, 'lib'))
-    writeFileSync(join(worktree, 'new.txt'), 'words\n')
-    const wrong: ((to: string) => void)[] = [(to) => writeFileSync(to, 'sword\n'), (to) => writeFileSync(to, 'wo'), (to) => mkdirSync(to), () => {}]
-    for (const write of wrong) {
-      vi.mocked(rename).mockImplementationOnce(() => failing('EXDEV'))
-      const { copyFile: real } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
-      vi.mocked(copyFile).mockImplementation(async (from, to, mode) => (String(from).endsWith('new.txt') ? write(String(to)) : real(from, to, mode)))
-      await expect(takeAway(home, session, true)).rejects.toThrow('left where it is')
-      vi.mocked(copyFile).mockImplementation(real)
-      expect(readFileSync(join(worktree, 'new.txt'), 'utf8')).toBe('words\n')
-      expect(sh(worktree, 'symbolic-ref', '--short', 'HEAD').trim()).toBe(session.branch)
-      expect(existsSync(aside)).toBe(false)
-    }
-  })
-
-  it('is not copied over something', async () => {
-    const [from, to] = [temp(), temp()]
-    writeFileSync(join(from, 'a'), 'a')
-    await expect(copyWhole(from, join(to, 'there', 'not'))).rejects.toThrow('left where it is')
-    expect(readdirSync(from)).toEqual(['a'])
+    expect(sh(beside, 'log', '-1', '--format=%s').trim()).toBe('start')
+    expect(sh(join(beside, 'lib'), 'log', '-1', '--format=%s').trim()).toBe('only here')
   })
 
   it('is tried again while Windows holds a file in it open, and not for ever', async () => {

@@ -99,7 +99,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
   failed when that repository had no commits. The whole folder is now moved to `~/.agentdeck/set-aside`, and the question says so. The
   same goes for one with files that cannot be read or that git refuses to take (line endings under `core.safecrlf`, a missing LFS filter),
   or changes git put away during a rebase or merge. Submodules with a sparse checkout, and worktrees elsewhere of a repository in it, go on working.
-- **Archiving** works when the worktrees are on another disk than `~/.agentdeck` (the folder is copied, checked and only then removed),
+- **Archiving** works when the worktrees are on another disk than `~/.agentdeck` (a folder that has to be kept whole then stays beside them, in `.set-aside`),
   tries again while Windows holds a file open, and no longer fails on a folder with very many folders in it.
 - **Archiving** says when the branch could not be deleted, as during a rebase.
 - **The archive copy** left out new files when the repository has `status.showUntrackedFiles=no`, ignored files added with `git add -f`,
