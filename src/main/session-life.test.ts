@@ -92,14 +92,15 @@ it('keeps the task of a session that was stopped before its agent started', asyn
   const r = repo()
   const making = m.create({ repo: r, title: 'Stopped early', agent: 'claude' } as NewSessionInput, { prompt: 'Do the thing' })
   // Found by its title: git may spell the folder differently from how it was given (Windows).
-  await vi.waitFor(() => expect(m.list().find((x) => x.title === 'Stopped early')).toBeTruthy())
+  // It is listed once git has made its worktree, which can take a slow runner more than the one second waited by default.
+  await vi.waitFor(() => expect(m.list().find((x) => x.title === 'Stopped early')).toBeTruthy(), { timeout: 15_000 })
   const s = m.list().find((x) => x.title === 'Stopped early')!
   await m.pause(s.id)
   await making
   await m.restart(s.id)
   // With a task, a quiet agent has done something: it is not "ready".
   expect((m as unknown as { asked: Set<string> }).asked.has(s.id)).toBe(true)
-})
+}, 30_000)
 
 it('leaves nothing behind when a session cannot be made', async () => {
   manager()
