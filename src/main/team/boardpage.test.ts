@@ -390,7 +390,7 @@ describe('the console, signed in with a code', () => {
     text.value = 'Run the seed, then test'
     text.dispatchEvent(new Event('input'))
     await click(button('#lessons', 'Approve'))
-    expect(sent.find((x) => x.path === 'v1/learnings/decide')!.body).toEqual({ id: 'a', action: 'approve', read: expect.any(String), text: 'Run the seed, then test' })
+    expect(sent.find((x) => x.path === 'v1/learnings/decide')!.body).toEqual({ id: 'a', action: 'approve', read: expect.any(String), readDetails: {}, text: 'Run the seed, then test' })
     await click(document.querySelector<HTMLElement>('[data-kind="approved"]')!)
     expect($('lessons').textContent).toContain('<img src=x onerror=alert(1)>')
     expect(all('#lessons img')).toEqual([])
@@ -1257,7 +1257,7 @@ describe('what a review of the pages found', () => {
     press('[data-kind="rejected"]')
     button('#lessons', 'Approve after all').click()
     await long()
-    expect(sent.find((c) => c.path === 'v1/learnings/decide')!.body).toEqual({ id: 'r', action: 'approve', read: LESSONS.find((l) => l.id === 'r')!.text })
+    expect(sent.find((c) => c.path === 'v1/learnings/decide')!.body).toEqual({ id: 'r', action: 'approve', read: LESSONS.find((l) => l.id === 'r')!.text, readDetails: {} })
   })
 
   it('says that a lesson you changed waits for somebody else', async () => {
@@ -1305,6 +1305,33 @@ describe('what a review of the pages found', () => {
     button('[data-id="b"]', 'Approve').click()
     await long()
     expect(sent.filter((c) => c.path === 'v1/learnings/decide').map((c) => [c.body!.read, c.body!.text])).toEqual([['Second', 'My words'], ['Their <b>words</b>', 'My words, and theirs'], ['Third words', 'My words, and theirs']])
+  })
+
+  it('shows a lesson’s details, and what somebody else made of them while you edited its text', async () => {
+    const had = { title: 'Exports', topics: ['billing', 'csv'] }
+    const as = (more: object) => LESSONS.map((l) => (l.id === 'b' ? { ...l, ...more } : l))
+    await signIn({}, { 'v1/learnings': as(had) })
+    await go('lessons')
+    const card = () => document.querySelector('[data-id="b"]')!
+    expect(card().textContent).toContain('Title: Exports · Only for work on: billing, csv')
+    const box = () => card().querySelector('textarea')!
+    box().value = 'My words'
+    box().dispatchEvent(new Event('input'))
+    server.fail['v1/learnings/decide'] = 409
+    server.more['v1/learnings'] = as({ title: '<b>Theirs</b>' })
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(card().textContent).toContain('Its details changed since you opened it.')
+    expect([...card().querySelectorAll('.now-says')].map((e) => e.textContent)).toEqual(['Title: <b>Theirs</b>'])
+    expect(box().value).toBe('My words')
+    server.more['v1/learnings'] = LESSONS
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(card().querySelector('.now-says')!.textContent).toBe('Nothing')
+    server.fail = {}
+    button('[data-id="b"]', 'Approve').click()
+    await long()
+    expect(sent.filter((c) => c.path === 'v1/learnings/decide').map((c) => c.body!.readDetails)).toEqual([had, { title: '<b>Theirs</b>' }, {}])
   })
 
   it('has every team in the menu as soon as it is added, closed or opened again', async () => {

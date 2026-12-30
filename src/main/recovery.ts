@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
-import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { accessSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { readdir, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { AGENTS, MODEL_NAME, type AgentId, type Session } from '../shared/types'
+import { copyWhole, removeWhole } from './copy-whole'
 import { BRANCH_NAME, baseRef, currentBranch, git, gitInput, removeWorktree } from './git'
 import { readSaved, unusedPath, writeOwnFile, writeWhole } from './safe-write'
 
@@ -138,7 +139,8 @@ async function repositoriesIn(worktree: string): Promise<{ found: string[]; all:
     }
   }
   const waiting = [worktree]
-  while (waiting.length) waiting.push(...(await Promise.all(waiting.splice(0, 64).map(look))).flat())
+  // One by one: a folder can have more folders in it than a call takes arguments.
+  while (waiting.length) for (const inside of await Promise.all(waiting.splice(-64).map(look))) for (const dir of inside) waiting.push(dir)
   return { found, all }
 }
 
@@ -188,7 +190,7 @@ async function withIndex<T>(worktree: string, use: (run: Run) => Promise<T>): Pr
   }
 }
 
-/** The uncommitted files, whatever the repository's settings say about showing them. */
+/** The uncommitted files, whatever the repository's settings say about showing them. Throws when git would not take them all in a copy. */
 const changedFiles = (worktree: string): Promise<string[]> =>
   withIndex(worktree, async (run) => {
     const parts = (await run(['status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=none'])).split('\0').filter(Boolean)
@@ -198,6 +200,8 @@ const changedFiles = (worktree: string): Promise<string[]> =>
       // A renamed file is followed by its old name.
       if (/^(R|C|.R|.C)/.test(parts[i])) i++
     }
+    // Tried, as only git knows: core.safecrlf refuses some line endings, and a filter it needs (LFS) may be missing.
+    if (files.length) await run(['add', '-A'])
     return files
   })
 
@@ -243,39 +247,93 @@ const gitFolder = (dir: string): string | null => {
   }
 }
 
+/** The worktrees of the repository in `dir`, wherever they are, when that repository is kept inside `root`. */
+function worktreesOf(dir: string, root: string): string[] {
+  const own = gitFolder(dir) ?? real(join(dir, '.git'))
+  if (!own.startsWith(root + sep)) return []
+  try {
+    return readdirSync(join(own, 'worktrees')).flatMap((name) => {
+      const folder = join(own, 'worktrees', name)
+      const file = join(folder, 'gitdir')
+      return existsSync(file) ? [real(dirname(resolve(folder, readFileSync(file, 'utf8').trim())))] : []
+    })
+  } catch {
+    return [] // it has none
+  }
+}
+
+/** Renames a folder. Windows can hold files open for a moment after a process exits, so it is tried again, as in removeWorktree. */
+async function renamed(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await rename(from, to)
+    } catch (e) {
+      if (attempt === 4 || !['EBUSY', 'EPERM', 'EACCES'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e
+      await new Promise((r) => setTimeout(r, 400 * (attempt + 1)))
+    }
+  }
+}
+
 /**
  * Moves a worktree out of the way, with everything in it. It stays a working checkout, and so do the worktrees and
- * submodules in it: git would otherwise clean up their commits. Returns where to; null when there is nothing to move.
+ * submodules in it, and worktrees elsewhere of a repository in it: git would otherwise clean up their commits. Returns
+ * where to; null when there is nothing to move.
  */
 export async function setAside(home: string, worktree: string): Promise<string | null> {
   if (!existsSync(worktree) || !readdirSync(worktree).length) return null
   const from = real(worktree)
   const own = gitFolder(worktree)
   if (own && existsSync(join(own, 'locked'))) throw new Error(`${worktree} is locked (git worktree lock). Unlock it to archive this session.`)
-  const links: { dir: string; folder: string; back: boolean; tree: boolean }[] = []
-  for (const dir of [from, ...(await repositoriesIn(from)).found]) {
+  const inside = (path: string) => path === from || path.startsWith(from + sep)
+  const links: { dir: string; folder: string; back: boolean; trees: string[] }[] = []
+  const dirs = new Set([from, ...(await repositoriesIn(from)).found])
+  // A set also visits what is added on the way: a worktree elsewhere can have submodules, and those worktrees.
+  for (const dir of dirs) {
+    for (const other of worktreesOf(dir, from)) {
+      if (inside(other) || dirs.has(other) || !existsSync(other)) continue
+      dirs.add(other)
+      for (const d of (await repositoriesIn(other)).found) dirs.add(d)
+    }
     const folder = gitFolder(dir)
-    if (!folder || !existsSync(folder)) continue
+    if (!folder || !existsSync(folder) || !(inside(dir) || inside(folder))) continue
     const names = (path: string, what: string) => !!path && real(resolve(folder, path)) === what
     const back = existsSync(join(folder, 'gitdir')) ? readFileSync(join(folder, 'gitdir'), 'utf8').trim() : ''
-    const tree = (await git(from, ['config', '--file', join(folder, 'config'), '--get', 'core.worktree']).catch(() => '')).trim()
-    links.push({ dir, folder, back: names(back, join(dir, '.git')), tree: names(tree, dir) })
+    // A sparse checkout moves this setting to the second file.
+    const trees: string[] = []
+    for (const file of ['config', 'config.worktree']) {
+      if (names((await git(from, ['config', '--file', join(folder, file), '--get', 'core.worktree']).catch(() => '')).trim(), dir)) trees.push(file)
+    }
+    links.push({ dir, folder, back: names(back, join(dir, '.git')), trees })
   }
   mkdirSync(join(home, ASIDE), { recursive: true, mode: 0o700 })
   const to = unusedPath(join(home, ASIDE, basename(worktree)))
-  renameSync(worktree, to)
-  const moved = (path: string) => (path === from || path.startsWith(from + sep) ? join(real(to), path.slice(from.length)) : path)
+  // On another disk it is copied instead; the original goes last, once the copy is whole and works.
+  const copied = await renamed(worktree, to).then(
+    () => false,
+    async (e: NodeJS.ErrnoException) => {
+      if (e.code !== 'EXDEV') throw e
+      await copyWhole(from, to)
+      return true
+    }
+  )
+  const moved = (path: string) => (inside(path) ? join(real(to), path.slice(from.length)) : path)
   for (const l of links) {
     const [dir, folder] = [moved(l.dir), moved(l.folder)]
-    writeOwnFile(join(dir, '.git'), `gitdir: ${folder}\n`)
-    if (l.back) writeFileSync(join(folder, 'gitdir'), `${join(dir, '.git')}\n`)
-    if (l.tree) await git(to, ['config', '--file', join(folder, 'config'), 'core.worktree', dir])
+    try {
+      writeOwnFile(join(dir, '.git'), `gitdir: ${folder}\n`)
+      if (l.back) writeFileSync(join(folder, 'gitdir'), `${join(dir, '.git')}\n`)
+      for (const file of l.trees) await git(to, ['config', '--file', join(folder, file), 'core.worktree', dir])
+    } catch (e) {
+      // One elsewhere that cannot be written to does not stop the move: `git worktree repair` mends it later.
+      if (inside(l.dir)) throw e
+    }
   }
   // Off its branch, which can then be checked out elsewhere or deleted. Its files and index stay as they are.
   if (await readable(to)) {
     const head = (await git(to, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '')).trim()
     if (head) await git(to, ['update-ref', '--no-deref', 'HEAD', head])
   }
+  if (copied) removeWhole(from)
   return to
 }
 
@@ -314,7 +372,7 @@ export function archiveDetail(branch: string, kept: AtRisk, gone: AtRisk | null)
   const more = gone ? gone.commits - kept.commits : 0
   return [
     kept.aside
-      ? `The agent stops. ${kept.aside === 'unread' ? 'Git cannot read its worktree or its project' : 'A copy in git cannot hold all of its worktree (it has another repository, worktree or submodule in it, or something that cannot be read)'}, so the folder is moved to ${ASIDE} in AgentDeck’s own folder, with everything in it. Look there for work that was not committed.${kept.aside === 'partly' ? ` Branch ${branch} can stay for later.` : ''}`
+      ? `The agent stops. ${kept.aside === 'unread' ? 'Git cannot read its worktree or its project' : 'A copy in git cannot hold all of its worktree (it has another repository, worktree or submodule in it, or something that git or AgentDeck cannot read or copy)'}, so the folder is moved to ${ASIDE} in AgentDeck’s own folder, with everything in it. Look there for work that was not committed.${kept.aside === 'partly' ? ` Branch ${branch} can stay for later.` : ''}`
       : `The agent stops and its worktree is removed. Branch ${branch} can stay for later.`,
     kept.files && `${n(kept.files, 'uncommitted file')} will leave the worktree. ${copy}`,
     kept.commits && `${n(kept.commits, 'commit')} made in the worktree ${kept.commits === 1 ? 'is' : 'are'} on no branch. ${copy}`,
@@ -416,14 +474,20 @@ export async function keepWork(home: string, s: Work & { id: string; title: stri
 /**
  * Takes a session's worktree away, and its branch when asked: first a copy of what would be lost, then the folder. A
  * folder no copy can hold is moved aside whole. `unlink` takes the shared context out of it before anything is removed.
+ * Answers whether the branch was to go and is still there: git keeps one that a rebase or another worktree uses.
  */
-export async function takeAway(home: string, s: Work & { id: string; title: string }, deleteBranch: boolean, unlink: () => void = () => {}): Promise<void> {
+export async function takeAway(home: string, s: Work & { id: string; title: string }, deleteBranch: boolean, unlink: () => void = () => {}): Promise<boolean> {
   const seen = await contents(s.repo, s.worktree)
   await keepWork(home, s, deleteBranch, seen)
   unlink()
   if (seen.aside) await setAside(home, s.worktree)
   await removeWorktree(s.repo, s.worktree, s.branch, deleteBranch)
+  return deleteBranch && git(s.repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${s.branch}`]).then(() => true, () => false)
 }
+
+/** Said after an archive whose branch could not be deleted. */
+export const branchLeft = (branch: string): string =>
+  `Branch ${branch} was not deleted, because git still uses it: a rebase or bisect in the archived folder is not finished, or another worktree has it open. Nothing is lost. When you no longer need it, end that and run: git branch -D ${branch}`
 
 /** Brings archived work back as a new branch `recovered/…`, to open a session on or merge. Existing branches are untouched. */
 export async function restoreArchived(home: string, id: string): Promise<string> {

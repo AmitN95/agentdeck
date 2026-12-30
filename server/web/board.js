@@ -102,7 +102,7 @@ let me = null
 let kind = sessionStorage.getItem(key('kind')) || 'selfhosted'
 let lessons = null
 let lessonKind = 'suggested'
-/** What somebody typed into a lesson and has not sent, with the lesson's text as it was when they began. */
+/** What somebody typed into a lesson and has not sent, with the lesson's text and details as they were when they began. */
 const edits = new Map()
 let members = null
 let timer
@@ -733,11 +733,16 @@ async function erase(lesson) {
   draw()
 }
 
+/** What a lesson says besides its text, in the server's words for it. */
+const DETAILS = { title: 'Title', source: 'Learned at', commit: 'Commit', checkedOn: 'Checked on', repos: 'Also for', topics: 'Only for work on' }
+const detailsOf = (l) => Object.fromEntries(Object.keys(DETAILS).filter((k) => l[k] !== undefined).map((k) => [k, l[k]]))
+const saidDetails = (l) => Object.entries(detailsOf(l)).map(([k, v]) => `${DETAILS[k]}: ${[v].flat().join(', ')}`).join(' · ')
+
 async function decide(lesson, decision, text) {
   let done
   try {
-    // With the text as it was read here, so that one changed meanwhile is not approved unseen.
-    done = await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(decision === 'approve' && { read: lesson.text }), ...(text !== undefined && { text }) })
+    // With the text and details as they were read here, so that one changed meanwhile is not approved unseen.
+    done = await api('v1/learnings/decide', 'POST', { id: lesson.id, action: decision, ...(decision === 'approve' && { read: lesson.text, readDetails: detailsOf(lesson) }), ...(text !== undefined && { text }) })
   } catch (e) {
     // It may have changed: shown as it is now, beside why. What was typed stays.
     if (e.status === 409) await loadLessons().then(() => draw(), () => {})
@@ -770,14 +775,17 @@ function lessonCard(l) {
     text.maxLength = 4000
     text.setAttribute('aria-label', 'Lesson text')
     text.addEventListener('input', () => {
-      edits.set(l.id, { text: text.value, read: edits.get(l.id)?.read ?? l.text })
+      edits.set(l.id, { text: text.value, read: edits.get(l.id)?.read ?? l.text, details: edits.get(l.id)?.details ?? saidDetails(l) })
       fit(text)
     })
     // An edit stays in its box, so what somebody else wrote meanwhile is shown above it: approving replaces their words.
     if (edit && edit.read !== l.text) box.append(el('p', 'muted', 'Changed since you opened it. It now says:'), written('p', 'now-says', l.text))
+    if (edit && edit.details !== saidDetails(l)) box.append(el('p', 'muted', 'Its details changed since you opened it. They now say:'), written('p', 'now-says', saidDetails(l) || 'Nothing'))
+    else if (saidDetails(l)) box.append(written('p', 'muted', saidDetails(l)))
     box.append(text, el('div', 'row', action('Approve', 'primary', () => decide(l, 'approve', text.value)), action('Reject', '', () => decide(l, 'reject'))))
   } else {
     box.append(written('p', '', l.text))
+    if (saidDetails(l)) box.append(written('p', 'muted', saidDetails(l)))
     if (!l.status && manages()) box.append(el('div', 'row', confirmed('Remove', () => decide(l, 'reject'))))
     if (l.status === 'rejected' && manages() && !erased(l)) box.append(el('div', 'row', action('Approve after all', '', () => decide(l, 'approve'))))
   }

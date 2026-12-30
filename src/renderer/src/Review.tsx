@@ -1,12 +1,12 @@
 import { useDialog } from './dialog'
 import { useDiscard } from './Discard'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { keepOrder, useLive } from './useLive'
 import { Icon } from './Icon'
 import { Ticks } from './Ticks'
 import { cleanError } from './errors'
 import { backdrop } from './backdrop'
-import { agentLabel, similarLessons } from '../../shared/review'
+import { agentLabel, detailsOf, similarLessons } from '../../shared/review'
 import type { Learning, LessonDetails as Details, ReviewItem, ReviewView } from '../../shared/types'
 
 type Tab = 'suggested' | 'approved' | 'history'
@@ -58,16 +58,28 @@ function ScrollList({ children }: { children: ReactNode }) {
 
 /** The details as text boxes hold them: lists are typed with commas between. */
 type Form = Record<'title' | 'source' | 'commit' | 'checkedOn' | 'repos' | 'topics', string>
-/** `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. `had`: the details last put in the boxes. */
-type Editing = { id: string; text: string; details: Form; had: Form; read: string; changed?: boolean }
+/**
+ * `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. `had`: the
+ * details last put in the boxes, and `readDetails` the same as the lesson has them. `theirs`: what somebody else wrote in a
+ * box you changed too.
+ */
+type Editing = { id: string; text: string; details: Form; had: Form; read: string; readDetails: Details; changed?: boolean; theirs?: Partial<Form> }
 
 const formOf = (l: Learning): Form => ({ title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') })
-const editingOf = (l: Learning): Editing => ({ id: l.id, text: l.text, read: l.text, details: formOf(l), had: formOf(l) })
+const editingOf = (l: Learning): Editing => ({ id: l.id, text: l.text, read: l.text, readDetails: detailsOf(l), details: formOf(l), had: formOf(l) })
 /** The details to save: a box you left alone follows the lesson, so what somebody else wrote there stays. */
 const merged = (l: Learning, { details, had }: Editing): Form => {
   const now = formOf(l)
   for (const [name] of FIELDS) if (details[name] !== had[name]) now[name] = details[name]
   return now
+}
+
+/** Your edit beside the lesson as it is now. A box you both changed keeps your words, and shows theirs. */
+const caughtUp = (l: Learning, was: Editing): Editing => {
+  const now = formOf(l)
+  const theirs: Partial<Form> = {}
+  for (const [name] of FIELDS) if (was.details[name] !== was.had[name] && (now[name] !== was.had[name] || was.theirs?.[name] !== undefined)) theirs[name] = now[name]
+  return { ...was, details: merged(l, was), had: now, read: l.text, readDetails: detailsOf(l), changed: was.changed || l.text !== was.read, theirs }
 }
 
 /** In Tools the page goes away with its tab: an edit you have not finished waits here. */
@@ -95,12 +107,22 @@ function LessonForm({ value, onChange }: { value: Editing; onChange: (v: Editing
     <>
       {value.changed && <p className="review-text warn" dir="auto">Changed since you opened it. It now says: <Ticks text={value.read} /></p>}
       <textarea dir="auto" aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
-      {FIELDS.map(([name, label, hint]) => (
-        <label key={name}>
-          {label}
-          <input value={value.details[name]} placeholder={hint} onChange={(e) => onChange({ ...value, details: { ...value.details, [name]: e.target.value } })} />
-        </label>
-      ))}
+      {FIELDS.map(([name, label, hint]) => {
+        const theirs = value.theirs?.[name]
+        return (
+          <Fragment key={name}>
+            <label>
+              {label}
+              <input value={value.details[name]} placeholder={hint} onChange={(e) => onChange({ ...value, details: { ...value.details, [name]: e.target.value } })} />
+            </label>
+            {theirs !== undefined && theirs !== value.details[name] && (
+              <p className="review-text warn" dir="auto">
+                Somebody else changed “{label}” too. {theirs ? <>It now says: {theirs}</> : 'It is now empty.'} Saving replaces it with yours.
+              </p>
+            )}
+          </Fragment>
+        )
+      })}
     </>
   )
 }
@@ -209,7 +231,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       for (const l of items) {
         next = await (action === 'reject'
           ? window.api.reviewDecide(l.teamId, l.repo, l.id, action)
-          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit), edit?.read ?? l.text))
+          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit), edit?.read ?? l.text, edit?.readDetails ?? detailsOf(l)))
         waits ||= !!next?.waiting
       }
       setHandedOver(waits)
@@ -229,7 +251,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
         show(now)
         setEditing((was) => {
           const l = was && [...now.suggested, ...now.approved].find((x) => x.id === was.id)
-          return l && l.text !== was.read ? { ...was, details: merged(l, was), had: formOf(l), read: l.text, changed: true } : was
+          return l ? caughtUp(l, was) : was
         })
       }
     } finally {

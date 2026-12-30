@@ -22,8 +22,8 @@ export interface TeamBackend {
    * suggestions) and says so; nothing is stored then.
    */
   addLearning(learning: Learning, replace?: boolean): Promise<AddResult | void>
-  /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. `read`: the text the person approved, for a server to compare. */
-  decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<{ waiting?: boolean } | void>
+  /** Approves a suggested lesson (with its text as edited), or rejects it; rejecting an approved lesson removes it from sessions. `read` and `readDetails`: the text and details the person approved, for a server to compare. */
+  decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<{ waiting?: boolean } | void>
   /** Erases a lesson's or a history entry's words for good (a team server's admin). */
   erase?(kind: 'lesson' | 'history', id: string): Promise<void>
   /** The decision history: append-only, per project or 'all'. since: only entries at or after this time. */

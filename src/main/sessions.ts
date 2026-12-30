@@ -1298,10 +1298,10 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A person's decision on a lesson. Sessions get the new LEARNINGS.md at once. */
-  async decide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<ReviewView> {
+  async decide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<ReviewView> {
     const team = this.teams.get(teamId)
     if (!(await team.canReview())) throw new Error(`Only the admin of ${team.name} approves and rejects lessons`)
-    const waiting = await team.decide(repo, id, action, text, details, read)
+    const waiting = await team.decide(repo, id, action, text, details, read, readDetails)
     await this.refreshLearnings(team.id, repo).catch(() => '')
     return { ...(await this.review()), ...(waiting && { waiting }) }
   }
@@ -1321,10 +1321,10 @@ export class SessionManager extends EventEmitter {
   }
 
   /** Sessions being archived. Nothing starts in one: its folder is on its way out, and nobody would see the agent. */
-  private readonly archiving = new Map<string, Promise<void>>()
+  private readonly archiving = new Map<string, Promise<boolean>>()
 
-  /** A second call joins the first. When it fails, the session is as before and can be resumed. */
-  archive(id: string, deleteBranch: boolean): Promise<void> {
+  /** A second call joins the first. When it fails, the session is as before and can be resumed. Answers whether a branch to delete is still there. */
+  archive(id: string, deleteBranch: boolean): Promise<boolean> {
     const under = this.archiving.get(id)
     if (under) return under
     const done = this.remove(id, deleteBranch).finally(() => this.archiving.delete(id))
@@ -1332,7 +1332,7 @@ export class SessionManager extends EventEmitter {
     return done
   }
 
-  private async remove(id: string, deleteBranch: boolean): Promise<void> {
+  private async remove(id: string, deleteBranch: boolean): Promise<boolean> {
     const s = this.get(id)
     // A handoff under way must not start its new conversation either.
     this.stopped.add(id)
@@ -1342,12 +1342,13 @@ export class SessionManager extends EventEmitter {
     await started
     // A copy of what is about to go, first: it can be brought back from Settings. The link to the shared context goes
     // before the folder does, so deleting it can never reach into it. A branch that was here before the session stays.
-    await takeAway(HOME, s, deleteBranch && !s.borrowed, () => unlinkDir(join(s.worktree, LINK)))
+    const branchLeft = await takeAway(HOME, s, deleteBranch && !s.borrowed, () => unlinkDir(join(s.worktree, LINK)))
     removeSessionFiles(HOME, s.id, s.worktree)
     this.profiles?.hub.forget(id)
     this.sessions = this.sessions.filter((x) => x.id !== id)
     this.changed()
     if (s.ticket) void this.teams.get(s.teamId).releaseClaims(s.id)
+    return branchLeft
   }
 
   /** Worktrees that hold work but have no session, as after the session list was lost. */

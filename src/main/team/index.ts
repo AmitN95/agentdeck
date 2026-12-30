@@ -506,13 +506,14 @@ export class Team {
    * A person's decision on a lesson: approve (optionally with the text edited), or reject (an approved lesson is removed
    * from every session). The history keeps who decided, when, and the text before an edit. Answers whether the lesson
    * now waits for somebody else, because the team asks for a second person and this changed it. An approval of a text
-   * (`read`) that somebody changed meanwhile is refused: here, for every kind of team, and by a server that knows how.
+   * (`read`), or of details (`readDetails`), that somebody changed meanwhile is refused: here, for every kind of team, and by a server that knows how.
    */
-  async decide(repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<boolean> {
+  async decide(repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<boolean> {
     const lesson = (await this.learnings(repo)).find((l) => l.id === id)
     if (!lesson) throw new Error('That lesson is not in this team any more')
     if (this.outbox().some((l) => l.id === id)) throw new Error('That lesson has not reached the team yet; try again when it is back online')
-    if (action === 'approve' && read !== undefined && read !== lesson.text) throw new Error('This lesson was changed after you opened it. Read it again.')
+    const same = readDetails === undefined || JSON.stringify(detailsOf(readDetails)) === JSON.stringify(detailsOf(lesson))
+    if (action === 'approve' && ((read !== undefined && read !== lesson.text) || !same)) throw new Error('This lesson was changed after you opened it. Read it again.')
     const edited = text?.trim()
     if (action === 'approve' && edited !== undefined && !edited) throw new Error('A lesson cannot be empty')
     const kept = action === 'approve' && details ? cleanDetails(details) : undefined
@@ -521,7 +522,7 @@ export class Team {
     // Approving a lesson again says it is right, which is worth sending only when a session called it wrong.
     if (action === 'approve' && !lesson.status && !lesson.wrong && !changed && (edited === undefined || normText(edited) === normText(lesson.text))) return false
     if (action === 'reject' && lesson.status === 'rejected') return false
-    const r = await this.attempt(() => this.backend.decideLearning(id, action, edited, changed, read)).catch((e) => {
+    const r = await this.attempt(() => this.backend.decideLearning(id, action, edited, changed, read, readDetails)).catch((e) => {
       if (/changed after you opened it/.test((e as Error).message)) throw new Error('This lesson was changed after you opened it. Read it again.')
       this.throwRefused(e)
       throw e

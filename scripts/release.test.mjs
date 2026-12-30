@@ -197,5 +197,6 @@ test('upgrade.sh leaves a repository around it alone, and says when nothing got 
 test('the .deb declares the libraries a minimal Ubuntu does not have', () => {
   const { depends } = JSON.parse(read('package.json')).build.deb
   // Electron does not start without these, and electron-builder's own list leaves them out.
-  for (const library of ['libasound2 | libasound2t64', 'libgbm1', 'libgtk-3-0', 'libnss3']) assert.ok(depends.includes(library), library)
+  // The new name first: on Ubuntu 24.04 apt takes the old one from another package, which has no sound (liboss4-salsa-asound2).
+  for (const library of ['libasound2t64 | libasound2', 'libgbm1', 'libgtk-3-0', 'libnss3']) assert.ok(depends.includes(library), library)
 })

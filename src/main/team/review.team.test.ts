@@ -177,6 +177,18 @@ describe('Team: reviewing', () => {
     expect((await team.learnings(repo))[0].status).toBeUndefined()
   })
 
+  it('approves only the details that were read', async () => {
+    const { team } = fresh()
+    const r = await team.suggestLesson(input('Agent note'))
+    if (!('learning' in r)) throw new Error('expected a suggestion')
+    const id = r.learning.id
+    await team.decide(repo, id, 'approve', undefined, { title: 'Theirs' }, 'Agent note', {})
+    await expect(team.decide(repo, id, 'approve', undefined, { title: 'Mine' }, 'Agent note', {})).rejects.toThrow('changed after you opened it')
+    expect((await team.learnings(repo))[0].title).toBe('Theirs')
+    await team.decide(repo, id, 'approve', undefined, { title: 'Mine' }, 'Agent note', { title: 'Theirs' })
+    expect((await team.learnings(repo))[0].title).toBe('Mine')
+  })
+
   it('edits then approves, keeping the text before', async () => {
     const { team } = fresh()
     const r = await team.suggestLesson(input('Agent wrote this'))

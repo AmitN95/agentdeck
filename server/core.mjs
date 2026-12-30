@@ -1202,6 +1202,8 @@ export function teamServer({
       const { id, action, text } = sent
       // The text the approver had in front of them, from a page that says so: another one is not approved in its place.
       const opened = typeof sent.read === 'string' ? sent.read : null
+      // And its details, which they would otherwise approve, or replace, unseen.
+      const openedDetails = sent.readDetails && typeof sent.readDetails === 'object' ? details(sent.readDetails) : null
       // Details sent with an approval replace the lesson's; without them they stay as they are.
       const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta, who)
       const second = await secondPerson()
@@ -1220,7 +1222,7 @@ export function teamServer({
         if (seen.includes(false)) throw new HttpError(403, 'this lesson is also for a repository you have no access to in this team; ask one of its admins to decide')
         await acceptRepo(row.repo, who)
         if (action === 'approve' && row.status && second && row.author_id === ownerOf(who)) throw new HttpError(409, 'someone else has to approve your own lesson')
-        if (action === 'approve' && opened !== null && opened !== row.text) throw new HttpError(409, 'this lesson was changed after you opened it: read it again')
+        if (action === 'approve' && ((opened !== null && opened !== row.text) || (openedDetails !== null && openedDetails !== details(row.meta)))) throw new HttpError(409, 'this lesson was changed after you opened it: read it again')
         let kind = null
         const reworded = action === 'approve' && edited !== null && norm(edited) !== norm(row.text)
         const redetailed = action === 'approve' && meta !== undefined && details(meta) !== details(row.meta)

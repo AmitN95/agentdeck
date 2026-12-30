@@ -1101,7 +1101,7 @@ export interface Api {
    * Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view.
    * `read` is the text as it was on screen: an approval is refused when the lesson says something else by now.
    */
-  reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<ReviewView>
+  reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<ReviewView>
   tools(): Promise<ToolsView>
   scanTools(): Promise<ToolsView>
   /** Turns a suggestion on for your sessions on that project, with the draft as you edited it. */

@@ -90,6 +90,19 @@ describe('a second person approves', () => {
     expect((await s.decide({ id: l.id, action: 'approve', read: 'something else' }, s.noa.token)).body.kind).toBe('approved')
   })
 
+  it('approves the details that were read, not ones changed since, also when the text is the same', async () => {
+    const s = await scene()
+    const l = lesson({ title: 'Setup', topics: ['seed'] })
+    await s.call('POST', '/v1/learnings', l, s.dana.token)
+    await s.decide({ id: l.id, action: 'approve', meta: { title: 'Seeding' } }, s.lee.token)
+    const mine = { id: l.id, action: 'approve', read: l.text, meta: { title: 'Mine' } }
+    const late = await s.decide({ ...mine, readDetails: { title: 'Setup', topics: ['seed'] } }, s.noa.token)
+    expect([late.status, late.body.error]).toEqual([409, 'this lesson was changed after you opened it: read it again'])
+    expect(await s.one(l.id)).toMatchObject({ meta: { title: 'Seeding' } })
+    expect((await s.decide({ ...mine, readDetails: { title: 'Seeding' } }, s.noa.token)).status).toBe(200)
+    expect(await s.one(l.id)).toMatchObject({ meta: { title: 'Mine' } })
+  })
+
   it('keeps in the history that a person saved it', async () => {
     const s = await scene()
     const l = lesson()

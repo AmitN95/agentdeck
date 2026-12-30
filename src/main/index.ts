@@ -3,7 +3,7 @@ import { writeWebSetup } from './webagent'
 import { safeServer, signIn } from './team/signin'
 import { pullRequestRepo, type ReviewAsk } from '../shared/asks'
 import { TEAMWORK_FILE, BOARD_FILE } from './orchestrator'
-import { archived, archiveDetail, atRisk, contents, restoreArchived } from './recovery'
+import { archived, archiveDetail, atRisk, branchLeft, contents, restoreArchived } from './recovery'
 import { resolveAgent } from './agents'
 import { sharedTitle, AGENTS, MODEL_NAME, type PublishTarget, type WorkReport } from '../shared/types'
 import type { AgentHubView, AgentInput } from '../shared/agents'
@@ -1143,7 +1143,7 @@ ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
 ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
 ipcMain.handle('review:list', () => sessions.review())
 ipcMain.handle('review:erase', (_e, teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => sessions.erase(teamId, repo, kind, id))
-ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string) => sessions.decide(teamId, repo, id, action, text, details, read))
+ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details, read, readDetails))
 ipcMain.handle('tools:list', () => finder.view())
 ipcMain.handle('tools:scan', () => finder.scan())
 ipcMain.handle('tools:accept', (_e, id: string, draft: ToolDraft) => finder.accept(String(id), draft))
@@ -1474,7 +1474,7 @@ async function askArchive(id: string): Promise<boolean> {
     cancelId: buttons.length - 1
   })
   if (r.response === buttons.length - 1) return false
-  await sessions.archive(id, !s.borrowed && r.response === 1)
+  if (await sessions.archive(id, !s.borrowed && r.response === 1)) void dialog.showMessageBox(win!, { type: 'info', message: branchLeft(s.branch) })
   return true
 }
 ipcMain.handle('sessions:askArchive', (_e, id: string) => askArchive(id))

@@ -7,7 +7,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 
 ### Before you update
 
-- **The .deb** now installs the audio and graphics libraries a minimal Ubuntu lacks.
+- **The .deb** now installs the audio and graphics libraries a minimal Ubuntu lacks, on 24.04 the real audio library too.
 - **Update the app first, then your team server.** For a server the app set up, press **Update server** in the team window. For
   any other: [the steps, by where it was made](docs/hosting.md#updating-a-server).
 - **D1 hosts** apply `server/migrations/d1/` `0006` to `0013`, all of them and in order, before the new server takes requests.
@@ -77,6 +77,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Knowledge vault:** an agent saves notes for its own project only and cannot name their author, and folders that link out of the vault are ignored.
 - **Second person:** where one approves lessons, changing or restoring a lesson needs them too, also when it is restored as waiting or rejected.
 - **Approving a lesson** in the app approves the text you read. If somebody changed it meanwhile, the app shows the new text and keeps your edit, and details you left alone follow theirs.
+  Where you both changed the same detail, it shows theirs before yours replaces it.
 - **Sign-ins:** a single sign-on token works once however it is written, and sign-ins end within `OIDC_SESSION_DAYS`, also after
   an invite code. Removing the creator's passkey ends its sign-ins in every team, or says where it could not.
 - **Invites:** an assistant cannot make a code for somebody who already joined, or for its own person. Using a new code on the
@@ -96,7 +97,11 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
   removed. Nothing can start in a session while it is archived.
 - **Archiving a worktree with another repository, worktree or submodule in it** lost what was only there, also in an ignored folder, or
   failed when that repository had no commits. The whole folder is now moved to `~/.agentdeck/set-aside`, and the question says so. The
-  same goes for one with files that cannot be read, or changes git put away during a rebase or merge.
+  same goes for one with files that cannot be read or that git refuses to take (line endings under `core.safecrlf`, a missing LFS filter),
+  or changes git put away during a rebase or merge. Submodules with a sparse checkout, and worktrees elsewhere of a repository in it, go on working.
+- **Archiving** works when the worktrees are on another disk than `~/.agentdeck` (the folder is copied, checked and only then removed),
+  tries again while Windows holds a file open, and no longer fails on a folder with very many folders in it.
+- **Archiving** says when the branch could not be deleted, as during a rebase.
 - **The archive copy** left out new files when the repository has `status.showUntrackedFiles=no`, ignored files added with `git add -f`,
   edits to files marked "assume unchanged" or "skip worktree", and staged files deleted since.
 - **Archiving again** after it failed never replaces the earlier copy, and sessions archived at the same time are all listed.
@@ -143,6 +148,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - Phones and tablets show every column and can filter by repository. Hebrew and Arabic read in the right order.
 - Signing out leaves nothing of the last person in the page, and ends a board link's sign-in.
 - A lesson you changed says that somebody else has to approve it. One changed since you opened the page is shown again, beside your edit, not approved unread.
+  Lessons show their details, and a change of only those counts too.
 - The team menu has a team as soon as you add, close or reopen it.
 - The keyboard's place shows on every button. The sign-in page has a main landmark for screen readers.
 - Signing out ends the sign-in on the server also after the page was asleep for more than an hour.
