@@ -1095,10 +1095,13 @@ export interface Api {
   setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
-  /** Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view. */
   /** Erases a lesson's or a history entry's words for good; the record of it stays. */
   reviewErase(teamId: string, repo: string, kind: 'lesson' | 'history', id: string): Promise<ReviewView>
-  reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView>
+  /**
+   * Approves (with the text as edited), rejects or, for an approved lesson, removes it; returns the refreshed view.
+   * `read` is the text as it was on screen: an approval is refused when the lesson says something else by now.
+   */
+  reviewDecide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<ReviewView>
   tools(): Promise<ToolsView>
   scanTools(): Promise<ToolsView>
   /** Turns a suggestion on for your sessions on that project, with the draft as you edited it. */

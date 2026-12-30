@@ -58,11 +58,13 @@ function ScrollList({ children }: { children: ReactNode }) {
 
 /** The details as text boxes hold them: lists are typed with commas between. */
 type Form = Record<'title' | 'source' | 'commit' | 'checkedOn' | 'repos' | 'topics', string>
-type Editing = { id: string; text: string; details: Form }
+/** `read` is the lesson's text as shown beside the edit; `changed` when that is not the text it was opened with. */
+type Editing = { id: string; text: string; details: Form; read: string; changed?: boolean }
 
 const editingOf = (l: Learning): Editing => ({
   id: l.id,
   text: l.text,
+  read: l.text,
   details: { title: l.title ?? '', source: l.source ?? '', commit: l.commit ?? '', checkedOn: l.checkedOn ?? '', repos: (l.repos ?? []).join(', '), topics: (l.topics ?? []).join(', ') }
 })
 
@@ -85,6 +87,7 @@ const FIELDS: [keyof Form, string, string][] = [
 function LessonForm({ value, onChange }: { value: Editing; onChange: (v: Editing) => void }) {
   return (
     <>
+      {value.changed && <p className="review-text warn" dir="auto">Changed since you opened it. It now says: <Ticks text={value.read} /></p>}
       <textarea dir="auto" aria-label="Lesson text" rows={4} value={value.text} onChange={(e) => onChange({ ...value, text: e.target.value })} />
       {FIELDS.map(([name, label, hint]) => (
         <label key={name}>
@@ -138,7 +141,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [erasing, setErasing] = useState('')
-  const [editing, setEditing] = useState<{ id: string; text: string; details: Form } | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
   const [removing, setRemoving] = useState('')
   const [handedOver, setHandedOver] = useState(false)
   const [picked, setPicked] = useState<Set<string>>(new Set())
@@ -184,7 +187,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
     setBusy(false)
   }
 
-  const run = async (items: ReviewItem[], action: 'approve' | 'reject', text?: string, details?: Details) => {
+  const run = async (items: ReviewItem[], action: 'approve' | 'reject', edit?: Editing) => {
     if (busy || !items.length) return
     setBusy(true)
     setError('')
@@ -195,7 +198,9 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       const handled = new Set(items.map((l) => l.id))
       // Details go only with an edit, which is of one lesson.
       for (const l of items) {
-        next = await window.api.reviewDecide(l.teamId, l.repo, l.id, action, text, ...(details ? [details] : []))
+        next = await (action === 'reject'
+          ? window.api.reviewDecide(l.teamId, l.repo, l.id, action)
+          : window.api.reviewDecide(l.teamId, l.repo, l.id, action, edit?.text, edit && detailsFrom(l, edit.details), edit?.read ?? l.text))
         waits ||= !!next?.waiting
       }
       setHandedOver(waits)
@@ -208,6 +213,16 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
       onChanged?.()
     } catch (e) {
       setError(cleanError(e))
+      drop()
+      // Somebody else may have changed or decided it: show what is there now. An edit stays, with the new text beside it.
+      const now = await window.api.reviewList().catch(() => null)
+      if (now) {
+        show(now)
+        setEditing((was) => {
+          const l = was && [...now.suggested, ...now.approved].find((x) => x.id === was.id)
+          return l && l.text !== was.read ? { ...was, read: l.text, changed: true } : was
+        })
+      }
     } finally {
       setBusy(false)
     }
@@ -295,7 +310,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     {editing?.id === l.id ? (
                       <>
                         <button onClick={() => setEditing(null)}>Cancel</button>
-                        <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing.text, detailsFrom(l, editing.details))}>
+                        <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing)}>
                           Approve with my edit
                         </button>
                       </>
@@ -342,7 +357,7 @@ export function ReviewDialog({ onClose, onChanged, inline }: { onClose: () => vo
                     <LessonForm value={editing} onChange={setEditing} />
                     <div className="row end">
                       <button onClick={() => setEditing(null)}>Cancel</button>
-                      <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing.text, detailsFrom(l, editing.details))}>
+                      <button className="primary" disabled={busy || !editing.text.trim()} onClick={() => void run([l], 'approve', editing)}>
                         Save
                       </button>
                     </div>

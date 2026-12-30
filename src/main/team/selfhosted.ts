@@ -291,10 +291,10 @@ export class SelfHostedBackend implements TeamBackend {
     return this.call('/v1/settings/limits', 'POST', change)
   }
 
-  async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<{ waiting?: boolean }> {
+  async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<{ waiting?: boolean }> {
     // An older server would answer ok and drop them.
     if (details && !(await this.whoami()).features?.includes('lessons')) throw new Error('this team server is too old to keep lesson details; update it (re-run its setup or deploy script)')
-    const r = await this.call<{ waiting?: boolean } | undefined>('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}) })
+    const r = await this.call<{ waiting?: boolean } | undefined>('/v1/learnings/decide', 'POST', { id, action, ...(text !== undefined ? { text } : {}), ...(details ? { meta: details } : {}), ...(action === 'approve' && read !== undefined ? { read } : {}) })
     return r?.waiting ? { waiting: true } : {}
   }
 

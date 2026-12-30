@@ -1293,10 +1293,10 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A person's decision on a lesson. Sessions get the new LEARNINGS.md at once. */
-  async decide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails): Promise<ReviewView> {
+  async decide(teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string): Promise<ReviewView> {
     const team = this.teams.get(teamId)
     if (!(await team.canReview())) throw new Error(`Only the admin of ${team.name} approves and rejects lessons`)
-    const waiting = await team.decide(repo, id, action, text, details)
+    const waiting = await team.decide(repo, id, action, text, details, read)
     await this.refreshLearnings(team.id, repo).catch(() => '')
     return { ...(await this.review()), ...(waiting && { waiting }) }
   }

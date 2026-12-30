@@ -50,7 +50,7 @@ describe('Review lessons', () => {
   it('approves one lesson', async () => {
     const { reviewDecide, onChanged } = open()
     await userEvent.click((await screen.findAllByRole('button', { name: 'Approve' }))[0])
-    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'a', 'approve', undefined)
+    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'a', 'approve', undefined, undefined, 'Lesson a')
     await waitFor(() => expect(screen.getByText(/Nothing is waiting/)).toBeTruthy())
     expect(onChanged).toHaveBeenCalled()
   })
@@ -60,7 +60,7 @@ describe('Review lessons', () => {
     await userEvent.click((await screen.findAllByRole('button', { name: 'Reject…' }))[1])
     expect(reviewDecide).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Reject lesson' }))
-    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'b', 'reject', undefined)
+    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'b', 'reject')
   })
 
   it('edits then approves, and cancelling an edit changes nothing', async () => {
@@ -76,7 +76,7 @@ describe('Review lessons', () => {
     expect((screen.getByRole('button', { name: 'Approve with my edit' }) as HTMLButtonElement).disabled).toBe(true)
     await userEvent.type(again, 'A better lesson')
     await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
-    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'a', 'approve', 'A better lesson')
+    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'a', 'approve', 'A better lesson', undefined, 'Lesson a')
   })
 
   it('says when somebody else has to approve the edit', async () => {
@@ -132,7 +132,7 @@ describe('Review lessons', () => {
     expect(reviewDecide).not.toHaveBeenCalled()
     await userEvent.click(screen.getAllByRole('button', { name: 'Remove…' })[0])
     await userEvent.click(screen.getByRole('button', { name: 'Remove lesson' }))
-    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'reject', undefined)
+    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'reject')
   })
 
   it('lets an admin erase words for good, asking first', async () => {
@@ -200,6 +200,30 @@ describe('Review lessons', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/Only the admin of Acme/)
     await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0])
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
+  it('shows what a lesson says now when somebody changed it, and keeps your edit', async () => {
+    const changed = view({ suggested: [item('a', { status: 'suggested', text: 'Their words' })] })
+    const reviewDecide = vi.fn().mockRejectedValueOnce(new Error('This lesson was changed after you opened it. Read it again.')).mockResolvedValue(view({ suggested: [] }))
+    const reviewList = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(changed)
+    open(view(), { reviewDecide, reviewList })
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Edit' }))[0])
+    await userEvent.type(screen.getByRole('textbox', { name: 'Lesson text' }), ' and mine')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
+    expect((await screen.findByRole('alert')).textContent).toMatch(/changed after you opened it/)
+    expect((await screen.findByText(/It now says:/)).textContent).toContain('Their words')
+    expect((screen.getByRole('textbox', { name: 'Lesson text' }) as HTMLTextAreaElement).value).toBe('Lesson a and mine')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve with my edit' }))
+    expect(reviewDecide.mock.calls.map((c) => c[6])).toEqual(['Lesson a', 'Their words'])
+  })
+
+  it('shows the new text of a lesson that changed before you approved it', async () => {
+    const reviewDecide = vi.fn().mockRejectedValue(new Error('This lesson was changed after you opened it. Read it again.'))
+    const reviewList = vi.fn().mockResolvedValueOnce(view()).mockResolvedValue(view({ suggested: [item('a', { status: 'suggested', text: 'Their words' })] }))
+    open(view(), { reviewDecide, reviewList })
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Approve' }))[0])
+    expect(await screen.findByText('Their words')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toMatch(/Read it again/)
   })
 
   it('shows why the list could not be read', async () => {
@@ -339,7 +363,7 @@ describe('Lesson details', () => {
     expect(screen.getByText('2 sessions said this is wrong.')).toBeTruthy()
     expect(screen.getByText('A session said this is wrong.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'It is right' }))
-    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'approve', undefined)
+    expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'approve', undefined, undefined, 'Lesson c')
   })
 })
 
@@ -354,7 +378,7 @@ describe('Editing lesson details', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(reviewDecide).toHaveBeenCalledWith('personal', 'github.com/acme/app', 'c', 'approve', 'Lesson c', {
       title: '', source: '', commit: '', checkedOn: '', repos: ['github.com/acme/a', ' github.com/acme/b'], topics: ['export']
-    })
+    }, 'Lesson c')
   })
 
   it('cancels without saving', async () => {

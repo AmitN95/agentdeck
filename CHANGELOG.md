@@ -73,6 +73,7 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Keys left behind:** archiving a session, or leaving a team, removes the files outside the worktree that held keys or server tokens.
 - **Knowledge vault:** an agent saves notes for its own project only and cannot name their author, and folders that link out of the vault are ignored.
 - **Second person:** where one approves lessons, changing or restoring a lesson needs them too, also when it is restored as waiting or rejected.
+- **Approving a lesson** in the app approves the text you read. If somebody changed it meanwhile, the app shows the new text and keeps your edit.
 - **Sign-ins:** a single sign-on token works once however it is written, and sign-ins end within `OIDC_SESSION_DAYS`, also after
   an invite code. Removing the creator's passkey ends its sign-ins in every team, or says where it could not.
 - **Invites:** an assistant cannot make a code for somebody who already joined, or for its own person. Using a new code on the
