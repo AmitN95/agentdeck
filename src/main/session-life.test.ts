@@ -90,9 +90,10 @@ it('does not start an agent that was stopped or archived while it was starting',
 it('keeps the task of a session that was stopped before its agent started', async () => {
   manager()
   const r = repo()
-  const making = m.create({ repo: r, title: 'T', agent: 'claude' } as NewSessionInput, { prompt: 'Do the thing' })
-  await vi.waitFor(() => expect(m.list().find((x) => x.repo === r)).toBeTruthy())
-  const s = m.list().find((x) => x.repo === r)!
+  const making = m.create({ repo: r, title: 'Stopped early', agent: 'claude' } as NewSessionInput, { prompt: 'Do the thing' })
+  // Found by its title: git may spell the folder differently from how it was given (Windows).
+  await vi.waitFor(() => expect(m.list().find((x) => x.title === 'Stopped early')).toBeTruthy())
+  const s = m.list().find((x) => x.title === 'Stopped early')!
   await m.pause(s.id)
   await making
   await m.restart(s.id)
@@ -265,4 +266,17 @@ it('quitting is not an ending: no exit code is kept, and nothing is announced', 
   expect(s.status).toBe('exited')
   expect(s.exitCode).toBeUndefined()
   expect(told).not.toHaveBeenCalled()
+})
+
+it('shows nothing more from a process once it is being replaced', async () => {
+  manager()
+  const s = await make(repo())
+  const seen: string[] = []
+  m.on('data', (_id: string, d: string) => seen.push(d))
+  const old = procs.at(-1)!
+  const restarted = m.restart(s.id)
+  old.say('goodbye from the old one')
+  await restarted
+  expect(seen[0]).toBe('\x1bc')
+  expect(seen).not.toContain('goodbye from the old one')
 })

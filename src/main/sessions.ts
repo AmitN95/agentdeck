@@ -826,6 +826,8 @@ export class SessionManager extends EventEmitter {
     delete session.exitCode
 
     proc.onData((data) => {
+      // Once it is being stopped, what it still prints would land in the screen of the one that follows.
+      if (this.live.get(session.id)?.proc !== proc) return
       live.backlog = (live.backlog + data).slice(-BACKLOG_LIMIT)
       this.emit('data', session.id, data)
       if ((usesClaude(session.agent) || session.agent === 'atomic') && onlyDecoration(data)) return
