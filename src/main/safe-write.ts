@@ -17,15 +17,8 @@ const isLink = (path: string): boolean => {
 /** Writes a file AgentDeck owns: a link in its place is removed (never followed). */
 export function writeOwnFile(path: string, data: string): void {
   if (isLink(path)) unlinkSync(path)
-  const flags = constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0)
-  // Not opened as "create or empty": Windows refuses that for a hidden file, and git hides the `.git` of a worktree.
-  let fd: number
-  try {
-    fd = openSync(path, flags)
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    fd = openSync(path, flags | constants.O_CREAT, 0o644)
-  }
+  // Emptied after opening, not by opening: Windows refuses to create over a hidden file, and git hides a worktree's `.git`.
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0), 0o644)
   try {
     ftruncateSync(fd, 0)
     writeFileSync(fd, data)

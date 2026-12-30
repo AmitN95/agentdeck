@@ -16,7 +16,8 @@ const failing = (code: string) => Promise.reject(Object.assign(new Error(code), 
 
 /** Archive loses nothing: whatever a copy in git cannot hold stays in its folder, and no copy replaces an earlier one. */
 
-const temp = () => realpathSync(mkdtempSync(join(tmpdir(), 'adk-archive-')))
+// Spelled in full: Windows gives a short form (RUNNER~1) that git does not use.
+const temp = () => realpathSync.native(mkdtempSync(join(tmpdir(), 'adk-archive-')))
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' }).toString()
 const commit = (cwd: string, message: string) => sh(cwd, 'commit', '-q', '--allow-empty', '-m', message)
 
@@ -368,7 +369,7 @@ describe('git links after the folder moved', () => {
     sh(worktree, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib')
     sh(join(worktree, 'lib'), 'sparse-checkout', 'set', 'in')
     await takeAway(home, session, false)
-    expect(realpathSync(sh(join(aside, 'lib'), 'rev-parse', '--show-toplevel').trim())).toBe(join(aside, 'lib'))
+    expect(realpathSync.native(sh(join(aside, 'lib'), 'rev-parse', '--show-toplevel').trim())).toBe(join(aside, 'lib'))
     expect(sh(join(aside, 'lib'), 'status', '--porcelain')).toBe('')
   })
 
@@ -386,7 +387,7 @@ describe('git links after the folder moved', () => {
     rmSync(gone, { recursive: true })
     await takeAway(home, session, false)
     expect(sh(outside, 'status', '--porcelain')).toBe('?? new.txt\n')
-    expect(realpathSync(sh(join(outside, 'sub'), 'rev-parse', '--show-toplevel').trim())).toBe(join(outside, 'sub'))
+    expect(realpathSync.native(sh(join(outside, 'sub'), 'rev-parse', '--show-toplevel').trim())).toBe(join(outside, 'sub'))
     expect(sh(join(aside, 'lib'), 'worktree', 'list')).toContain('outside')
   })
 
@@ -418,8 +419,8 @@ describe('a file git refuses to take', () => {
 
   it('for a filter that is not installed', async () => {
     const { home, repo, worktree, aside, session } = setup()
-    for (const [k, v] of [['clean', 'no-such-filter'], ['smudge', 'no-such-filter'], ['required', 'true']]) sh(repo, 'config', `filter.lfs.${k}`, v)
-    writeFileSync(join(worktree, '.gitattributes'), '*.bin filter=lfs\n')
+    for (const [k, v] of [['clean', 'no-such-filter'], ['smudge', 'no-such-filter'], ['required', 'true']]) sh(repo, 'config', `filter.adk-none.${k}`, v)
+    writeFileSync(join(worktree, '.gitattributes'), '*.bin filter=adk-none\n')
     writeFileSync(join(worktree, 'new.bin'), 'n\n')
     await takeAway(home, session, true)
     expect(readFileSync(join(aside, 'new.bin'), 'utf8')).toBe('n\n')
