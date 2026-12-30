@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.18.1
+
+Asking the team for help is now off until the server's owner turns it on. **If your team already uses it, turn it on after
+updating.**
+
 - **Ask the team for help is off until the server's owner turns it on** (web page → **Teams & server** → **For every team**). This also
   applies to servers that already use it: turn it on after updating. Open requests wait, and still run out after 72 hours.
 - **The app follows the owner's switch:** it has none of its own, and shows help only for a team whose server has it on,
