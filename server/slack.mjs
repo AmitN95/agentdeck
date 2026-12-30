@@ -39,12 +39,13 @@ async function gather(pool, now) {
   const since = new Date(now.getTime() - 24 * 3_600_000)
   const live = new Date(now.getTime() - 120_000)
   const [events, waiting, lessons] = await Promise.all([
-    pool.query('select type, repo, tickets, pr from work_events where at > $1 order by seq limit 5000', [since]),
+    pool.query('select type, repo, tickets, pr from work_events where at > $1 order by seq desc limit 5000', [since]),
     pool.query("select user_name, tickets, reason from presence where status = 'waiting' and updated_at > $1 order by user_name limit 200", [live]),
     pool.query("select count(*)::int as n from learnings where status = 'suggested'")
   ])
   return {
-    events: events.rows,
+    // The newest, when there are more than that; read oldest first, so that the last state counts.
+    events: events.rows.reverse(),
     waiting: waiting.rows.map((r) => ({ user: r.user_name, tickets: r.tickets, reason: r.reason })),
     lessons: lessons.rows[0].n
   }

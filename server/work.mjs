@@ -22,6 +22,7 @@ export async function forgetOlder(pool, days) {
   // The newest event stays however old: a reader of /v1/events takes numbers that start over for another database.
   await pool.query('delete from work_events where at < $1::timestamptz and seq < (select max(seq) from work_events)', [before])
   await pool.query('delete from session_work where updated_at < $1::timestamptz', [before])
+  await pool.query('delete from session_members where at < $1::timestamptz and not exists (select 1 from work_events e where e.session = session_members.session)', [before])
   // A lesson called wrong stays flagged until a person has answered for it.
   await pool.query("delete from lesson_given where given_at < $1::timestamptz and (mark is null or mark <> 'wrong' or kept)", [before])
 }
@@ -91,7 +92,10 @@ export function work({ pool, webhookUrl, webhookSecret, background = () => {}, s
     background(sent)
   }
 
-  async function record(type, { repo, user, session, agent, status = null, reason = null, model = null, tickets = [], pr = null, lessons = null, mark = null }) {
+  async function record(type, { member, repo, user, session, agent, status = null, reason = null, model = null, tickets = [], pr = null, lessons = null, mark = null }) {
+    // Events say a name, which two people can share and an app can send as it likes. Whose session it was is kept beside
+    // them, for erasing one person's.
+    if (member && session) await pool.query('insert into session_members (session, member) values ($1, $2) on conflict do nothing', [session, member])
     const { rows } = await pool.query(
       'insert into work_events (type, repo, user_name, session, agent, status, tickets, pr, lessons, mark, reason, model) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *',
       [type, repo, user, session, agent, status, tickets, pr && JSON.stringify(pr), lessons, mark, reason, model]
@@ -130,7 +134,7 @@ export function work({ pool, webhookUrl, webhookSecret, background = () => {}, s
 
     /** Presence rows that were just removed. */
     async ended(rows) {
-      for (const r of rows) await record('session.ended', { repo: r.repo, user: r.user_name, session: r.id, agent: r.agent, model: r.model, tickets: r.tickets })
+      for (const r of rows) await record('session.ended', { member: r.owner, repo: r.repo, user: r.user_name, session: r.id, agent: r.agent, model: r.model, tickets: r.tickets })
     },
 
     /** Gives up claims by ticket or by session: your own, or anyone's for an admin. */
@@ -139,8 +143,14 @@ export function work({ pool, webhookUrl, webhookSecret, background = () => {}, s
         `delete from ticket_claims where (ticket = $1 or session = $2) and (member = $3 or $4) returning *`,
         [ticket ?? null, session ?? null, member, isAdmin]
       )
-      for (const r of rows) await record('ticket.released', { repo: r.repo, user: r.user_name, session: r.session, agent: r.agent, tickets: [r.ticket] })
+      for (const r of rows) await record('ticket.released', { member: r.member, repo: r.repo, user: r.user_name, session: r.session, agent: r.agent, tickets: [r.ticket] })
       return rows.length
+    },
+
+    /** Gives up everything one person holds, when they leave the team. */
+    async releaseAll(member) {
+      const { rows } = await pool.query('delete from ticket_claims where member = $1 returning *', [member])
+      for (const r of rows) await record('ticket.released', { member, repo: r.repo, user: r.user_name, session: r.session, agent: r.agent, tickets: [r.ticket] })
     },
 
     /** How many live sessions one member has listed. */

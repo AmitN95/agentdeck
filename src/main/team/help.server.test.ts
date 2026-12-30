@@ -532,3 +532,66 @@ describe('the app', () => {
     expect(await backend.helpLink()).toBe('https://team.test/board#help')
   })
 })
+
+describe('answers that hold up', () => {
+  it('two choices of one helper at once: one wins, the other is told', async () => {
+    const s = await scene()
+    const id = await s.ask()
+    await s.open(id)
+    const got = await Promise.all([1, 2, 3].map(() => s.dana.post('choose', { id, member: s.noa.id })))
+    expect(got.map((r) => r.status).sort()).toEqual([200, 409, 409])
+  })
+
+  it('stepping out twice is fine', async () => {
+    const s = await scene()
+    const id = await s.chosen()
+    expect((await s.noa.tool('cancel_help', { request_id: id })).error).toBe(false)
+    expect((await s.noa.tool('cancel_help', { request_id: id })).error).toBe(false)
+    expect((await s.omer.tool('cancel_help', { request_id: id })).error).toBe(true)
+  })
+
+  it('asks about the oldest first, and past one too long to ask about', async () => {
+    const s = await scene()
+    const ids = []
+    for (const need of ['the first of them', 'the second of them']) ids.push(await s.ask(need))
+    await s.pool.query("update help_requests set created_at = '2020-01-01T00:00:00.000Z' where id = $1", [ids[0]])
+    const claude = await s.dana.assistant()
+    const asked = async () => JSON.stringify((await claude('help_review')).result)
+    expect(await asked()).toContain('the first of them')
+    await s.pool.query('update help_requests set need = $2 where id = $1', [ids[0], 'line\n'.repeat(400)])
+    expect(await asked()).toContain('the second of them')
+  })
+
+  it('goes at its expiry, with what was written', async () => {
+    const s = await scene()
+    const id = await s.chosen()
+    await s.pool.query("update help_requests set expires_at = now() - interval '1 minutes' where id = $1", [id])
+    await s.ask('something else')
+    expect((await s.pool.query('select id from help_requests where id = $1', [id])).rows).toEqual([])
+    expect((await s.pool.query('select request_id from help_offers where request_id = $1', [id])).rows).toEqual([])
+  })
+
+  it('takes as many queries for a large team as for a small one', async () => {
+    const s = await scene()
+    await s.open(await s.ask())
+    let queries = 0
+    const query = s.pool.query
+    const count = async () => {
+      queries = 0
+      s.pool.query = (...a: unknown[]) => (queries++, query(...a))
+      await s.noa.tool('start_session', { repo: REPO, title: 'x' })
+      await s.noa.tool('help_inbox')
+      await s.dana.tool('list_helpers', { repo: REPO, tags: ['figma'] })
+      s.pool.query = query
+      return queries
+    }
+    const few = await count()
+    for (let i = 0; i < 30; i++) {
+      const id = randomUUID()
+      await query("insert into members (id, name, token_hash) values ($1, $2, $3)", [id, `P${i}`, id])
+      await query("insert into help_settings (member, tags, prompts) values ($1, $2, $3)", [id, '["figma"]', false])
+      await query("insert into help_requests (id, from_id, from_name, repo, need, tags, state, expires_at) values ($1, $2, 'P', $3, 'x', $4, 'open', now() + interval '5 hours')", [randomUUID(), id, REPO, '["figma"]'])
+    }
+    expect(await count()).toBeLessThan(few + 10)
+  })
+})

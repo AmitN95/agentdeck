@@ -372,3 +372,10 @@ describe('hosting the team server', () => {
     expect((await db.prepare('select id from presence').all()).results).toEqual([{ id: 'new' }])
   })
 })
+
+it('lets the app change on Supabase what it sends when a lesson is approved', () => {
+  const sql = readFileSync('supabase/schema.sql', 'utf8')
+  const granted = [...sql.matchAll(/grant update \(([^)]*)\) on learnings/g)].flatMap((m) => m[1].split(',').map((c) => c.trim()))
+  expect(granted).toEqual(expect.arrayContaining(['status', 'text', 'meta']))
+  expect(sql.indexOf('grant update (meta)')).toBeGreaterThan(sql.indexOf('add column if not exists meta'))
+})

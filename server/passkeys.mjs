@@ -4,7 +4,7 @@
 //
 // The first one still needs an invite code. Registration asks for no attestation: whoever is signed in chooses the key.
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
-import { oneLine } from './input.mjs'
+import { cut, oneLine } from './input.mjs'
 
 const CHALLENGE_MINUTES = 5
 /** Challenges anybody can ask for, waiting at once: the soonest to expire make room. */
@@ -92,7 +92,7 @@ export function passkeys({ pool, HttpError, adminHashes, elsewhere = false, owne
     if (!known || !(await allowed(me(who)))) no()
     const { rows } = await pool.query('select count(*)::int as n from passkeys where member = $1', [me(who)])
     if (rows[0].n >= PASSKEYS_PER_PERSON) refuse(429, `you have ${PASSKEYS_PER_PERSON} passkeys: remove one first`)
-    const name = oneLine(typeof sent.name === 'string' ? sent.name : '').slice(0, 60) || 'Passkey'
+    const name = cut(oneLine(typeof sent.name === 'string' ? sent.name : ''), 60) || 'Passkey'
     const added = await pool.query(
       'insert into passkeys (id, member, admin_hash, name, public_key, rp_id, origin, sign_count) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing',
       [sent.id, me(who), who.id ? null : who.adminHash, name, sent.publicKey, site.hostname, site.origin, count]
@@ -128,20 +128,27 @@ export function passkeys({ pool, HttpError, adminHashes, elsewhere = false, owne
   }
 
   async function remove(who, id) {
-    const { rowCount } = await pool.query('delete from passkeys where id = $1 and member = $2', [String(id), me(who)])
-    // A removed passkey often means a lost device: its notifier stops too.
-    if (rowCount) {
-      await pool.query('delete from help_notify where member = $1', [me(who)])
-      await pool.query('delete from help_approvers where member = $1', [me(who)])
-    }
-    // Whatever that key opened ends too: every other browser and assistant sign-in of this person. Holders of any of
-    // the server's tokens share one set of passkeys, so for them every token's sign-ins.
-    if (rowCount)
-      await pool.query(
+    const mine = [String(id), me(who)]
+    if (!(await pool.query('select 1 as x from passkeys where id = $1 and member = $2', mine)).rows.length) return { ok: true }
+    // The key goes last, once everything it opened has ended, so that trying again after an error does all of it again.
+    // Until then the owner's opens nothing: it names no server token.
+    await pool.batch([
+      ...(who.id ? [] : [['update passkeys set admin_hash = null where id = $1 and member = $2', mine]]),
+      // A removed passkey often means a lost device: its notifier stops too.
+      ['delete from help_notify where member = $1', [me(who)]],
+      ['delete from help_approvers where member = $1', [me(who)]],
+      who.id ? ['delete from oauth_codes where member_id = $1', [who.id]] : ['delete from oauth_codes where admin_hash is not null', []],
+      // Every other browser and assistant sign-in of this person. Holders of any of the server's tokens share one set of
+      // passkeys, so for them every token's sign-ins.
+      [
         `update sessions set ends_at = $2, expires_at = $2, access_expires_at = $2 where ${who.id ? 'member_id = $1' : 'admin_hash is not null and $1 is not null'} and id <> $3 and id in (select session_id from session_scopes where session_id is not null)`,
         [who.id ?? who.adminHash, new Date().toISOString(), who.session]
-      )
-    if (rowCount && !who.id) await ownerRemoved?.()
+      ],
+      ...(who.id ? [['delete from passkeys where id = $1 and member = $2', mine]] : [])
+    ])
+    if (who.id) return { ok: true }
+    await ownerRemoved?.()
+    await pool.query('delete from passkeys where id = $1 and member = $2', mine)
     return { ok: true }
   }
 
@@ -150,6 +157,7 @@ export function passkeys({ pool, HttpError, adminHashes, elsewhere = false, owne
     await pool.query(`delete from passkeys where member = 'admin'`)
     await pool.query(`delete from help_notify where member = 'admin'`)
     await pool.query(`delete from help_approvers where member = 'admin'`)
+    await pool.query('delete from oauth_codes where admin_hash is not null')
     await pool.query(`update sessions set ends_at = $1, expires_at = $1, access_expires_at = $1 where admin_hash is not null and id in (select session_id from session_scopes where session_id is not null)`, [new Date().toISOString()])
   }
 

@@ -88,7 +88,7 @@ async function sharedBehaviour(label: string, config: TeamConfig, badConfig: Tea
 
   const bad = machine('laptop-c', { ...badConfig, user: 'x' })
   const err = await bad.backend.check().then(() => '', (e: Error) => e.message)
-  check(/401|403|rejected/.test(err), `${label}: a wrong token is refused (${err.slice(0, 60)})`)
+  check(/401|403|rejected|did not accept/.test(err), `${label}: a wrong token is refused (${err.slice(0, 60)})`)
   const keep = machine('laptop-d', { ...config, user: 'kept' })
   await keep.setConfig({ ...badConfig, user: 'x' }).catch(() => undefined)
   check(keep.config.user === 'kept' && keep.backend.kind === config.backend, `${label}: a failed setConfig keeps the old setup`)

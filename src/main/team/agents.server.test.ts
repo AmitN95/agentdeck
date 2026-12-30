@@ -30,12 +30,12 @@ function fakePool() {
   }
 }
 
-const who = { dana: { id: 'dana' }, noa: { id: 'noa' }, admin: {} }
+const who = { dana: { id: 'dana' }, noa: { id: 'noa' }, admin: { adminHash: 'first-hash' }, otherAdmin: { adminHash: 'second-hash' } }
 const setup = () => {
   const pool = fakePool()
   let sent: unknown
   const routes = agentRoutes({ pool, body: async () => sent, HttpError })
-  const call = (route: string, as: object, body?: unknown, token = 'x') => ((sent = body), routes[route]({ headers: { authorization: `Bearer ${token}` } }, null, as))
+  const call = (route: string, as: object, body?: unknown) => ((sent = body), routes[route]({ headers: {} }, null, as))
   return { pool, call }
 }
 const agent = { id: 'a1', title: 'QA', checklist: ['one'] }
@@ -54,11 +54,11 @@ describe('private agents on the team server', () => {
 
   it('keeps two admin tokens apart', async () => {
     const { call } = setup()
-    await call('PUT /v1/agents', who.admin, agent, 'first-token')
-    expect(await call('GET /v1/agents', who.admin, undefined, 'first-token')).toEqual([agent])
-    expect(await call('GET /v1/agents', who.admin, undefined, 'second-token')).toEqual([])
-    expect(agentOwner(who.dana, 'Bearer t')).toBe('dana')
-    expect(agentOwner(who.admin, undefined)).toMatch(/^admin:[0-9a-f]{64}$/)
+    await call('PUT /v1/agents', who.admin, agent)
+    expect(await call('GET /v1/agents', who.admin)).toEqual([agent])
+    expect(await call('GET /v1/agents', who.otherAdmin)).toEqual([])
+    expect(agentOwner(who.dana)).toBe('dana')
+    expect(agentOwner(who.admin)).toBe('admin:first-hash')
   })
 
   it('refuses what is not an agent, too large, or one too many', async () => {

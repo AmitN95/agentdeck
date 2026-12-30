@@ -217,6 +217,14 @@ create table if not exists work_events (
 );
 create index if not exists work_events_tickets on work_events using gin (tickets);
 
+-- Whose session each one in the events was: an event has only a name. Never sent to anyone; it is what erasing one person's
+-- activity goes by.
+create table if not exists session_members (
+  session     text primary key,
+  member      text not null,
+  at          timestamptz not null default now()
+);
+
 -- Tokens for remote agents: the owner's name without their rights. member_id is null for the admin's, which carry the hash of
 -- the admin token they were made with so that changing it revokes them.
 create table if not exists agent_tokens (

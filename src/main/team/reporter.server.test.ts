@@ -1,6 +1,9 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: a standalone script, plain JavaScript
 import { pickOf, repoKey, report, ticketOf, usageIn } from '../../../server/reporter.mjs'
@@ -273,4 +276,22 @@ describe('in Claude Code on the web', () => {
     request.mockRejectedValueOnce(new Error('ECONNREFUSED'))
     await expect(report(event('SessionStart'), env, deps)).rejects.toThrow('ECONNREFUSED')
   })
+})
+
+it('runs from a folder that is a link, too', async () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'agentdeck-link-')), 'server')
+  symlinkSync(resolve('server'), link)
+  let asked = 0
+  const team = createServer((_req, res) => (asked++, res.end('{}')))
+  await new Promise<void>((r) => team.listen(0, '127.0.0.1', r))
+  try {
+    const { port } = team.address() as AddressInfo
+    await new Promise((done) => {
+      const run = execFile(process.execPath, [join(link, 'reporter.mjs')], { env: { PATH: process.env.PATH, TMPDIR: mkdtempSync(join(tmpdir(), 'agentdeck-report-')), AGENTDECK_URL: `http://127.0.0.1:${port}`, AGENTDECK_TOKEN: 't' } }, done)
+      run.stdin!.end(JSON.stringify({ session_id: 'linked', cwd: process.cwd(), hook_event_name: 'UserPromptSubmit' }))
+    })
+    expect(asked).toBeGreaterThan(0)
+  } finally {
+    team.close()
+  }
 })

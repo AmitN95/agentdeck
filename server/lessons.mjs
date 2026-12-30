@@ -1,7 +1,7 @@
 // A lesson's optional details, and which lessons a session is given. A lesson keeps one repository; its details can
 // add more, narrow it to topics, and say where and when it was learned. What agents do with a lesson they were given
 // is recorded as a mark, without free text.
-import { oneLine } from './input.mjs'
+import { oneLine, visible } from './input.mjs'
 import { inRules } from './repos.mjs'
 
 export const GIVE_MAX = 8
@@ -13,7 +13,7 @@ const MARK = `update lesson_given set mark = $3, kept = false where lesson = $1 
      and given_at > now() - interval '30 days' and ${inRules(5)} order by given_at desc limit 1)
  returning ticket, repo`
 
-const line = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? oneLine(v) : null)
+const line = (v, max) => (typeof v === 'string' && v.trim() && v.length <= max ? oneLine(v) || null : null)
 const list = (v, max, each, clean) => {
   if (v === undefined || v === null) return undefined
   if (!Array.isArray(v) || v.length > max) return null
@@ -102,9 +102,9 @@ export function lessonRoutes({ pool, body, HttpError, ownerOf, acceptRepo, withi
           'insert into lesson_given (session, lesson, ticket, repo, member, n) values ($1, $2, $3, $4, $5, $6) on conflict do nothing',
           [id, r.id, name, key, member, n + 1]
         )
-      if (rows.length) await log.record('lessons.given', { repo: key, user: who.name, session: id, agent: agent === 'claude' || agent === 'codex' ? agent : 'mcp', tickets: [name], lessons: rows.map((r) => r.id) })
+      if (rows.length) await log.record('lessons.given', { member, repo: key, user: who.name, session: id, agent: agent === 'claude' || agent === 'codex' ? agent : 'mcp', tickets: [name], lessons: rows.map((r) => r.id) })
     }
-    return (await lessonsFor(who, rows, key)).map((r) => ({ id: r.id, text: r.text, ...r.meta }))
+    return (await lessonsFor(who, rows, key)).map((r) => ({ id: r.id, text: visible(r.text), ...r.meta }))
   }
 
   /** What a lesson was worth, said for one your own session was given. */

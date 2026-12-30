@@ -9,7 +9,7 @@
 //   With AGENTDECK_TOKENS=1 a named session's token counts per model are shared too (read from the agent's own
 //   record on this computer; only the numbers and model names are sent).
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -282,7 +282,16 @@ export function notes(lessons) {
   ].join('\n')
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+/** Whether this file is what was run, also through a folder that is a link. */
+function isMain() {
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isMain()) {
   try {
     const line = await report(JSON.parse(readFileSync(0, 'utf8')), process.env, { agent: process.argv[2] === 'codex' ? 'codex' : 'claude' })
     if (line) console.log(line)

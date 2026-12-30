@@ -2,7 +2,7 @@
 // their own). Only the owner changes a queue; each member writes only their own answer and progress. Nothing here ever
 // runs: a member's app runs a task only after that member approved its exact text on their own computer.
 
-import { oneLine } from './input.mjs'
+import { cut, oneLine } from './input.mjs'
 
 const AGENTS = ['claude', 'ollama', 'atomic', 'codex', 'gemini']
 const STATUSES = ['proposed', 'queued', 'running', 'done', 'failed']
@@ -10,7 +10,9 @@ const STATUSES = ['proposed', 'queued', 'running', 'done', 'failed']
 const MODEL = /^\w[\w.:/@-]{0,99}$/
 const ID = /^[\w-]{1,64}$/
 
-const text = (v, max) => (typeof v === 'string' && v.trim() ? v.slice(0, max) : null)
+const text = (v, max) => (typeof v === 'string' && v.trim() ? cut(v, max) : null)
+/** The longest task: what a member approves is all of it, so a longer one is refused and never cut. */
+export const MAX_PROMPT = 4000
 /** A name or title, on one line. */
 const label = (v, max) => text(typeof v === 'string' ? oneLine(v) : v, max)
 
@@ -21,13 +23,16 @@ export function cleanQueue(input) {
   if (!name || !repo || !Array.isArray(input.tasks) || input.tasks.length > 100 || !Array.isArray(input.members) || input.members.length > 50) return null
   const members = [...new Set(input.members.filter((m) => typeof m === 'string' && ID.test(m)))]
   const tasks = []
+  const ids = new Set()
   for (const t of input.tasks) {
-    const prompt = text(t?.prompt, 4000)
-    if (!prompt || !ID.test(t.id ?? '') || !AGENTS.includes(t.agent)) return null
+    const prompt = typeof t?.prompt === 'string' && t.prompt.length <= MAX_PROMPT && t.prompt.trim() ? t.prompt : null
+    // One claim and one status belong to one id.
+    if (!prompt || ids.has(t.id) || !ID.test(t.id ?? '') || !AGENTS.includes(t.agent)) return null
     if (t.model && !MODEL.test(t.model)) return null
+    ids.add(t.id)
     tasks.push({
       id: t.id,
-      title: label(t.title, 120) ?? oneLine(prompt).slice(0, 120),
+      title: label(t.title, 120) ?? cut(oneLine(prompt), 120),
       prompt,
       agent: t.agent,
       ...(t.model ? { model: t.model } : {}),
@@ -50,15 +55,18 @@ export function cleanReports(input) {
     Object.entries(input && typeof input === 'object' ? input : {})
       .filter(([k, v]) => ID.test(k) && typeof v === 'string')
       .slice(0, 100)
-      .map(([k, v]) => [k, v.slice(0, 4000)])
+      .map(([k, v]) => [k, cut(v, 4000)])
   )
 }
+
+/** Somebody who left the team takes their plans with them: nobody could stop or remove one that went on without its owner. */
+const OWNER_HERE = "(owner = 'admin' or owner in (select id::text from members where revoked_at is null))"
 
 /** creator: whether the team has a creator who signs in with the server's own token, and so is no member. */
 export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, creator: hasCreator = true }) {
   const me = (who) => who.id ?? 'admin'
   async function find(id) {
-    const { rows } = await pool.query('select id, owner, doc from team_queues where id = $1', [String(id)])
+    const { rows } = await pool.query(`select id, owner, doc from team_queues where id = $1 and ${OWNER_HERE}`, [String(id)])
     return rows[0]
   }
   /** On a repository you see: your own queue, or one you are invited to. */
@@ -66,15 +74,17 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, 
   const gone = () => new HttpError(404, 'no such queue')
   return {
     'GET /v1/queues': async (_req, _url, who) => {
-      const [found, people, creator] = await Promise.all([
+      const [found, people, creator, unjoined] = await Promise.all([
         pool.query(
           // Your own first: queues others invite you to cannot push yours off the list.
-          'select id, owner, doc from team_queues where owner = $1 or doc->\'members\' ? $1 order by (owner = $1) desc, updated_at desc limit 100',
+          `select id, owner, doc from team_queues where (owner = $1 or doc->'members' ? $1) and ${OWNER_HERE} order by (owner = $1) desc, updated_at desc limit 100`,
           [me(who)]
         ),
         pool.query('select id, name from members where revoked_at is null order by name limit 500'),
-        pool.query("select value from team_settings where key = 'creator_name'")
+        pool.query("select value from team_settings where key = 'creator_name'"),
+        pool.query('select member_id from invites where first_join')
       ])
+      const invitedOnly = new Set(unjoined.rows.map((r) => r.member_id))
       const mine = await Promise.all(found.rows.map((r) => invited(r, who)))
       const rows = found.rows.filter((_, i) => mine[i])
       const claims = rows.length
@@ -85,7 +95,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, 
         : []
       return {
         me: me(who),
-        people: [...(hasCreator ? [{ id: 'admin', name: creator.rows[0]?.value ?? 'Team creator' }] : []), ...people.rows.map((p) => ({ id: p.id, name: p.name }))],
+        people: [...(hasCreator ? [{ id: 'admin', name: creator.rows[0]?.value ?? 'Team creator' }] : []), ...people.rows.map((p) => ({ id: p.id, name: p.name, ...(invitedOnly.has(p.id) ? { invited: true } : {}) }))],
         queues: rows.map((r) => ({
           ...r.doc,
           id: r.id,
@@ -98,6 +108,7 @@ export function queueRoutes({ pool, body, HttpError, acceptRepo, maySee, newId, 
 
     'POST /v1/queues': async (req, _url, who) => {
       const input = await body(req)
+      if (Array.isArray(input.tasks) && input.tasks.some((t) => typeof t?.prompt === 'string' && t.prompt.length > MAX_PROMPT)) throw new HttpError(400, `a task can be up to ${MAX_PROMPT} characters: shorten the long ones, or split them`)
       const doc = cleanQueue(input)
       if (!doc) throw new HttpError(400, 'a queue needs a name, a repository and valid tasks')
       await acceptRepo(doc.repo, who)

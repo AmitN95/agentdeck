@@ -6,6 +6,7 @@
 # Safe to run again: it keeps the same token and data. (AgentDeck's Team → Create a team → This computer does the same.)
 # A second server on the same computer (a test, another team): give it its own name and port, or it replaces the first:
 #   AGENTDECK_PROJECT=agentdeck-test PORT=8790 ./setup.sh "Test team"
+# from its own copy of this repository: the settings and the token are in the .env beside this file, one per folder.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=../deploy/preflight.sh
@@ -24,24 +25,52 @@ done
 echo "Checking tools"
 need docker "install Docker Desktop from https://docker.com/products/docker-desktop"
 need node "brew install node"
+need openssl "brew install openssl"
 command -v docker >/dev/null && signed_in "docker info" "open Docker Desktop and wait until it is running"
 done_preflight
 
+# A value for .env that Docker Compose reads back as it was typed: in quotes, a # is no comment and a $ no variable.
+# A backslash becomes a slash: Compose has rules of its own for them.
+quoted() { printf '"%s"' "$(printf '%s' "$1" | tr '\r\n\\' '  /' | sed 's/"/\\"/g; s/\$/\\$/g')"; }
+# What .env says, without those quotes.
+setting() { sed -n "s/^$1=//p" .env | head -n 1 | sed -e '/^".*"$/{ s/^"//; s/"$//; s/\\\(.\)/\1/g; }'; }
+# Sets one line of .env.
+put() { local tmp; tmp="$(mktemp)"; grep -v "^$1=" .env > "$tmp" || true; echo "$1=$2" >> "$tmp"; cat "$tmp" > .env; rm -f "$tmp"; }
+
 if [ ! -f .env ]; then
-  printf 'TEAM_TOKEN=%s\nPOSTGRES_PASSWORD=%s\nPORT=%s\nTEAM_NAME=%s\nBIND=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 16)" "${PORT:-8787}" "$TEAM" "${BIND_WANTED:-127.0.0.1}" > .env
-  chmod 600 .env
-elif ! grep -q '^BIND=' .env; then
-  # Servers set up before BIND existed listened on the network: keep that unless told otherwise.
-  echo "BIND=${BIND_WANTED:-0.0.0.0}" >> .env
-elif [ -n "$BIND_WANTED" ]; then
-  tmp="$(mktemp)"; sed "s/^BIND=.*/BIND=$BIND_WANTED/" .env > "$tmp" && cat "$tmp" > .env && rm -f "$tmp"
+  token="$(openssl rand -hex 24)"
+  password="$(openssl rand -hex 16)"
+  if [ -z "$token" ] || [ -z "$password" ]; then
+    echo "openssl could not make a token. Nothing was set up." >&2
+    exit 1
+  fi
+  (umask 077 && printf 'TEAM_TOKEN=%s\nPOSTGRES_PASSWORD=%s\nPORT=%s\nTEAM_NAME=%s\nBIND=%s\nAGENTDECK_PROJECT=%s\n' "$token" "$password" "${PORT:-8787}" "$(quoted "$TEAM")" "${BIND_WANTED:-127.0.0.1}" "$PROJECT" > .env)
+else
+  owner="$(setting AGENTDECK_PROJECT)"
+  # From before the project was written down: it is this one when that is the usual one, or when it has containers.
+  if [ -z "$owner" ]; then
+    if [ "$PROJECT" = agentdeck ] || [ -n "$(docker compose -p "$PROJECT" ps -aq)" ]; then owner="$PROJECT"; put AGENTDECK_PROJECT "$PROJECT"; else owner=agentdeck; fi
+  fi
+  if [ "$owner" != "$PROJECT" ]; then
+    echo "The .env in this folder is the server '$owner', with its token and address. Set '$PROJECT' up from another copy of this repository." >&2
+    exit 1
+  fi
+  if ! grep -q '^BIND=' .env; then
+    # Servers set up before BIND existed listened on the network: keep that unless told otherwise.
+    put BIND "${BIND_WANTED:-0.0.0.0}"
+  elif [ -n "$BIND_WANTED" ]; then
+    put BIND "$BIND_WANTED"
+  fi
+  [ -z "${PORT:-}" ] || put PORT "$PORT"
 fi
+# .env alone decides: a variable of the same name in this shell would win over it.
+unset PORT TEAM_NAME TEAM_TOKEN POSTGRES_PASSWORD BIND
 docker compose -p "$PROJECT" up -d --build --wait
 TOKEN="$(sed -n 's/^TEAM_TOKEN=\([^,]*\).*/\1/p' .env)"
-PORT="$(sed -n 's/^PORT=//p' .env)"
-NAME="$(sed -n 's/^TEAM_NAME=//p' .env)"
+PORT="$(setting PORT)"
+NAME="$(setting TEAM_NAME)"
 print_invite "http://127.0.0.1:${PORT:-8787}" "$TOKEN" selfhosted "${NAME:-$TEAM}"
-BIND="$(sed -n 's/^BIND=//p' .env)"
+BIND="$(setting BIND)"
 if [ "$BIND" = "0.0.0.0" ]; then
   LAN="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || true)"
   [ -n "$LAN" ] && echo " Teammates on your network reach it at http://$LAN:${PORT:-8787} (invites from the app use this address)."

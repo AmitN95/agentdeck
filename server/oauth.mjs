@@ -3,6 +3,7 @@
 // tokens that rotate by themselves (see sessions.mjs). Clients are public and hold no secret, so what protects them is the
 // list of addresses a sign-in may return to, PKCE, and codes that work once.
 import { createHash, randomBytes } from 'node:crypto'
+import { cut, oneLine, readBody } from './input.mjs'
 
 const CODE_MS = 60_000
 const MAX_FORM = 16_384
@@ -46,14 +47,9 @@ const html = (status, body, returnsTo) => ({
 })
 
 async function form(req, HttpError) {
-  let size = 0
-  const chunks = []
-  for await (const c of req) {
-    size += c.length
-    if (size > MAX_FORM) throw new HttpError(413, 'body too large')
-    chunks.push(c)
-  }
-  return Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString('utf8')))
+  const text = await readBody(req, MAX_FORM)
+  if (text === null) throw new HttpError(413, 'body too large')
+  return Object.fromEntries(new URLSearchParams(text))
 }
 
 /** The request a client opens the page with; throws what is wrong with it. */
@@ -63,11 +59,16 @@ function asked(q, extra) {
   return { redirect_uri: q.redirect_uri, response_type: 'code', code_challenge: q.code_challenge, code_challenge_method: 'S256', state: String(q.state ?? '').slice(0, 1000), client_id: String(q.client_id ?? '').slice(0, 200) }
 }
 
-export function oauth({ keys, pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, ssoDays, browser, browserDays, now = Date.now }) {
-  const consent = async (params, base, error, withKey = true) => {
+export function oauth({ keys, pool, HttpError, signIns, teamName, redirects = [], adminHashes, attempts, challenges, browser, browserDays, now = Date.now }) {
+  /** `typed`: the name and the tick somebody had filled in, given back beside an error. */
+  const consent = async (params, base, address, error, typed = {}, withKey = true) => {
     const host = new URL(params.redirect_uri).host
     const hidden = Object.entries(params).map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`).join('')
-    const passkey = keys && withKey
+    // Each page with the passkey button makes a challenge, a row anybody can ask for: one address gets so many a minute, with
+    // those of the web page (core.mjs). Past that the page is there without the button.
+    const room = keys && withKey && !challenges?.limited(address)
+    if (room) challenges?.failed(address)
+    const passkey = room
       ? `<input type="hidden" id="passkey-answer" name="passkey"><button type="button" id="passkey-connect" data-challenge="${esc(await keys.challenge(null))}" data-rp="${esc(new URL(base).hostname)}" hidden>Connect with a passkey</button><script src="../passkey.js" defer></script>`
       : ''
     return html(
@@ -78,8 +79,8 @@ export function oauth({ keys, pool, HttpError, signIns, teamName, redirects = []
 <label for="code">Your invite code</label>
 <input id="code" name="code" type="password" autocomplete="off" spellcheck="false" required autofocus placeholder="adk1_…">
 <label for="name">Your name <span class="muted">(with the admin code)</span></label>
-<input id="name" name="name" autocomplete="name" maxlength="100">
-<label class="check"><input type="checkbox" name="manage" value="1"> Let this assistant invite and remove people (admins only)</label>
+<input id="name" name="name" autocomplete="name" maxlength="100"${typed.name ? ` value="${esc(typed.name)}"` : ''}>
+<label class="check"><input type="checkbox" name="manage" value="1"${typed.manage ? ' checked' : ''}> Let this assistant invite and remove people (admins only)</label>
 <button type="submit" class="primary">Connect</button>
 ${passkey}
 ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
@@ -135,8 +136,9 @@ ${footer}`,
       return html(400, `<h1>Cannot connect</h1><p class="error">${esc(e.message)}</p>`)
     }
     if (browser) return hosted(req, params, base)
-    if (req.method === 'GET') return consent(params, base)
-    if (await attempts.limited(address)) return consent(params, base, 'Too many wrong codes. Wait a minute and try again.', false)
+    if (req.method === 'GET') return consent(params, base, address)
+    const typed = { name: String(q.name ?? '').slice(0, 100), manage: q.manage === '1' }
+    if (await attempts.limited(address)) return consent(params, base, address, 'Too many wrong codes. Wait a minute and try again.', typed, false)
     let who
     try {
       if (keys && q.passkey) {
@@ -152,11 +154,11 @@ ${footer}`,
     } catch (e) {
       if (!(e instanceof HttpError)) throw e
       await attempts.failed(address)
-      return consent(params, base, q.passkey ? 'That passkey did not work. Use an invite code.' : 'That code did not work. Codes work once and run out after a while: ask your admin for a new one.')
+      return consent(params, base, address, q.passkey ? 'That passkey did not work. Use an invite code.' : 'That code did not work. Codes work once and run out after a while: ask your admin for a new one.', typed)
     }
     const admin = who.adminHash || who.role === 'admin'
     const scope = q.manage === '1' && admin ? 'mcp-admin' : 'mcp-agent'
-    const name = who.adminHash ? String(q.name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 100) || null : null
+    const name = who.adminHash ? cut(oneLine(q.name ?? ''), 100) || null : null
     return grant(params, who, scope, name)
   }
 
@@ -191,9 +193,7 @@ ${footer}`,
     if (!c || new Date(c.expires_at).getTime() <= now() || c.redirect_uri !== f.redirect_uri || c.challenge !== proof) {
       return refused(address, 'the sign-in code is wrong or has run out')
     }
-    // Someone who signs in with SSO is not kept longer through an assistant than their sign-on lasts.
-    const sso = c.member_id && (await pool.query('select 1 as x from sso_members where member_id = $1', [c.member_id])).rows.length
-    return answer(await signIns.open({ memberId: c.member_id, adminHash: c.admin_hash, scope: c.scope, name: c.name, ...(browser ? { maxMs: browserDays * 86_400_000 } : sso && ssoDays ? { maxMs: ssoDays * 86_400_000 } : {}) }))
+    return answer(await signIns.open({ memberId: c.member_id, adminHash: c.admin_hash, scope: c.scope, name: c.name, ...(browser ? { maxMs: browserDays * 86_400_000 } : {}) }))
   }
 
   return {
@@ -220,14 +220,9 @@ ${footer}`,
         // Nothing is stored: every client is the same public one, held to the allowed return addresses.
         let sent
         try {
-          const f = []
-          let size = 0
-          for await (const c of req) {
-            size += c.length
-            if (size > MAX_FORM) return bad('invalid_client_metadata', 'too large', 413)
-            f.push(c)
-          }
-          sent = JSON.parse(Buffer.concat(f).toString('utf8'))
+          const text = await readBody(req, MAX_FORM)
+          if (text === null) return bad('invalid_client_metadata', 'too large', 413)
+          sent = JSON.parse(text)
         } catch {
           return bad('invalid_client_metadata', 'send JSON')
         }
