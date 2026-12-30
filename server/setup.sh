@@ -31,11 +31,21 @@ done_preflight
 
 # A value for .env that Docker Compose reads back as it was typed: in quotes, a # is no comment and a $ no variable.
 # A backslash becomes a slash: Compose has rules of its own for them.
+# shellcheck disable=SC1003 # the two backslashes are one, for tr
 quoted() { printf '"%s"' "$(printf '%s' "$1" | tr '\r\n\\' '  /' | sed 's/"/\\"/g; s/\$/\\$/g')"; }
 # What .env says, without those quotes.
 setting() { sed -n "s/^$1=//p" .env | head -n 1 | sed -e '/^".*"$/{ s/^"//; s/"$//; s/\\\(.\)/\1/g; }'; }
 # Sets one line of .env.
 put() { local tmp; tmp="$(mktemp)"; grep -v "^$1=" .env > "$tmp" || true; echo "$1=$2" >> "$tmp"; cat "$tmp" > .env; rm -f "$tmp"; }
+
+# The projects started from this folder, as Docker Compose wrote them on their containers. For a .env from before 0.18, which
+# does not say whose it is.
+from_here() {
+  local dir
+  for dir in "$PWD" "$(pwd -P)"; do
+    docker ps -a --filter "label=com.docker.compose.project.working_dir=$dir" --format '{{.Label "com.docker.compose.project"}}'
+  done | sort -u
+}
 
 if [ ! -f .env ]; then
   token="$(openssl rand -hex 24)"
@@ -47,9 +57,18 @@ if [ ! -f .env ]; then
   (umask 077 && printf 'TEAM_TOKEN=%s\nPOSTGRES_PASSWORD=%s\nPORT=%s\nTEAM_NAME=%s\nBIND=%s\nAGENTDECK_PROJECT=%s\n' "$token" "$password" "${PORT:-8787}" "$(quoted "$TEAM")" "${BIND_WANTED:-127.0.0.1}" "$PROJECT" > .env)
 else
   owner="$(setting AGENTDECK_PROJECT)"
-  # From before the project was written down: it is this one when that is the usual one, or when it has containers.
   if [ -z "$owner" ]; then
-    if [ "$PROJECT" = agentdeck ] || [ -n "$(docker compose -p "$PROJECT" ps -aq)" ]; then owner="$PROJECT"; put AGENTDECK_PROJECT "$PROJECT"; else owner=agentdeck; fi
+    # From before the project was written down: the one started from here. With no container left to ask, only the usual one.
+    here="$(from_here)"
+    if [ -n "$here" ]; then
+      owner="${here%%$'\n'*}"
+      case $'\n'"$here"$'\n' in *$'\n'"$PROJECT"$'\n'*) owner="$PROJECT" ;; esac
+    elif [ "$PROJECT" = agentdeck ] || [ -n "$(docker compose -p "$PROJECT" ps -aq)" ]; then owner="$PROJECT"
+    else
+      echo "The .env in this folder does not say which server it belongs to. If that is '$PROJECT', add the line AGENTDECK_PROJECT=$PROJECT to it and run this again. If not, set '$PROJECT' up from another copy of this repository." >&2
+      exit 1
+    fi
+    [ "$owner" != "$PROJECT" ] || put AGENTDECK_PROJECT "$PROJECT"
   fi
   if [ "$owner" != "$PROJECT" ]; then
     echo "The .env in this folder is the server '$owner', with its token and address. Set '$PROJECT' up from another copy of this repository." >&2
@@ -62,6 +81,9 @@ else
     put BIND "$BIND_WANTED"
   fi
   [ -z "${PORT:-}" ] || put PORT "$PORT"
+  # Before 0.18 the name was written without quotes, and Compose cut it at a # or a $.
+  name="$(sed -n 's/^TEAM_NAME=//p' .env | head -n 1)"
+  case "$name" in \"* | \'*) ;; *[\#\$]*) put TEAM_NAME "$(quoted "$name")" ;; esac
 fi
 # .env alone decides: a variable of the same name in this shell would win over it.
 unset PORT TEAM_NAME TEAM_TOKEN POSTGRES_PASSWORD BIND

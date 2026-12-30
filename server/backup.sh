@@ -7,6 +7,8 @@ out=${1:-"agentdeck-team-$(date +%Y%m%d-%H%M%S).sql"}
 case "$out" in /*) ;; *) out="$PWD/$out" ;; esac
 cd "$(dirname "$0")"
 project=${AGENTDECK_PROJECT:-$(sed -n 's/^AGENTDECK_PROJECT=//p' .env 2>/dev/null || true)}
+# .env alone decides: a variable of the same name in this shell would win over it.
+unset PORT TEAM_NAME TEAM_TOKEN POSTGRES_PASSWORD BIND
 umask 077
 docker compose -p "${project:-agentdeck}" exec -T db pg_dump --clean --if-exists --no-owner -U agentdeck agentdeck > "$out.part"
 mv "$out.part" "$out"

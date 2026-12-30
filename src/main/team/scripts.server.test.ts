@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /** A copy of the folders the scripts need, and a `docker` that writes down what it was asked and answers a version. */
-function folder({ openssl = '' } = {}) {
+function folder({ openssl = '', docker = '' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agentdeck-scripts-'))
   for (const dir of ['server', 'deploy']) mkdirSync(join(root, dir))
   for (const f of ['setup.sh', 'upgrade.sh', 'backup.sh', 'restore.sh', 'docker-compose.yml', 'package.json']) cpSync(resolve('server', f), join(root, 'server', f))
@@ -19,8 +19,9 @@ function folder({ openssl = '' } = {}) {
   const files = (version: string) => writeFileSync(join(root, 'server', 'package.json'), `{\n  "name": "x",\n  "version": "${version}",\n  "private": true\n}\n`)
   tool(
     'docker',
-    `echo "PORT=$PORT TEAM_NAME=$TEAM_NAME $*" >> "${root}/asked"
+    `echo "PORT=$PORT TEAM_NAME=$TEAM_NAME TEAM_TOKEN=$TEAM_TOKEN POSTGRES_PASSWORD=$POSTGRES_PASSWORD BIND=$BIND $*" >> "${root}/asked"
 case "$*" in
+${docker}
   *"node -p"*) echo 1.0.0 ;;
   *"ps -q server"*) echo abc ;;
   inspect*) echo sha256:abc ;;
@@ -39,7 +40,10 @@ exit 0`
   return { root, files, run, env, code, asked: () => readFileSync(join(root, 'asked'), 'utf8') }
 }
 
-describe('setup.sh', () => {
+// bash, POSIX file modes and `:` in PATH: not on Windows, where the scripts run in WSL or Git Bash.
+const posix = process.platform !== 'win32'
+
+describe.runIf(posix)('setup.sh', () => {
   it('keeps a team name as it was typed, also with # and $', () => {
     const f = folder()
     const { status, out } = f.run('setup.sh', ['First #1 "$HOME" team'])
@@ -70,7 +74,7 @@ describe('setup.sh', () => {
   it('lets .env decide, not a variable of the same name in the shell', () => {
     const f = folder()
     f.run('setup.sh', ['First'], { TEAM_NAME: 'Other' })
-    expect(f.asked()).toContain('PORT= TEAM_NAME= compose -p agentdeck up')
+    expect(f.asked()).toContain('PORT= TEAM_NAME= TEAM_TOKEN= POSTGRES_PASSWORD= BIND= compose -p agentdeck up')
   })
 
   it('takes over a .env from before the project was written in it', () => {
@@ -82,6 +86,33 @@ describe('setup.sh', () => {
     expect(f.env()).toContain('AGENTDECK_PROJECT=agentdeck\n')
   })
 
+  it('asks Docker whose .env from before that is, and does not guess', () => {
+    const old = 'TEAM_TOKEN=tok\nPOSTGRES_PASSWORD=p\nPORT=8790\nTEAM_NAME=T\nBIND=127.0.0.1\n'
+    const other = { AGENTDECK_PROJECT: 'agentdeck-test' }
+    const mine = folder({ docker: '*working_dir=*) echo agentdeck-test ;;' })
+    writeFileSync(join(mine.root, 'server', '.env'), old)
+    const plain = mine.run('setup.sh')
+    expect(plain.status).toBe(1)
+    expect(plain.out).toContain("is the server 'agentdeck-test'")
+    expect(mine.run('setup.sh', [], other).status).toBe(0)
+    expect(mine.env()).toContain('AGENTDECK_PROJECT=agentdeck-test\n')
+    // Its containers are gone: it says how to go on, and names no other server.
+    const gone = folder()
+    writeFileSync(join(gone.root, 'server', '.env'), old)
+    const { status, out } = gone.run('setup.sh', [], other)
+    expect(status).toBe(1)
+    expect(out).toContain('add the line AGENTDECK_PROJECT=agentdeck-test')
+    expect(out).not.toContain("'agentdeck'")
+    expect(gone.env()).toBe(old)
+  })
+
+  it('repairs a team name an older version wrote without quotes', () => {
+    const f = folder()
+    writeFileSync(join(f.root, 'server', '.env'), 'TEAM_TOKEN=tok\nPOSTGRES_PASSWORD=p\nPORT=8787\nTEAM_NAME=Acme #1 $team\nBIND=127.0.0.1\n')
+    expect(f.code(f.run('setup.sh').out).n).toBe('Acme #1 $team')
+    expect(f.env()).toContain('TEAM_NAME="Acme #1 \\$team"\n')
+  })
+
   it('writes nothing when it cannot make a token', () => {
     const f = folder({ openssl: 'exit 0' })
     expect(f.run('setup.sh').status).toBe(1)
@@ -89,7 +120,7 @@ describe('setup.sh', () => {
   })
 })
 
-describe('upgrade.sh', () => {
+describe.runIf(posix)('upgrade.sh', () => {
   const env = 'TEAM_TOKEN=t\nAGENTDECK_PROJECT=agentdeck-test\n'
   it('says when nothing newer was there to install, and picks this folder’s server', () => {
     const f = folder()
@@ -117,9 +148,52 @@ describe('upgrade.sh', () => {
     execFileSync('git', ['init', '-q', f.root])
     expect(f.run('upgrade.sh').out).toContain('not a clone of AgentDeck')
   })
+
+  it('lets .env decide, not a variable of the same name in the shell', () => {
+    const f = folder()
+    writeFileSync(join(f.root, 'server', '.env'), env)
+    const shell = { PORT: '9999', TEAM_NAME: 'Other', TEAM_TOKEN: 'other', POSTGRES_PASSWORD: 'other', BIND: '0.0.0.0' }
+    const file = join(f.root, 'b.sql')
+    expect(f.run('upgrade.sh', ['--no-pull'], shell).status).toBe(0)
+    expect(f.run('backup.sh', [file], shell).status).toBe(0)
+    expect(f.run('restore.sh', [file], shell).status).toBe(0)
+    expect(f.asked()).toContain('up -d --build --wait')
+    expect(f.asked()).not.toMatch(/9999|[Oo]ther|0\.0\.0\.0/)
+  })
+
+  it('finds the server of a .env that does not name it, writes it down, and asks when there are several', () => {
+    const f = folder({ docker: '*working_dir=*) echo agentdeck-test ;;' })
+    writeFileSync(join(f.root, 'server', '.env'), 'TEAM_TOKEN=t')
+    expect(f.run('upgrade.sh', ['--no-pull']).status).toBe(0)
+    expect(f.asked()).not.toContain('-p agentdeck ')
+    expect(f.env()).toBe('TEAM_TOKEN=t\nAGENTDECK_PROJECT=agentdeck-test\n')
+    const two = folder({ docker: '*working_dir=*) printf "a\\nb\\n" ;;' })
+    writeFileSync(join(two.root, 'server', '.env'), 'TEAM_TOKEN=t\n')
+    const { status, out } = two.run('upgrade.sh', ['--no-pull'])
+    expect(status).toBe(1)
+    expect(out).toContain('with one of: a b')
+    expect(two.asked()).not.toContain(' compose -p')
+  })
+
+  it('names the image itself in the way back, as Compose lists the database’s too', () => {
+    const f = folder({ docker: '*"up -d --build"*) exit 1 ;;' })
+    writeFileSync(join(f.root, 'server', '.env'), env)
+    const { status, out } = f.run('upgrade.sh', ['--no-pull'])
+    expect(status).toBe(1)
+    expect(out).toContain('docker tag agentdeck-test-server:before-upgrade agentdeck-test-server && docker compose -p agentdeck-test up -d --no-build server')
+  })
+
+  it('keeps the image of the last server that worked when an upgrade is tried again', () => {
+    for (const [health, kept, tags] of [['healthy', 0, true], ['unhealthy', 0, false], ['unhealthy', 1, true]] as const) {
+      const f = folder({ docker: `inspect*Health*) echo ${health} ;;\n"image inspect"*) exit ${kept} ;;` })
+      writeFileSync(join(f.root, 'server', '.env'), env)
+      expect(f.run('upgrade.sh', ['--no-pull']).status).toBe(0)
+      expect(f.asked().includes(' tag sha256:abc agentdeck-test-server:before-upgrade'), `${health} ${kept}`).toBe(tags)
+    }
+  })
 })
 
-it('restore.sh clears the tables of now first, and only the further teams that are in the file', () => {
+it.runIf(posix)('restore.sh clears the tables of now first, and only the further teams that are in the file', () => {
   const f = folder()
   const file = join(f.root, 'b.sql')
   writeFileSync(file, 'CREATE SCHEMA team_a;\nselect 1;\n-- PostgreSQL database dump complete\n')
@@ -129,4 +203,16 @@ it('restore.sh clears the tables of now first, and only the further teams that a
   expect(sql.indexOf('drop table if exists')).toBeGreaterThan(-1)
   expect(sql.match(/drop schema.*/g)).toEqual(['drop schema if exists team_a cascade;'])
   expect(sql.indexOf('drop schema')).toBeLessThan(sql.indexOf('CREATE SCHEMA'))
+  // Every dropped table would be a notice that looks like an error.
+  expect(sql.startsWith('set client_min_messages = warning;')).toBe(true)
+})
+
+it.runIf(posix)('restore.sh names the further teams that the file does not have', () => {
+  const f = folder({ docker: '*nspname*) printf "team_a\\nteam_late_one\\n" ;;' })
+  const file = join(f.root, 'b.sql')
+  writeFileSync(file, 'CREATE SCHEMA team_a;\n-- PostgreSQL database dump complete\n')
+  const { status, out } = f.run('restore.sh', [file])
+  expect(status, out).toBe(0)
+  expect(out).toContain('the team late-one is not in this file')
+  expect(out).not.toContain('the team a is')
 })

@@ -326,7 +326,8 @@ server, stays as it is. `upgrade.sh` also prints how to go back, and says so whe
 Bash, run `~/.agentdeck/kit/server/upgrade.sh --no-pull` (the `.agentdeck` folder is in your Windows user folder).
 
 **Restoring.** `./restore.sh file.sql` also takes a backup made by an older version: it clears what is there and puts the backup
-back, all or nothing. A further team that is not in the file is left alone.
+back, all or nothing. A further team that is not in the file keeps its data in the database, but its address stops answering
+and cannot be used again; the script names such teams. To get one back, restore a backup that has it.
 
 **A second server on one computer** needs its own copy of the repository, since `.env` belongs to one server:
 `AGENTDECK_PROJECT=other PORT=8788 ./setup.sh "Other team"` there.

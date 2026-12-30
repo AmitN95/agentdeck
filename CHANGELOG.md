@@ -124,9 +124,10 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 ### Fixed: team server
 
 - Several servers can start at once on one database, and a start leaves tables alone that are already up to date.
-- `restore.sh` restores backups made by older versions.
-- `setup.sh` keeps a team name with `#` or `$`, and refuses to set up a second server from the first one's folder.
-- `upgrade.sh` pulls only in a clone of AgentDeck, and says when there was nothing newer to install.
+- `restore.sh` restores backups made by older versions, and names the further teams a backup does not have.
+- `setup.sh` keeps a team name with `#` or `$` (run it again to repair one that was cut), and refuses to set up a second server from the first one's folder.
+- `upgrade.sh` pulls only in a clone of AgentDeck, and says when there was nothing newer to install. It finds a second server by
+  its folder, ignores variables in your shell that `.env` also sets, and the way back it prints after a failed upgrade works.
 - `TRUSTED_PROXIES` in `server/.env` had no effect with Docker Compose. The Postgres image is pinned.
 - Railway deploys ended in an error instead of printing the invite code. Google Cloud skipped a deploy of changes that were not committed.
 - The creator's private agents and profiles stay after their sign-in is renewed.
