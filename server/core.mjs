@@ -1155,6 +1155,8 @@ export function teamServer({
       // as it is; anything it would add or change waits, under their name, for somebody else.
       const held = second && l.replace === true && !who.owner && status === null && !(before && before.status === null && replacedAs(before, { ...lesson, status, meta }) === null)
       if (held) status = 'suggested'
+      // Whoever writes over a lesson, or adds one that waits, is its latest author: they cannot be the one who approves it.
+      const theirs = held || (second && l.replace === true && !who.owner && replacedAs(before, { ...lesson, status, meta }) !== null)
       // Sent again (an outbox retry): stored already, so there is nothing to check, add or count.
       if (before && l.replace !== true) return { ok: true, ...(status && !sent ? { waiting: true } : {}) }
       // Erased stays erased: a restored backup does not bring the text back.
@@ -1173,8 +1175,8 @@ export function teamServer({
         const { rowCount } = await pool.query(
           `insert into learnings (id, repo, text, author, session, agent, created_at, status, meta, author_id)
            values ($1, $2, $3, $4, $5, $6, least($7::timestamptz, now()), $8, $9, $10)
-           on conflict (id) do ${l.replace === true ? `update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta${held ? ', author_id = excluded.author_id' : ''}` : 'nothing'}`,
-          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true && !held ? null : ownerOf(who)]
+           on conflict (id) do ${l.replace === true ? `update set repo = excluded.repo, text = excluded.text, author = excluded.author, session = excluded.session, agent = excluded.agent, created_at = excluded.created_at, status = excluded.status, meta = excluded.meta${theirs ? ', author_id = excluded.author_id' : ''}` : 'nothing'}`,
+          [lesson.id, lesson.repo, lesson.text, lesson.author, lesson.session, lesson.agent, lesson.createdAt, status, meta, l.replace === true && !theirs ? null : ownerOf(who)]
         )
         stored = rowCount > 0
       } finally {
@@ -1198,6 +1200,8 @@ export function teamServer({
       if (who.role !== 'admin' && (await reviewBy()) !== 'members') throw new HttpError(403, 'only the team admin can approve or reject suggested lessons')
       const sent = await body(req)
       const { id, action, text } = sent
+      // The text the approver had in front of them, from a page that says so: another one is not approved in its place.
+      const opened = typeof sent.read === 'string' ? sent.read : null
       // Details sent with an approval replace the lesson's; without them they stay as they are.
       const meta = sent.meta === undefined ? undefined : await metaOf(sent.meta, who)
       const second = await secondPerson()
@@ -1216,6 +1220,7 @@ export function teamServer({
         if (seen.includes(false)) throw new HttpError(403, 'this lesson is also for a repository you have no access to in this team; ask one of its admins to decide')
         await acceptRepo(row.repo, who)
         if (action === 'approve' && row.status && second && row.author_id === ownerOf(who)) throw new HttpError(409, 'someone else has to approve your own lesson')
+        if (action === 'approve' && opened !== null && opened !== row.text) throw new HttpError(409, 'this lesson was changed after you opened it: read it again')
         let kind = null
         const reworded = action === 'approve' && edited !== null && norm(edited) !== norm(row.text)
         const redetailed = action === 'approve' && meta !== undefined && details(meta) !== details(row.meta)

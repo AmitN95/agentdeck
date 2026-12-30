@@ -59,6 +59,37 @@ describe('a second person approves', () => {
     expect((await s.one(theirs.id)).status).toBeNull()
   })
 
+  it('is not got round by restoring it as waiting or rejected, then approving it', async () => {
+    const s = await scene()
+    for (const status of ['suggested', 'rejected']) {
+      const added = lesson()
+      await s.call('POST', '/v1/learnings', { ...added, status, replace: true }, s.dana.token)
+      expect((await s.decide({ id: added.id, action: 'approve' }, s.dana.token)).status, status).toBe(409)
+      // Over somebody else's, with words of her own.
+      const lees = lesson()
+      await s.call('POST', '/v1/learnings', lees, s.lee.token)
+      await s.call('POST', '/v1/learnings', { ...lees, text: `Dana says ${status}`, status, replace: true }, s.dana.token)
+      expect((await s.decide({ id: lees.id, action: 'approve' }, s.dana.token)).status, status).toBe(409)
+      expect((await s.decide({ id: lees.id, action: 'approve' }, s.noa.token)).status, status).toBe(200)
+    }
+    // Put back as it was, it is still Lee's: Dana may approve it.
+    const same = lesson()
+    await s.call('POST', '/v1/learnings', same, s.lee.token)
+    await s.call('POST', '/v1/learnings', { ...same, author: 'Lee', status: 'suggested', replace: true }, s.dana.token)
+    expect((await s.decide({ id: same.id, action: 'approve' }, s.dana.token)).status).toBe(200)
+  })
+
+  it('approves the text that was read, not one changed since', async () => {
+    const s = await scene()
+    const l = lesson()
+    await s.call('POST', '/v1/learnings', l, s.dana.token)
+    await s.decide({ id: l.id, action: 'approve', text: 'something else' }, s.lee.token)
+    const late = await s.decide({ id: l.id, action: 'approve', read: l.text }, s.noa.token)
+    expect([late.status, late.body.error]).toEqual([409, 'this lesson was changed after you opened it: read it again'])
+    expect((await s.one(l.id)).status).toBe('suggested')
+    expect((await s.decide({ id: l.id, action: 'approve', read: 'something else' }, s.noa.token)).body.kind).toBe('approved')
+  })
+
   it('keeps in the history that a person saved it', async () => {
     const s = await scene()
     const l = lesson()
