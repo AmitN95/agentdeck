@@ -42,9 +42,11 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 
 ### Changed
 
-- A new session is **Ready** until you ask something of it, and one that ended with an error says so.
+- A new session is **Ready** until you ask something of it, and one that ended with an error says so. A Ready session is not
+  counted as waiting for you, and quitting AgentDeck does not mark sessions as done or failed.
 - A work plan starts with **Start the plan** (it was **Go**).
-- Closing a form with text in it, and rejecting a lesson, ask first.
+- Closing a form with text in it, or a new invite code, and rejecting a lesson, ask first. So does Escape in a review comment.
+- Closing the ticket list after queueing from it also closes an empty **New session**. **Add tasks** says which agents are not installed.
 - A branch that has its own `.agentdeck` in git cannot be used for a new session: rename or remove it first.
 - Where a team asks for a second person, the app says when a lesson you changed or restored waits for somebody else.
 - Team server: emails, phone and ID numbers in shared text are saved with a warning. The creator can have them refused or not checked.
@@ -91,7 +93,8 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Archiving** with "delete the branch" could lose commits: when the base branch was gone, something else was checked out, or the folder had been deleted. A copy is always kept.
   When git cannot read the worktree (its project was moved, say), the folder is moved to `~/.agentdeck/set-aside` instead of
   removed. Nothing can start in a session while it is archived.
-- **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh or Escape.
+- **Typed work** is kept: Initial context drafts, several tasks, review comments, lesson edits and settings survive a refresh, another tab or Escape.
+- **Review comments** follow their line when the agent moves it, and are sent with the line it is on now. One whose line is gone stays in view.
 - **Pressing twice** no longer resumes, commits, invites, accepts or sends twice. Two agents could start in one worktree.
 - **Sign-in:** a team added by address and token was signed out after its first renewal and a restart.
 - **Projects** with similar names, or names without Latin letters, shared lessons and tools.
@@ -108,8 +111,10 @@ full review before this release fixed many weaknesses and bugs. **0.17.2 and ear
 - **Lessons a server never takes** (a key, too long, a repository it does not accept) no longer wait for ever: you see why and keep
   the text. Importing a backup goes on past them.
 - **Offline teams** are shown as offline, with the reason, and a teammate is not announced as finished when the server cannot be reached.
+  **Help** stays in the sidebar, and Initial context says it cannot be saved now.
 - **Errors** say why in plain words, and the Stopped notice no longer covers the terminal.
-- **Reading:** clearer text in the light theme, Hebrew and English mixed in the right order, more room in small windows. `⌘1` to
+- **Reading:** clearer text in the light theme, Hebrew and English mixed in the right order, more room in small windows. In a split view every button can be
+  reached, and the Overview no longer covers **Save learning**. `⌘1` to
   `⌘9` follow the order of the sidebar.
 - **Vault:** choosing a different folder left out what the previous one had been given.
 - **Review agents** with `$` or a backtick in their name reach Claude Code and Ollama as plain text.
