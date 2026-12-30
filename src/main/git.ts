@@ -1,8 +1,8 @@
 import type { DiffResult } from '../shared/types'
-import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -40,19 +40,20 @@ export const BRANCH_NAME = /^(?!-)(?!.*\.\.)(?!.*\/\/)(?!.*@\{)[\w./-]{1,200}(?<
 
 /**
  * A worktree on a branch that already exists: the local one, or origin's (tracked). git refuses a branch that is
- * checked out in another folder; that message is made plain.
+ * checked out in another folder; that message is made plain. Answers whether it made the local branch.
  */
-export async function addExistingWorktree(repo: string, path: string, branch: string): Promise<void> {
+export async function addExistingWorktree(repo: string, path: string, branch: string): Promise<boolean> {
   const local = await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
   try {
     if (local) {
       await git(repo, ['worktree', 'add', path, branch])
-      return
+      return false
     }
     await git(repo, ['fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]).catch(() => {
       throw new Error(`No branch ${branch} here or on origin.`)
     })
     await git(repo, ['worktree', 'add', '--track', '-b', branch, path, `origin/${branch}`])
+    return true
   } catch (e) {
     const m = /is already (?:checked out|used by worktree) at '([^']+)'/.exec((e as Error).message)
     if (m) throw new Error(`${branch} is checked out in ${m[1]}. Switch that folder to another branch first.`)
@@ -83,9 +84,9 @@ export async function removeWorktree(repo: string, path: string, branch: string,
 
 
 /** Like git(), with text on its standard input. */
-export function gitInput(cwd: string, args: string[], input: string): Promise<string> {
+export function gitInput(cwd: string, args: string[], input: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
+    const child = execFile('git', args, { cwd, env, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (error, stdout) => (error ? reject(error) : resolve(stdout)))
     // git may exit before it reads: its own error says why, and the broken pipe must not end the app.
     child.stdin!.on('error', () => {})
     child.stdin!.end(input)
@@ -104,19 +105,103 @@ function nameStatus(out: string): { status: string; path: string; from?: string 
   return files
 }
 
+/** How much of a diff is read: more than anybody reads, and little enough for the window to stay quick. */
+export const PATCH_LIMITS = { file: 1_000_000, all: 10_000_000 }
+const HEAD = 'diff --git '
+
+/** A patch as git writes it, in pieces. A file past the limits keeps its heading, with a line saying why its text is not there. */
+export class CappedPatch {
+  private readonly files: { text: string; dropped: boolean }[] = []
+  private size = 0
+  private rest = ''
+  private lineStart = true
+
+  constructor(private readonly limits = PATCH_LIMITS) {}
+
+  add(piece: string): void {
+    const text = this.rest + piece
+    this.rest = ''
+    for (let at = 0; at < text.length; ) {
+      if (this.lineStart) {
+        // Content lines start with a space, + or -, so this is always the next file. It may be cut off at the end.
+        if (text.length - at < HEAD.length && HEAD.startsWith(text.slice(at))) return void (this.rest = text.slice(at))
+        if (text.startsWith(HEAD, at)) this.files.push({ text: '', dropped: false })
+      }
+      const nl = text.indexOf('\n', at)
+      const end = nl < 0 ? text.length : nl + 1
+      this.keep(text.slice(at, end))
+      this.lineStart = nl >= 0
+      at = end
+    }
+  }
+
+  private keep(line: string): void {
+    const file = this.files.at(-1)
+    if (!file || file.dropped) return
+    file.text += line
+    this.size += line.length
+    const big = file.text.length > this.limits.file
+    // Its first line is always kept whole: it names the file.
+    if ((!big && this.size <= this.limits.all) || !file.text.includes('\n')) return
+    this.size -= file.text.length
+    file.text = `${file.text.slice(0, file.text.indexOf('\n'))}\n${big ? 'Too large to show here' : 'Not shown: there are too many changes to show them all'}. Open the folder to read it.\n`
+    file.dropped = true
+  }
+
+  text(): string {
+    return this.files.map((f) => f.text).join('')
+  }
+}
+
+/** Runs `git diff` into `out` as it is written, so that a very large one is never held whole. */
+function streamPatch(worktree: string, args: string[], out: CappedPatch, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const p = spawn('git', ['-C', worktree, '-c', 'core.quotepath=false', 'diff', ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let err = ''
+    p.stdout.setEncoding('utf8').on('data', (d: string) => out.add(d))
+    p.stderr.setEncoding('utf8').on('data', (d: string) => (err = (err + d).slice(-2000)))
+    p.on('error', reject)
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err.trim() || `git diff stopped (${code})`))))
+  })
+}
+
+/** Whether git can read a new file. A repository inside this one ends in a slash: it is listed, not read. */
+function canRead(worktree: string, file: string): boolean {
+  if (file.endsWith('/')) return false
+  try {
+    if (!lstatSync(join(worktree, file)).isSymbolicLink()) accessSync(join(worktree, file), constants.R_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The new files' text, in one go: an index of their own names them as "to be added", so yours is not touched. */
+async function untrackedPatch(worktree: string, files: string[], out: CappedPatch): Promise<void> {
+  const readable = files.filter((f) => canRead(worktree, f))
+  if (!readable.length) return
+  const dir = mkdtempSync(join(tmpdir(), 'agentdeck-diff-'))
+  const env = { ...process.env, GIT_INDEX_FILE: join(dir, 'index') }
+  try {
+    await gitInput(worktree, ['--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'], readable.join('\0'), env)
+    await streamPatch(worktree, [], out, env)
+  } catch (e) {
+    // They are still in the list of files.
+    console.error('new files:', (e as Error).message)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 /** Everything the session changed since it branched: commits, working tree, and untracked files. */
 export async function diffSinceBase(worktree: string, base: string): Promise<DiffResult> {
   const mergeBase = (await git(worktree, ['merge-base', base, 'HEAD'])).trim()
   const stat = await git(worktree, ['diff', '--stat', mergeBase])
-  let patch = await git(worktree, ['-c', 'core.quotepath=false', 'diff', mergeBase])
+  const shown = new CappedPatch()
+  await streamPatch(worktree, [mergeBase], shown)
   const untracked = (await git(worktree, ['ls-files', '-z', '--others', '--exclude-standard'])).split('\0').filter(Boolean)
-  for (const file of untracked) {
-    // `git diff --no-index` exits 1 when files differ, which is always the case here.
-    const out = await git(worktree, ['-c', 'core.quotepath=false', 'diff', '--no-index', '--', '/dev/null', file]).catch(
-      (e: { stdout?: string }) => e.stdout ?? ''
-    )
-    patch += out
-  }
+  await untrackedPatch(worktree, untracked, shown)
+  const patch = shown.text()
   const untrackedStat = untracked.length ? `\n${untracked.length} untracked file(s): ${untracked.join(', ')}\n` : ''
   // What is not committed yet can be committed, file by file; the rest of the list is already in commits.
   const pending = nameStatus(await git(worktree, ['diff', '--name-status', '-z', 'HEAD']))
@@ -145,9 +230,9 @@ export async function commitAll(worktree: string, message: string, files?: strin
   return (await git(worktree, ['log', '-1', '--format=%h %s'])).trim()
 }
 
-/** Whether the repository itself keeps this file, so that writing to it would show up as a change to commit. */
+/** Whether the repository itself keeps this file, so that writing to it would show up as a change to commit. When git cannot say: yes. */
 export const tracksFile = (worktree: string, path: string): Promise<boolean> =>
-  git(worktree, ['ls-files', '-z', '--', path]).then((out) => !!out, () => false)
+  git(worktree, ['ls-files', '-z', '--', path]).then((out) => !!out, (e: Error) => !/not a git repository/i.test(e.message))
 
 export async function excludeInRepo(repo: string, pattern: string): Promise<void> {
   const { appendFile, mkdir, readFile } = await import('node:fs/promises')
