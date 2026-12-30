@@ -272,6 +272,8 @@ export function App() {
   const ordered = tree.flatMap((t) => t.projects.flatMap((p) => p.sessions))
   const multiTeam = (teams?.teams.length ?? 1) > 1
   const offline = teams?.teams.filter((t) => !t.ok) ?? []
+  // Only a self-hosted server has help. Out of reach, it cannot say whether it does: Help stays, and says so.
+  const helpAway = offline.filter((t) => t.backend === 'selfhosted')
   const pending = teams?.teams.reduce((n, t) => n + t.pending, 0) ?? 0
 
   const active = sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null
@@ -357,7 +359,7 @@ export function App() {
             <Icon name="tools" size={14} />
             <span className="view-name">Tools</span>
           </button>
-          {help.teams.length > 0 && (
+          {(help.teams.length > 0 || helpAway.length > 0) && (
             <button aria-current={view === 'help' ? 'page' : undefined} className={view === 'help' ? 'on' : ''} onClick={() => setView('help')} title={help.count ? `Help: ${help.count} waiting for you` : 'Help'}>
               <Icon name="helping" size={14} />
               <span className="view-name">Help</span>
@@ -526,7 +528,7 @@ export function App() {
         {view === 'overview' ? (
           <Dashboard onPlan={(key) => (setView('sessions'), setOpenPlan(key))} away={away} sessions={sessions} teammates={teammates} teams={teams} onOpen={openSession} onTools={() => openTools('ideas')} onReview={() => openTools('review')} />
         ) : view === 'help' ? (
-          <HelpView loaded={help.loaded} failed={help.failed} offline={offline} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpAsk.team} asked={helpAsk.n} sessions={sessions} onOpen={openSession} />
+          <HelpView loaded={help.loaded} failed={help.failed} offline={helpAway} teams={help.teams} reload={help.reload} setWaiting={help.setWaiting} team={helpAsk.team} asked={helpAsk.n} sessions={sessions} onOpen={openSession} />
         ) : view === 'tools' ? (
           <ToolsPanel tab={toolsAsk.tab} asked={toolsAsk.n} onAddTeam={() => setShowTeam(true)} />
         ) : active ? (
@@ -1147,7 +1149,8 @@ function NewSession({
             sources={sources}
             onConnect={() => (setChoosing(false), leave(onConnect))}
             sessions={sessions}
-            onClose={() => setChoosing(false)}
+            // Queued from here, and nothing else typed: there is no session left to start.
+            onClose={(queued) => (setChoosing(false), queued && !typed && !ticket && onClose())}
             onOpenSession={(id) => (setChoosing(false), leave(() => onOpenSession(id)))}
             onStart={(i) => (setTicket(i), (!title.trim() || title === ticketName) && setTitle(`${i.identifier} ${i.title}`), setChoosing(false))}
           />

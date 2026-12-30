@@ -64,6 +64,8 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
   const [model, setModel] = useState(asked === 'shell' ? '' : editing?.queue.tasks[0]?.model ?? prefill?.model ?? '')
   const [profiles, setProfiles] = useState<ProfileView[]>([])
   const [profileId, setProfileId] = useState(prefill?.profile ?? '')
+  const [installed, setInstalled] = useState<Partial<Record<AgentId, string | null>> | null>(null)
+  useEffect(() => void window.api.agents?.().then((a) => setInstalled(a ?? null), () => {}), [])
   useEffect(() => void window.api.profiles?.().then((v) => setProfiles(v?.profiles ?? []), () => {}), [])
   const [start] = useState(() => editing?.queue.tasks.map((t) => t.prompt).join('\n') ?? '')
   const [text, setText] = useState(editing ? start : prefill?.text ?? '')
@@ -183,7 +185,7 @@ export function AddTasks({ projects, teams, settings, editing, prefill, onProjec
         <div className="row field-row">
           <label className="grow">Agent
             <select aria-label="Agent" value={agent} onChange={(e) => (setAgent(e.target.value as AgentId), setModel(''))}>
-              {AGENT_IDS.map((a) => <option key={a} value={a}>{AGENTS[a].label}</option>)}
+              {AGENT_IDS.map((a) => <option key={a} value={a}>{AGENTS[a].label}{!team && installed && !installed[a] ? ' (not installed)' : ''}</option>)}
             </select>
           </label>
           <label className="grow">Model

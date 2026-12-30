@@ -67,4 +67,11 @@ describe('Add tasks keeps what you typed', () => {
     expect(screen.queryByLabelText('New project name')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
   })
+
+  it('says which agents are not installed', async () => {
+    stubApi({ agents: vi.fn(() => Promise.resolve({ claude: '/c', codex: null })) })
+    render(<AddTasks projects={projects} teams={[]} settings={DEFAULT_SETTINGS} onProjects={() => {}} onClose={vi.fn()} onDone={vi.fn()} />)
+    expect(await screen.findByRole('option', { name: 'Codex (not installed)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Claude Code' })).toBeTruthy()
+  })
 })

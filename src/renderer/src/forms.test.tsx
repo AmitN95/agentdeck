@@ -199,3 +199,8 @@ it('an unreachable team does not tell its admin that only an admin approves; cod
   stubApi({ reviewList: vi.fn(async () => ({ suggested: [l], approved: [], history: [], tally: [] })), teams: vi.fn(async () => ({ teams: [{ id: 't1', ok: false }] })) }); render(<ReviewDialog onClose={vi.fn()} />)
   expect(await screen.findByText(/Cannot reach the server of Acme/)).toBeTruthy(); expect(screen.queryByText(/Only the admin/)).toBeNull(); expect(screen.getByText('npm ci').tagName).toBe('CODE')
 })
+it('Initial context of a team out of reach cannot be saved, and does not offer its admin to propose', async () => {
+  stubApi({ contexts: vi.fn(async () => [{ teamId: 't8', teamName: 'Acme', personal: false, admin: false, shared: true, error: 'fetch failed', repos: [], entries: [] }]) }); render(<InitialContextPanel />)
+  await waitFor(() => expect(document.querySelector('textarea')).not.toBeNull()); fireEvent.change(document.querySelector('textarea')!, { target: { value: 'x' } })
+  expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true); expect(screen.getByText(/Cannot save now/)).toBeTruthy(); expect(screen.queryByRole('button', { name: 'Propose' })).toBeNull()
+})

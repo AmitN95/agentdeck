@@ -35,13 +35,14 @@ const ago = (iso: string) => {
 const STATE_ICON: Record<string, IconName> = { triage: 'alert', backlog: 'list', unstarted: 'issue', started: 'play', completed: 'check', canceled: 'close' }
 
 /** Open Linear tickets and GitHub issues: filter, search, sort, read one and start a session on it. */
-export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClose, onConnect }: {
+export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClose: closed, onConnect }: {
   /** The ones you have connected (at least one). */
   sources: TicketSource[]
   sessions: Session[]
   onStart: (i: Ticket) => void
   onOpenSession: (id: string) => void
-  onClose: () => void
+  /** `queued`: tickets were queued here. */
+  onClose: (queued: boolean) => void
   /** Opens Settings where trackers are connected. */
   onConnect: () => void
 }) {
@@ -67,6 +68,8 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
   const [queueing, setQueueing] = useState(false)
   const [queued, setQueued] = useState<string[]>([])
   const [done, setDone] = useState('')
+  const queuedAny = useRef(false)
+  const onClose = () => closed(queuedAny.current)
   const asked = useRef(0)
   const list = useRef<HTMLDivElement>(null)
   const { scope, filters } = view
@@ -245,7 +248,7 @@ export function TicketBrowser({ sources, sessions, onStart, onOpenSession, onClo
                 onRemove={(i) => setPicked((p) => p.filter((x) => x.id !== i.id))}
                 onReorder={setPicked}
                 onCancel={() => setQueueing(false)}
-                onQueued={(n) => (setQueueing(false), setPicked([]), setDone(`${n} queued. Follow them in the task queue.`), loadQueued())}
+                onQueued={(n) => ((queuedAny.current = true), setQueueing(false), setPicked([]), setDone(`${n} queued. Follow them in the task queue.`), loadQueued())}
               />
             ) : current ? (
               <>

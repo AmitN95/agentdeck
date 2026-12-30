@@ -231,6 +231,7 @@ function Editor({
   remove?: () => Promise<void>
 }) {
   const project = scope !== TEAM_SCOPE
+  const offline = view.shared && !!view.error
   // Files are read in the background: they join what is typed by then.
   const now = useRef(draft)
   now.current = draft
@@ -334,12 +335,13 @@ function Editor({
       <div className="row ctx-actions">
         <button
           className="primary"
-          disabled={busy || !dirty || tooBig || blank}
+          disabled={busy || !dirty || tooBig || blank || offline}
           onClick={() => void save(draft)}
-          title={view.shared && !view.admin ? 'The admin approves it before teammates get it.' : undefined}
+          title={!offline && view.shared && !view.admin ? 'The admin approves it before teammates get it.' : undefined}
         >
-          {view.shared && !view.admin ? 'Propose' : 'Save'}
+          {!offline && view.shared && !view.admin ? 'Propose' : 'Save'}
         </button>
+        {offline && <span className="muted small">Cannot save now. What you type stays here until AgentDeck closes.</span>}
         {remove && view.admin && (
           <button className="ghost" disabled={busy} onClick={() => confirm(`Remove this context from ${project ? scope : view.teamName}? New sessions stop getting it.`) && void remove()}>
             Remove

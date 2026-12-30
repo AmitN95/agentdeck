@@ -155,3 +155,26 @@ it('changing the session scrolls to it, also where scrolling returns a promise',
     await waitFor(() => expect(container.querySelectorAll('.session')[0].className).toContain('active')); expect(scroll).toHaveBeenCalled()
   } finally { delete (Element.prototype as any).scrollIntoView }
 })
+it('Help stays when its team is out of reach, and says so', async () => {
+  setup({ helpTeams: vi.fn(async () => []), teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 'personal', name: 'Personal', ok: true, pending: 0 }, { id: 't', name: 'Acme', backend: 'selfhosted', ok: false, pending: 0 }] })) }); render(<App />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Help' }))
+  expect(await screen.findByText(/reach.*Acme|Acme.*reach/i)).toBeTruthy()
+})
+it('a team of another kind that is out of reach does not bring Help', async () => {
+  setup({ teams: vi.fn(async () => ({ user: 'A', teams: [{ id: 't', name: 'Acme', backend: 'supabase', ok: false, pending: 0 }] })) }); render(<App />)
+  await screen.findAllByText('Acme'); expect(screen.queryByRole('button', { name: 'Help' })).toBeNull()
+})
+it.each([['', false], ['My own work', true]])('after queueing tickets, closing them closes New session too unless something is typed (%s)', async (typed, stays) => {
+  setup(); render(<App />); await screen.findByTitle('New session from a ticket')
+  const d = await newDialog()
+  if (typed) await userEvent.type(within(d).getByLabelText(/^Name it/), typed)
+  await userEvent.click(within(d).getByRole('button', { name: 'From a ticket' }))
+  const b = await screen.findByRole('dialog', { name: 'Tickets' })
+  await userEvent.click(await within(b).findByRole('checkbox', { name: 'Select a/b#7' }))
+  fireEvent.keyDown(within(b).getByRole('searchbox'), { key: 'Enter', ctrlKey: true })
+  const go = await within(b).findByRole('button', { name: /Queue them|need a project/ })
+  if (/need/.test(go.textContent!)) await userEvent.selectOptions(within(b).getByLabelText('Project for a/b#7'), '/a')
+  await userEvent.click(await within(b).findByRole('button', { name: 'Queue them' }))
+  await within(b).findByText(/1 queued/); await userEvent.click(within(b).getByRole('button', { name: 'Close' }))
+  expect(!!screen.queryByRole('dialog', { name: 'New session' })).toBe(stays)
+})
