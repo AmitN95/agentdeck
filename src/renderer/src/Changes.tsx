@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReviewComment } from '../../shared/review-comments'
 import { ConfirmDialog } from './Confirm'
+import { useDiscard } from './Discard'
 import { cleanError } from './errors'
 import type { DiffResult, Session } from '../../shared/types'
 import { Icon } from './Icon'
@@ -51,8 +52,11 @@ export function patchLines(chunk: string): DiffLine[] {
   })
 }
 
-// The line's text is part of the key: once the agent edits it, an unsent comment is not shown beside something else.
+// The line's text is part of the key: two comments on one line number, before and after an edit, are two.
 const keyOf = (c: Pick<ReviewComment, 'path' | 'line' | 'side' | 'code'>) => `${c.side}:${c.line}:${c.path}:${c.code}`
+/** Whether it is open for editing, and what it said before. */
+const boxed = (writing: ReviewComment[], c: ReviewComment) => writing.some((w) => keyOf(w) === keyOf(c))
+const savedText = (comments: ReviewComment[], w: ReviewComment) => comments.find((c) => keyOf(c) === keyOf(w))?.text
 
 /** What you have not finished here, per session. It stays while you look at the terminal or another session. */
 interface Draft {
@@ -69,7 +73,7 @@ const draftOf = (id: string): Draft => {
   return drafts.get(id)!
 }
 
-/** Where a comment being typed belongs now: its line, or the nearest line with the same text once lines above it moved. -1: gone. */
+/** Where a comment belongs now: its line, or the nearest line with the same text once lines above it moved. -1: gone. */
 export function placeOf(lines: DiffLine[], w: Pick<ReviewComment, 'line' | 'side' | 'code'>): number {
   let best = -1
   lines.forEach((l, i) => {
@@ -79,11 +83,16 @@ export function placeOf(lines: DiffLine[], w: Pick<ReviewComment, 'line' | 'side
   return best
 }
 
-function CommentBox({ comment, label, onSave, onCancel }: { comment: ReviewComment; label: string; onSave: (text: string) => void; onCancel: () => void }) {
+function CommentBox({ comment, saved = '', label, onSave, onCancel: cancel }: { comment: ReviewComment; /** What it says when nothing here is kept. */ saved?: string; label: string; onSave: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState(comment.text)
+  const { close: onCancel, ask } = useDiscard(!!text.trim() && text.trim() !== saved, cancel)
+  const box = useRef<HTMLTextAreaElement>(null)
+  // A new diff can draw the box again while you type: go on where the text ends.
+  useEffect(() => box.current?.setSelectionRange(text.length, text.length), [])
   return (
     <div className="comment-box">
       <textarea
+        ref={box}
         autoFocus
         rows={3}
         dir="auto"
@@ -101,6 +110,7 @@ function CommentBox({ comment, label, onSave, onCancel }: { comment: ReviewComme
         <button className="primary" disabled={!text.trim()} onClick={() => onSave(text.trim())}>Comment</button>
         <button onClick={onCancel}>Cancel</button>
       </div>
+      {ask}
     </div>
   )
 }
@@ -116,40 +126,50 @@ interface PatchActs {
   remove: (c: ReviewComment) => void
 }
 
+function SavedComment({ comment, acts }: { comment: ReviewComment; acts: PatchActs }) {
+  return (
+    <div className="comment">
+      <span dir="auto">{comment.text}</span>
+      <button className="link" onClick={() => acts.write({ ...comment })}>Edit</button>
+      <button className="link" onClick={() => acts.remove(comment)}>Remove</button>
+    </div>
+  )
+}
+
 /** One file's diff. Kept as it is while you type elsewhere: a large one takes long to draw. */
 const FilePatch = memo(function FilePatch({ path, lines, reviewable, comments, writing, acts }: { path: string; lines: DiffLine[]; reviewable: boolean; comments: ReviewComment[]; writing: ReviewComment[]; acts: PatchActs }) {
   const [all, setAll] = useState(false)
   const boxes = new Map(writing.filter((w) => w.path === path).map((w) => [placeOf(lines, w), w]))
-  const shown = all || Math.max(...boxes.keys()) >= CAP ? lines : lines.slice(0, CAP)
+  // Several lines can say the same, so one line can hold more than one comment.
+  const notes = new Map<number, ReviewComment[]>()
+  for (const c of comments) {
+    if (c.path !== path || boxed(writing, c)) continue
+    const at = placeOf(lines, c)
+    notes.set(at, [...(notes.get(at) ?? []), c])
+  }
+  const shown = all || Math.max(...boxes.keys(), ...notes.keys()) >= CAP ? lines : lines.slice(0, CAP)
   if (!lines.length) return <div>No text to show.</div>
   return (
     <>
       {shown.map((l, i) => {
         const at = reviewable ? l.at : undefined
         const here = at && { path, ...at, code: l.text.slice(1) }
-        const mine = here && comments.find((c) => keyOf(c) === keyOf(here))
+        const mine = (here && notes.get(i)) || []
         const box = here && boxes.get(i)
         return (
           <div key={i}>
             <div className={`line ${l.cls}`}>
               {here ? (
-                <button className="add-comment" aria-label={`Comment on line ${here.line}${here.side === 'old' ? ', removed' : ''} of ${path}`} onClick={() => !box && acts.write({ ...here, text: mine?.text ?? '' })}>+</button>
+                <button className="add-comment" aria-label={`Comment on line ${here.line}${here.side === 'old' ? ', removed' : ''} of ${path}`} onClick={() => !box && acts.write(mine[0] ? { ...mine[0] } : { ...here, text: '' })}>+</button>
               ) : (
                 <span className="add-comment" />
               )}
               <span>{l.text || ' '}</span>
             </div>
-            {box ? (
-              <CommentBox comment={box} label={`Comment on line ${here.line} of ${path}`} onCancel={() => acts.cancel(box)} onSave={(text) => acts.keep(box, { ...here, text })} />
-            ) : (
-              mine && (
-                <div className="comment">
-                  <span dir="auto">{mine.text}</span>
-                  <button className="link" onClick={() => acts.write({ ...mine })}>Edit</button>
-                  <button className="link" onClick={() => acts.remove(mine)}>Remove</button>
-                </div>
-              )
+            {box && (
+              <CommentBox comment={box} saved={savedText(comments, box)} label={`Comment on line ${here.line} of ${path}`} onCancel={() => acts.cancel(box)} onSave={(text) => acts.keep(box, { ...here, text })} />
             )}
+            {mine.map((c) => <SavedComment key={keyOf(c)} comment={c} acts={acts} />)}
           </div>
         )
       })}
@@ -204,8 +224,10 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
     }))
   }, [diff])
   const isOpen = (path: string) => (open ? open.has(path) : files.length <= 5 && patches.get(path)!.length <= LONG)
-  // The agent changed or removed the line a comment was being typed on.
-  const lost = diff ? writing.filter((w) => w.text.trim() && placeOf(patches.get(w.path) ?? [], w) < 0) : []
+  // The agent changed or removed the line a comment is about.
+  const gone = (c: ReviewComment) => !!diff && placeOf(patches.get(c.path) ?? [], c) < 0
+  const lost = writing.filter((w) => (w.text.trim() || boxed(comments, w)) && gone(w))
+  const orphans = comments.filter((c) => gone(c) && !boxed(writing, c))
   const toggle = (set: Set<string>, value: string) => {
     const next = new Set(set)
     if (!next.delete(value)) next.add(value)
@@ -234,7 +256,8 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
 
   const send = () =>
     once('send', async () => {
-      await window.api.sendReview(id, comments)
+      // With the line each is on now.
+      await window.api.sendReview(id, comments.map((c) => ({ ...c, line: patches.get(c.path)?.[placeOf(patches.get(c.path)!, c)]?.at!.line ?? c.line })))
       // Only what was sent: you may have added one meanwhile.
       update({ comments: draftOf(id).comments.filter((c) => !comments.includes(c)) })
       setNote('Comments saved for the agent.')
@@ -306,7 +329,13 @@ export function Changes({ session, onError }: { session: Session; onError: (m: s
       {lost.map((w) => (
         <div key={keyOf(w)} className="pad">
           <p className="muted small">The line you were commenting on in <code>{w.path}</code> has changed. It was: <code>{w.code.trim() || 'an empty line'}</code></p>
-          <CommentBox comment={w} label={`Comment on a changed line of ${w.path}`} onCancel={() => acts.cancel(w)} onSave={(text) => acts.keep(w, { ...w, text })} />
+          <CommentBox comment={w} saved={savedText(comments, w)} label={`Comment on a changed line of ${w.path}`} onCancel={() => acts.cancel(w)} onSave={(text) => acts.keep(w, { ...w, text })} />
+        </div>
+      ))}
+      {orphans.map((c) => (
+        <div key={keyOf(c)} className="pad">
+          <p className="muted small">The line you commented on in <code>{c.path}</code> has changed. It was: <code>{c.code.trim() || 'an empty line'}</code></p>
+          <SavedComment comment={c} acts={acts} />
         </div>
       ))}
       {!diff ? (
