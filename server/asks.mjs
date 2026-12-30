@@ -15,7 +15,14 @@ export function pullRequestRepo(url) {
   return `${found[1]}/${found[2]}`.toLowerCase()
 }
 
-const inRepo = (url, repo) => pullRequestRepo(url) === normalizeRepo(repo)
+/**
+ * The repository a request is about: the one it names, or else the one its address is in. Apps before 0.18 name the
+ * session's, which is another for a fork or an SSH alias. Null when the address is not of a pull request.
+ */
+const repoOf = (url, named) => {
+  const repo = pullRequestRepo(url)
+  return repo === null || repo === normalizeRepo(named) ? repo && named : repo
+}
 
 /** creator: whether the team has a creator who signs in with the server's own token, and so is no member. */
 export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName, maySee, notYours, creator: hasCreator = true }) {
@@ -32,8 +39,7 @@ export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName,
       if (!pullRequestRepo(pr)) throw new HttpError(400, 'invalid pr: send the address of a pull request or merge request')
       const asked = (await teammates(who)).find((t) => t.id === to)
       if (!asked) throw new HttpError(404, 'no such teammate')
-      const ask = [ownerOf(who), to, line(repo, 'repo', 300), pr, line(title, 'title', 200)]
-      if (!inRepo(pr, ask[2])) throw new HttpError(400, `invalid pr: it is not in ${normalizeRepo(ask[2])}`)
+      const ask = [ownerOf(who), to, repoOf(pr, line(repo, 'repo', 300)), pr, line(title, 'title', 200)]
       if (!(await maySee(ask[2], who))) throw new HttpError(403, notYours(ask[2]))
       if (!(await maySee(ask[2], asked))) throw new HttpError(403, `${asked.name} has no access to ${ask[2]} in this team`)
       // Asking again about the same pull request replaces the earlier ask.
@@ -47,9 +53,10 @@ export function askRoutes({ pool, body, HttpError, ownerOf, uid, line, teamName,
 
     'GET /v1/review-asks': async (_req, _url, who) => {
       const { rows } = await pool.query('select id, from_name, repo, url, title, created_at from review_asks where to_id = $1 order by created_at desc limit 100', [ownerOf(who)])
-      const seen = await Promise.all(rows.map((r) => maySee(r.repo, who)))
-      // An address kept from before this check is not passed on.
-      return rows.filter((r, i) => seen[i] && inRepo(r.url, r.repo)).map((r) => ({ id: r.id, from: r.from_name, repo: r.repo, pr: r.url, title: r.title, createdAt: r.created_at.toISOString() }))
+      const repos = rows.map((r) => repoOf(r.url, r.repo))
+      // An address kept from before it was checked, that is no pull request's, is not passed on.
+      const seen = await Promise.all(repos.map((repo) => repo !== null && maySee(repo, who)))
+      return rows.flatMap((r, i) => (seen[i] ? [{ ...r, repo: repos[i] }] : [])).map((r) => ({ id: r.id, from: r.from_name, repo: r.repo, pr: r.url, title: r.title, createdAt: r.created_at.toISOString() }))
     },
 
     'POST /v1/review-asks/done': async (req, _url, who) => {

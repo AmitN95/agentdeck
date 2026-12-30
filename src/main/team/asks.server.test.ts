@@ -53,7 +53,7 @@ describe('asking a teammate to review', () => {
     expect((await ask('POST', '/v1/review-asks', { to: 'admin', repo: 'x.test/o/r', pr: 'https://x.test/o/r/pull/1', title: 't' })).status).toBe(404)
   })
 
-  it('takes only a pull or merge request of the repository it names, as the app and the server both read it', async () => {
+  it('takes only the address of a pull or merge request, as the app and the server both read it', async () => {
     const call = team()
     const dana = (await call('POST', '/v1/members', { name: 'Dana' })).body
     const send = (repo: string, pr: string) => call('POST', '/v1/review-asks', { to: 'admin', repo, pr, title: 't' }, dana.token)
@@ -68,8 +68,6 @@ describe('asking a teammate to review', () => {
       expect(pullRequestRepo(pr)).toBe(serverRule(pr))
     }
     const bad = [
-      'https://evil.test/acme/shop/pull/4',
-      'https://github.com/acme/other/pull/4',
       'https://github.com/acme/shop',
       'https://github.com/acme/shop/compare/main...x?expand=1',
       'https://github.com/acme/shop/pull/4?next=https://evil.test',
@@ -79,10 +77,39 @@ describe('asking a teammate to review', () => {
       'http://github.com/acme/shop/pull/4'
     ]
     for (const pr of bad) expect((await send('github.com/acme/shop', pr)).status, pr).toBe(400)
-    for (const pr of [...bad.slice(2, 8), undefined]) expect(pullRequestRepo(pr) === serverRule(pr)).toBe(true)
+    for (const pr of [...bad.slice(0, 6), undefined]) expect(pullRequestRepo(pr) === serverRule(pr)).toBe(true)
     const started = performance.now()
     serverRule(`https://x.test/${'a/'.repeat(240)}pull`)
     expect(performance.now() - started).toBeLessThan(100)
+  })
+
+  it('goes by the pull request’s repository when an app from before 0.18 names the session’s', async () => {
+    const pool = d1(openD1())
+    let sees: string[] | null = null
+    const server = teamServer({ pool, adminTokens: [OWNER], reposOf: async () => sees })
+    const call = async (method: string, path: string, body?: unknown, token = OWNER) => {
+      const r: Response = await server.fetch(new Request(`https://team.test${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { authorization: `Bearer ${token}` } }), { address: '192.0.2.1' })
+      return { status: r.status, body: await r.json() }
+    }
+    const made = (await call('POST', '/v1/members', { name: 'Dana' })).body
+    const dana = await join(server, made.token)
+    const pr = 'https://github.com/acme/shop/pull/4'
+    // A fork, and an SSH alias of the repository itself.
+    for (const repo of ['github.com/dana/shop', 'git@work:acme/shop.git']) {
+      expect((await call('POST', '/v1/review-asks', { to: 'admin', repo, pr, title: 't' }, dana)).status, repo).toBe(200)
+      expect((await call('GET', '/v1/review-asks')).body, repo).toEqual([expect.objectContaining({ repo: 'github.com/acme/shop', pr })])
+    }
+    // One an older server kept.
+    await pool.query("update review_asks set repo = 'github.com/dana/shop'")
+    expect((await call('GET', '/v1/review-asks')).body).toEqual([expect.objectContaining({ repo: 'github.com/acme/shop' })])
+    await pool.query("update review_asks set url = 'https://evil.test/x'")
+    expect((await call('GET', '/v1/review-asks')).body).toEqual([])
+    // Who sees what goes by the repository the pull request is in, whatever is named.
+    await pool.query("update review_asks set url = $1, to_id = $2, repo = 'github.com/dana/shop'", [pr, made.id])
+    expect((await call('GET', '/v1/review-asks', undefined, dana)).body).toHaveLength(1)
+    sees = ['github.com/dana/*']
+    expect((await call('GET', '/v1/review-asks', undefined, dana)).body).toEqual([])
+    expect(await call('POST', '/v1/review-asks', { to: 'admin', repo: 'github.com/dana/shop', pr, title: 't' }, dana)).toEqual({ status: 403, body: { error: expect.stringContaining('github.com/acme/shop') } })
   })
 
   it('refuses an address that is not https, a stranger, and yourself', async () => {
