@@ -81,6 +81,11 @@ export async function unpackMac(zip: string, exec: typeof run = run): Promise<st
   }
 }
 
+/** Whether an unpacked update is still whole: macOS clears old files out of the temporary folder while it waits. */
+export async function stillWhole(bundle: string, exec: typeof run = run): Promise<boolean> {
+  return exec('codesign', ['--verify', '--deep', '--strict', bundle]).then(() => true, () => false)
+}
+
 /**
  * Waits for the app to quit, puts the new one in its place (the old one back if that fails), and opens it. When it gives
  * up it removes the new app and leaves a line in the note file, which the next start shows (see updateNote).

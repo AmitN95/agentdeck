@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { app, shell } from 'electron'
-import { downloadFile, pickFile, replaceableBundle, swapAfterQuit, unpackMac, type ReleaseFile } from './self-update'
+import { downloadFile, pickFile, replaceableBundle, stillWhole, swapAfterQuit, unpackMac, type ReleaseFile } from './self-update'
 import type { UpdateStatus } from '../shared/types'
 
 const run = promisify(execFile)
@@ -169,13 +169,22 @@ export class Updates {
     return this.status
   }
 
+  private installing = false
+
   /** Restarts into the downloaded version. */
   async install(): Promise<void> {
     const u = await this.ready
     if (!u || this.status.state !== 'ready') return
     if (!this.own) return u.quitAndInstall(false, true)
-    if (this.own.kind === 'mac') swapAfterQuit(this.fetched, this.own.bundle, this.noteFile)
-    else {
+    if (this.own.kind === 'mac') {
+      // Pressed twice, while the first press checks.
+      if (this.installing) return
+      this.installing = true
+      const whole = await stillWhole(this.fetched)
+      this.installing = false
+      if (!whole) return this.set({ state: 'error', error: 'The downloaded update is no longer complete. Check for updates to download it again.' })
+      swapAfterQuit(this.fetched, this.own.bundle, this.noteFile)
+    } else {
       const error = await shell.openPath(this.fetched)
       if (error) return this.set({ state: 'error', error: `Could not open the installer. It is at ${this.fetched}.` })
     }

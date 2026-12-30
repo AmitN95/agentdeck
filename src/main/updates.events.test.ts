@@ -236,8 +236,26 @@ describe('updating where electron-updater cannot', () => {
     expect(updates.status.mode).toBe('auto')
     fire('update-available', release)
     await vi.waitFor(() => expect(updates.status.state).toBe('ready'))
-    await updates.install()
+    await Promise.all([updates.install(), updates.install()])
+    expect(shellOpen.swap).toHaveBeenCalledTimes(1)
     expect(shellOpen.swap).toHaveBeenCalledWith('/tmp/new/AgentDeck.app', '/Applications/AgentDeck.app', '')
+  })
+
+  // macOS clears the temporary folder after some days, and leaves half an app there.
+  it('does not swap in a Mac app that is no longer whole', async () => {
+    sign.stderr = 'Signature=adhoc'
+    own.bundle = '/Applications/AgentDeck.app'
+    const { updates } = await start('darwin')
+    await updates.setAuto(true)
+    fire('update-available', release)
+    await vi.waitFor(() => expect(updates.status.state).toBe('ready'))
+    shellOpen.swap.mockClear()
+    shellOpen.quit.mockClear()
+    sign.fail = true
+    await updates.install()
+    expect(updates.status).toMatchObject({ state: 'error', error: expect.stringContaining('no longer complete') })
+    expect(shellOpen.swap).not.toHaveBeenCalled()
+    expect(shellOpen.quit).not.toHaveBeenCalled()
   })
 
   // The check every six hours turned "ready" back into "up to date" or "error", and the downloaded version was lost.

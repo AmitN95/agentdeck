@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { APP_ID, downloadFile, pickFile, replaceableBundle, SWAP_SCRIPT, swapAfterQuit, unpackMac, updateNote } from './self-update'
+import { APP_ID, downloadFile, pickFile, replaceableBundle, stillWhole, SWAP_SCRIPT, swapAfterQuit, unpackMac, updateNote } from './self-update'
 
 const temp = () => mkdtempSync(join(tmpdir(), 'agentdeck-su-'))
 const files = ['AgentDeck-mac-arm64.zip', 'AgentDeck-mac-x64.zip', 'AgentDeck-mac-arm64.dmg', 'AgentDeck-linux-amd64.deb'].map((url) => ({ url, sha512: 'x' }))
@@ -85,4 +85,11 @@ describe.skipIf(!unix)('replacing the app', () => {
     // Detached: it outlives the app that started it.
     expect(() => swapAfterQuit('/nonexistent', '/nonexistent', '', 999999)).not.toThrow()
   })
+})
+
+it('looks at an unpacked update again before it is used', async () => {
+  const seen: string[][] = []
+  expect(await stillWhole('/x.app', (async (...a: [string, string[]]) => (seen.push([a[0], ...a[1]]), {})) as never)).toBe(true)
+  expect(seen).toEqual([['codesign', '--verify', '--deep', '--strict', '/x.app']])
+  expect(await stillWhole('/x.app', (async () => Promise.reject(new Error('a sealed resource is missing'))) as never)).toBe(false)
 })
