@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.18.3
+
+- **Build tools updated for security advisories:** glob, minimatch and tar, which package the apps. Nothing in the app's
+  runtime or in the team server changes. Thanks to @AmitN95.
+
 ## 0.18.2
 
 - **Allowing approvals from the app says which code goes where:** the app and the sign-in page now say to sign in with
