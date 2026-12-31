@@ -502,11 +502,15 @@ describe('Team screen: what the server’s owner sets for every team', () => {
     const box = (await screen.findByRole('checkbox', { name: /Turn on team help/ })) as HTMLInputElement
     const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement
     expect(save.disabled).toBe(true)
+    expect(screen.queryByText(/Not saved yet/)).toBeNull()
     await userEvent.click(box)
     expect(setServerSettings).not.toHaveBeenCalled()
+    // The warning sits right under what was changed, and goes once it is saved.
+    expect(box.closest('label')!.nextElementSibling!.textContent).toMatch(/Not saved yet/)
     await userEvent.click(save)
     expect(setServerSettings).toHaveBeenCalledWith('t1', { help: true })
     expect((await screen.findByText('Saved.')).className).toContain('ok')
+    expect(screen.queryByText(/Not saved yet/)).toBeNull()
     expect(save.disabled).toBe(true)
   })
 

@@ -242,6 +242,7 @@ function showSignIn(message) {
   for (const id of ['repo-menu', 'people-menu', 'team-switch']) delete $(id).dataset.drawn
   for (const id of ['search', 'invitee', 'help-add', 'repo-pattern', 'team-name', 'team-slug']) $(id).value = ''
   for (const id of ['limits', 'server-settings']) $(id).reset()
+  for (const note of document.querySelectorAll('.unsaved')) note.remove()
   for (const id of ['code-box', 'notify-new', 'app-ask', 'app-done']) $(id).hidden = true
   sessionStorage.removeItem(key('board'))
   sessionStorage.removeItem(key('refresh'))
@@ -931,6 +932,21 @@ async function set(path, body, near) {
   return done
 }
 
+const UNSAVED = 'Not saved yet. It takes effect only once you save.'
+
+/** A warning under each setting that was changed and not saved, so a ticked box is never taken for one in force. */
+function markUnsaved(form, changed) {
+  for (const row of $(form).querySelectorAll('.setting')) {
+    const note = row.nextElementSibling?.classList.contains('unsaved') ? row.nextElementSibling : null
+    if (!changed.some((control) => row.contains(control))) note?.remove()
+    else if (!note) {
+      const added = el('p', 'unsaved', UNSAVED)
+      added.setAttribute('role', 'status')
+      row.after(added)
+    }
+  }
+}
+
 /** The line beside a Save button: green once saved, red with the reason when not. */
 function saved(id, message = '', ok = true) {
   const line = $(id)
@@ -1018,7 +1034,10 @@ function reviewChange() {
 }
 
 function reviewChanged() {
-  $('save-review').disabled = !Object.keys(reviewChange()).length
+  const change = reviewChange()
+  const controls = { reviewBy: $('review-by'), secondPerson: $('second-person'), personalData: $('personal-data') }
+  markUnsaved('review', Object.keys(change).map((name) => controls[name]))
+  $('save-review').disabled = !Object.keys(change).length
 }
 
 /** What each box was last filled with: a box that differs from it was typed in. */
@@ -1069,7 +1088,9 @@ function saversChange() {
 }
 
 function saversChanged() {
-  $('save-savers').disabled = !saversChange().length
+  const changed = saversChange().map((change) => change.id)
+  markUnsaved('savers-form', [...$('savers').querySelectorAll('input')].filter((box) => changed.includes(box.value)))
+  $('save-savers').disabled = !changed.length
 }
 
 /** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
@@ -1136,6 +1157,11 @@ function serverChanged() {
   })
   $('server-warning').textContent = days.length ? `Teams can lose activity older than ${Math.min(...days)} days within an hour. This cannot be undone.` : ''
   $('server-warning').hidden = !days.length
+  const boxes = $('server-settings').elements
+  markUnsaved('server-settings', [
+    ...['defaults', 'maximums'].flatMap((kind) => Object.keys(change[kind] ?? {}).map((name) => boxes[`${kind}.${name}`])),
+    ...(change.help === undefined ? [] : [$('help-on')])
+  ])
   $('save-server').textContent = 'Save changes'
   $('save-server').disabled = !Object.keys(change).length
 }
@@ -1165,6 +1191,7 @@ function limitsChanged() {
   $('history-warning').textContent = deletes ? `Activity older than ${days} days will be deleted within an hour. This cannot be undone.` : ''
   $('history-warning').hidden = !deletes
   $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save changes'
+  markUnsaved('limits', Object.keys(change).map((name) => $('limits').elements[name]))
   $('save-limits').disabled = !Object.keys(change).length
   return deletes
 }

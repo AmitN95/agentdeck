@@ -509,7 +509,7 @@ describe('the Settings tab', () => {
     field(name).dispatchEvent(new Event('input', { bubbles: true }))
   }
   const fire = async (id: string, event = 'change'): Promise<void> => {
-    $(id).dispatchEvent(new Event(event, { cancelable: true }))
+    $(id).dispatchEvent(new Event(event, { bubbles: true, cancelable: true }))
     await settle()
     await settle()
   }
@@ -573,7 +573,9 @@ describe('the Settings tab', () => {
     await fire('second-person')
     all('#savers input')[1].click()
     await settle()
-    // Nothing is saved until its Save button.
+    // Nothing is saved until its Save button, and each changed setting says so.
+    const warned = () => all('.unsaved').map((note) => note.previousElementSibling!.querySelector('input, select')!.id || (note.previousElementSibling!.querySelector('input') as HTMLInputElement).value)
+    expect(warned()).toEqual(['review-by', 'second-person', 'files'])
     expect(posted().filter(([path]) => path !== 'v1/repos' && path !== 'v1/repos/remove')).toEqual([])
     await fire('review', 'submit')
     await fire('savers-form', 'submit')

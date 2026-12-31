@@ -1,6 +1,6 @@
 import { useDialog } from './dialog'
 import { Icon, type IconName } from './Icon'
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, Fragment } from 'react'
 import { teamSetupPrompt } from './prompts'
 import { ConnectAgent } from './ConnectAgent'
 import { Copy } from './Copy'
@@ -1133,18 +1133,29 @@ function ReviewPolicy({ teamId, owner, current, second }: { teamId: string; owne
       ) : (
         <p className="muted">Only the team’s creator can change this.</p>
       )}
+      <Unsaved when={who !== now.who} />
       {second !== undefined && (
         <label className="check-row">
           <input type="checkbox" checked={two} disabled={!owner} onChange={(e) => (setTwo(e.target.checked), setResult(undefined))} />
           <span>A lesson a person saves also waits, and somebody else approves it</span>
         </label>
       )}
+      <Unsaved when={two !== now.two} />
       {owner && <SaveRow disabled={!changed || saving} result={result} />}
     </form>
   )
 }
 
 type Result = { ok: boolean; text: string }
+
+/** Under a setting that was changed and not saved, so a ticked box is never taken for one in force. */
+function Unsaved({ when }: { when: boolean }) {
+  return when ? (
+    <p className="unsaved" role="status">
+      Not saved yet. It takes effect only once you save.
+    </p>
+  ) : null
+}
 
 /** A form's Save button, and how saving went: green once saved, red with the reason when not. */
 function SaveRow({ disabled, result, label = 'Save changes' }: { disabled: boolean; result: Result | undefined; label?: string }) {
@@ -1228,7 +1239,8 @@ function WholeServerSettings({ teamId, initial, onSaved }: { teamId: string; ini
         <span>Maximum</span>
       </div>
       {fields.map(({ name, label, hint }) => (
-        <div className="server-pair" key={name}>
+        <Fragment key={name}>
+        <div className="server-pair">
           <span className="setting-text">
             <span className="setting-label">{label}</span>
             <span className="setting-hint">{hint}</span>
@@ -1246,6 +1258,8 @@ function WholeServerSettings({ teamId, initial, onSaved }: { teamId: string; ini
             />
           ))}
         </div>
+        <Unsaved when={KINDS.some((kind) => change[kind]?.[name] !== undefined)} />
+        </Fragment>
       ))}
     </>
   )
@@ -1262,6 +1276,7 @@ function WholeServerSettings({ teamId, initial, onSaved }: { teamId: string; ini
             <input type="checkbox" checked={form.help} onChange={(e) => edit({ ...form, help: e.target.checked })} />
             <span>Turn on team help for every team</span>
           </label>
+          <Unsaved when={change.help !== undefined} />
           <p className="setting-hint">While it is off, nobody sees Help in the app or on the web page, and agents have no help tools.</p>
         </section>
       )}
@@ -1361,13 +1376,16 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
       </h3>
       <p className="muted">The limits slow down a runaway agent. Empty a box to go back to the standard value.</p>
       {LIMIT_FIELDS.map(({ name, label, hint }) => (
-        <label key={name} className="setting">
+        <Fragment key={name}>
+        <label className="setting">
           <span className="setting-text">
             <span className="setting-label">{label}</span>
             <span className="setting-hint">{hint}</span>
           </span>
           <input className="setting-number" type="number" aria-label={label} min={1} max={now.maximums[name]} value={form[name]} onChange={(e) => edit(name, e.target.value)} />
         </label>
+        <Unsaved when={change[name] !== undefined} />
+        </Fragment>
       ))}
       <label className="setting">
         <span className="setting-text">
@@ -1376,6 +1394,7 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
         </span>
         <input className="setting-number" type="number" aria-label="Days of activity history to keep" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
       </label>
+      <Unsaved when={change.historyDays !== undefined} />
       <p className="muted">
         {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.
         {owner ? '' : ' Only the team’s creator can change the days.'}
