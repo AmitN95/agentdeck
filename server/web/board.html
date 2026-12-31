@@ -164,17 +164,28 @@
             <button type="submit">Add team</button>
           </form>
         </section>
-        <form id="server-settings" class="panel" hidden>
-          <h2>For every team</h2>
-          <p class="muted">A team’s admins can change their own limits, up to the maximum. Where they have not, the standard value applies. Empty a box for the built-in one.</p>
-          <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
-          <div class="setting pair"><span>Lessons a person can add a minute</span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
-          <div class="setting pair"><span>Lessons a person can add a day</span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
-          <div class="setting pair"><span>Suggestions waiting for review</span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
-          <div class="setting pair"><span>Days of activity history</span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
-          <p id="server-warning" class="error" role="alert" hidden></p>
-          <label class="setting check"><input id="help-on" type="checkbox"><span>Let people ask their team for help (their agents do part of each other’s tasks, after a person approves)</span></label>
-          <div class="save"><button type="submit" id="save-server">Save for every team</button><span id="server-saved" class="muted" role="status"></span></div>
+        <form id="server-settings" class="stack" hidden>
+          <section class="panel">
+            <h2>Team help</h2>
+            <p class="muted">Someone asks the team for help, a teammate offers, and their agent does that part of the task. A person approves every step.</p>
+            <label class="setting check"><input id="help-on" type="checkbox"><span>Turn on team help for every team<small class="muted">While it is off, nobody sees Help in the app or on this page, and agents have no help tools.</small></span></label>
+          </section>
+          <section class="panel">
+            <h2>Lesson limits</h2>
+            <p class="muted">These slow down a runaway agent. A team starts on the standard value, and its admins can raise or lower it up to the maximum. An empty box uses the built-in value.</p>
+            <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
+            <div class="setting pair"><span>Lessons a person can add a minute<small class="muted">Stops a burst from a loop.</small></span><input name="defaults.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: standard"><input name="maximums.lessonsPerMinute" type="number" min="1" aria-label="Lessons a person can add a minute: maximum"></div>
+            <div class="setting pair"><span>Lessons a person can add a day<small class="muted">The most one person adds in a day.</small></span><input name="defaults.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: standard"><input name="maximums.lessonsPerDay" type="number" min="1" aria-label="Lessons a person can add a day: maximum"></div>
+            <div class="setting pair"><span>Suggestions waiting for review<small class="muted">How many of one person’s suggestions can wait at once.</small></span><input name="defaults.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: standard"><input name="maximums.suggestionsWaiting" type="number" min="1" aria-label="Suggestions waiting for review: maximum"></div>
+          </section>
+          <section class="panel">
+            <h2>Activity history</h2>
+            <p class="muted">How long teams keep their activity feed. Older entries are deleted. Lessons and decisions are always kept. An empty box keeps everything.</p>
+            <div class="setting pair head" aria-hidden="true"><span></span><span>Standard</span><span>Maximum</span></div>
+            <div class="setting pair"><span>Days of activity history<small class="muted">Standard applies to teams that chose nothing.</small></span><input name="defaults.historyDays" type="number" min="1" aria-label="Days of activity history: standard"><input name="maximums.historyDays" type="number" min="1" aria-label="Days of activity history: maximum"></div>
+            <p id="server-warning" class="error" role="alert" hidden></p>
+          </section>
+          <div class="savebar"><button type="submit" class="primary" id="save-server">Save changes</button><span id="server-saved" class="result" role="status"></span></div>
         </form>
       </section>
 
@@ -224,32 +235,34 @@
           <div id="repo-rules"></div>
           <form id="add-repo" class="row"><label for="repo-pattern" class="sr">Repository to accept</label><input id="repo-pattern" autocomplete="off" maxlength="300" required placeholder="github.com/owner/*"><button type="submit">Accept</button></form>
         </section>
-        <section class="panel">
+        <form id="review" class="panel">
           <h2>Approving lessons</h2>
           <p id="review-note" class="muted"></p>
-          <label class="setting"><span>Who approves suggested lessons</span>
+          <label class="setting"><span>Who approves suggested lessons<small class="muted">They can approve, edit or reject what waits.</small></span>
             <select id="review-by"><option value="admin">Only admins and the creator</option><option value="members">Every member</option></select></label>
-          <label class="setting check"><input id="second-person" type="checkbox"><span>A lesson a person saves also waits, and somebody else approves it</span></label>
-          <label class="setting"><span>Emails, phone and ID numbers in shared text</span>
+          <label class="setting check"><input id="second-person" type="checkbox"><span>Require a second person<small class="muted">A lesson a person saves also waits, and somebody else approves it.</small></span></label>
+          <label class="setting"><span>Personal data in shared text<small class="muted">Emails, phone and ID numbers.</small></span>
             <select id="personal-data"><option value="warn">Warn, and save it</option><option value="block">Refuse it</option><option value="off">Do not check</option></select>
           </label>
-        </section>
+          <div class="save"><button type="submit" class="primary" id="save-review">Save changes</button><span id="review-saved" class="result" role="status"></span></div>
+        </form>
         <form id="limits" class="panel">
-          <h2>Limits</h2>
-          <p class="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
-          <label class="setting"><span>Lessons a person can add a minute</span><input name="lessonsPerMinute" type="number" min="1"></label>
-          <label class="setting"><span>Lessons a person can add a day</span><input name="lessonsPerDay" type="number" min="1"></label>
-          <label class="setting"><span>Suggestions a person can have waiting for review</span><input name="suggestionsWaiting" type="number" min="1"></label>
-          <label class="setting"><span>Days of activity history to keep</span><input name="historyDays" type="number" placeholder="All"></label>
+          <h2>Lesson limits and history</h2>
+          <p class="muted">The limits slow down a runaway agent. Empty a box to go back to the standard value.</p>
+          <label class="setting"><span>Lessons a person can add a minute<small class="muted">Stops a burst from a loop.</small></span><input name="lessonsPerMinute" type="number" min="1"></label>
+          <label class="setting"><span>Lessons a person can add a day<small class="muted">The most one person adds in a day.</small></span><input name="lessonsPerDay" type="number" min="1"></label>
+          <label class="setting"><span>Suggestions a person can have waiting for review<small class="muted">Further ones are refused until some are reviewed.</small></span><input name="suggestionsWaiting" type="number" min="1"></label>
+          <label class="setting"><span>Days of activity history to keep<small class="muted">Older activity is deleted.</small></span><input name="historyDays" type="number" placeholder="All"></label>
           <p id="history-note" class="muted"></p>
           <p id="history-warning" class="error" role="alert" hidden></p>
-          <div class="save"><button type="submit" id="save-limits">Save limits</button><span id="limits-saved" class="muted" role="status"></span></div>
+          <div class="save"><button type="submit" class="primary" id="save-limits">Save changes</button><span id="limits-saved" class="result" role="status"></span></div>
         </form>
-        <section class="panel">
+        <form id="savers-form" class="panel">
           <h2>Token savers</h2>
-          <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions.</p>
+          <p class="muted">Read-only helper commands the AgentDeck app gives each member’s sessions, so agents read less and spend fewer tokens.</p>
           <div id="savers"></div>
-        </section>
+          <div class="save"><button type="submit" class="primary" id="save-savers">Save changes</button><span id="savers-saved" class="result" role="status"></span></div>
+        </form>
         </div>
       </section>
 

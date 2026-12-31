@@ -2,7 +2,7 @@ import type { AgentDef } from '../../shared/agents'
 import type { ExportEvent } from '../../shared/activity-csv'
 import type { ReviewAsk, Teammate } from '../../shared/asks'
 import type { ProfileDef } from '../../shared/profiles'
-import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
+import type { OldVersion, ContextEntry, ContextSet, Decision, Learning, Member, Presence, SharedTool, SkillFile, TeamInfo, TeamSkill, ToolDraft, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange, ServerSettings, ServerSettingsChange } from '../../shared/types'
 import type { Person, QueueReply, SharedQueue, SharedQueueDraft } from '../../shared/sharedqueue'
 import { acceptingOllama, http, type AddResult, type Claim, type TeamBackend } from './backend'
 
@@ -289,6 +289,20 @@ export class SelfHostedBackend implements TeamBackend {
 
   async setLimits(change: TeamLimitsChange): Promise<TeamLimits> {
     return this.call('/v1/settings/limits', 'POST', change)
+  }
+
+  /** null where the server has nothing for every team: an older one, or a connection to a further team. */
+  async serverSettings(): Promise<ServerSettings | null> {
+    try {
+      return await this.call<ServerSettings>('/v1/server')
+    } catch (e) {
+      if ((e as { status?: number }).status === 404) return null
+      throw e
+    }
+  }
+
+  async setServerSettings(change: ServerSettingsChange): Promise<ServerSettings> {
+    return this.call('/v1/server/settings', 'POST', change)
   }
 
   async decideLearning(id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails): Promise<{ waiting?: boolean }> {

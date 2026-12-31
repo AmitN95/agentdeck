@@ -6,7 +6,7 @@ import { hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { atomicPresence } from '../atomic'
 import { forgetHelpTokens } from './agenthelp'
-import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange } from '../../shared/types'
+import type { AtomicChat, Decision, Learning, Member, Presence, Session, TeamConfig, TeamInfo, TeamStatus, TeamSummary, TicketHolder, WorkReport, LessonDetails, TeamLimits, TeamLimitsChange, ServerSettings, ServerSettingsChange } from '../../shared/types'
 import { AGENTS, sharedTitle, ticketsOf } from '../../shared/types'
 import { approvedOnly, decisionKind, lessonEvent, normText, suggestionVerdict, type Verdict, cleanDetails, detailsOf } from '../../shared/review'
 import { PRESENCE_TTL_MS, closedRepo, plainly, refusedForGood, type TeamBackend } from './backend'
@@ -494,6 +494,14 @@ export class Team {
 
   async setLimits(change: TeamLimitsChange): Promise<TeamLimits> {
     return this.limitsServer().setLimits(change)
+  }
+
+  async serverSettings(): Promise<ServerSettings | null> {
+    return (await this.server()?.serverSettings()) ?? null
+  }
+
+  async setServerSettings(change: ServerSettingsChange): Promise<ServerSettings> {
+    return this.limitsServer().setServerSettings(change)
   }
 
   private limitsServer() {

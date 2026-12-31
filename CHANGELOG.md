@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Settings are saved only when you press Save:** on the web page and in the app, each group of settings has a title, a
+  description and a **Save changes** button, and says in green that it was saved or in red why it was not.
+- **The server owner’s settings are in the app too:** **Team** → **Whole server** turns team help on and sets the limits
+  and history for every team.
+
 ## 0.18.3
 
 - **Build tools updated for security advisories:** glob, minimatch and tar, which package the apps. Nothing in the app's

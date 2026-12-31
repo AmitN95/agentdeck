@@ -9,7 +9,7 @@ import { backdrop } from './backdrop'
 import { useDiscard } from './Discard'
 import { ConfirmDialog } from './Confirm'
 import type { ReviewAsk } from '../../shared/asks'
-import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView, LessonLimit, TeamLimits, TeamLimitsChange } from '../../shared/types'
+import type { Presence, Member, Prerequisites, TeamConfig, TeamInfo, OldVersion, TeamSummary, TeamsView, LessonLimit, TeamLimits, TeamLimitsChange, ServerSettings, ServerSettingsChange, ServerSettingName } from '../../shared/types'
 
 type Where = 'local' | 'remote' | 'gcp' | 'aws' | 'railway'
 type Screen = { name: 'home' } | { name: 'add' } | { name: 'team'; id: string; section?: Section } | { name: 'join' } | { name: 'sso' } | { name: 'create'; where?: Where } | { name: 'manual' }
@@ -540,11 +540,12 @@ function Board({ teamId }: { teamId: string }) {
 
 const HOST_MEMBERS = 'People are added and removed in the service that hosts this team, not here.'
 
-type Section = 'now' | 'people' | 'rules' | 'setup'
+type Section = 'now' | 'people' | 'rules' | 'server' | 'setup'
 const SECTIONS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'now', label: 'Now', icon: 'clock' },
   { id: 'people', label: 'People', icon: 'users' },
   { id: 'rules', label: 'Sharing rules', icon: 'check' },
+  { id: 'server', label: 'Whole server', icon: 'gear' },
   { id: 'setup', label: 'Connect and data', icon: 'link' }
 ]
 
@@ -597,6 +598,7 @@ function TeamWindow({ onHold, onRetry, onHelp, start, teams, team, onPick, onLea
   const [section, setSection] = useState<Section>(start ?? 'now')
   const [info, setInfo] = useState<TeamInfo | null>(null)
   const [members, setMembers] = useState<Member[]>([])
+  const [server, setServer] = useState<ServerSettings | null>(null)
   const [invitee, setInvitee] = useState('')
   const [invited, setInvited] = useState<{ name: string; code: string } | null>(null)
   const [error, setError] = useState('')
@@ -609,6 +611,12 @@ function TeamWindow({ onHold, onRetry, onHelp, start, teams, team, onPick, onLea
       const i = await window.api.teamInfo(team.id)
       setInfo(i)
       if (i?.role === 'admin') setMembers(await window.api.members(team.id))
+      // Only the owner of a team server has it; without it the section is left out.
+      if (i?.owner && team.backend !== 'cloud' && team.backend !== 'local') {
+        void Promise.resolve()
+          .then(() => window.api.serverSettings(team.id))
+          .then((s) => setServer(s ?? null), () => setServer(null))
+      }
     })().catch((e) => setFailed(cleanError(e)))
   }
   useEffect(load, [team.id])
@@ -641,7 +649,7 @@ function TeamWindow({ onHold, onRetry, onHelp, start, teams, team, onPick, onLea
   const canInvite = admin && !info.hostMembers
   const hasRules = !!info && !isSupabase && team.backend !== 'local'
   const rotating = !!info?.features?.includes('sessions')
-  const sections = SECTIONS.filter((x) => x.id !== 'rules' || hasRules)
+  const sections = SECTIONS.filter((x) => (x.id !== 'rules' || hasRules) && (x.id !== 'server' || !!server))
   const code = invited && (
     <div className="invite">
       <p>
@@ -800,12 +808,16 @@ function TeamWindow({ onHold, onRetry, onHelp, start, teams, team, onPick, onLea
         )}
 
         {section === 'rules' && hasRules && (
-          <>
-            <RepoLock teamId={team.id} admin={!!admin} />
+          <div className="settings-stack">
+            <section className="settings-card">
+              <RepoLock teamId={team.id} admin={!!admin} />
+            </section>
             <ReviewPolicy teamId={team.id} owner={!!info.owner} current={info.reviewBy ?? 'admin'} second={info.secondPerson} />
             {admin && info.features?.includes('limits') && <TeamLimitsSettings teamId={team.id} owner={!!info.owner} />}
-          </>
+          </div>
         )}
+
+        {section === 'server' && server && <WholeServerSettings key={team.id} teamId={team.id} initial={server} onSaved={setServer} />}
 
         {section === 'setup' && (
           <>
@@ -1071,62 +1083,218 @@ function RepoLock({ teamId, admin }: { teamId: string; admin: boolean }) {
  * like making someone an admin. Decisions stay in the project's history with the name of whoever made them.
  */
 function ReviewPolicy({ teamId, owner, current, second }: { teamId: string; owner: boolean; current: 'admin' | 'members'; second: boolean | undefined }) {
+  // What the server holds, and what is chosen here and not saved yet.
+  const [now, setNow] = useState({ who: current, two: !!second })
   const [who, setWho] = useState(current)
   const [two, setTwo] = useState(!!second)
-  const [error, setError] = useState('')
-  const change = async (value: 'admin' | 'members') => {
-    setError('')
+  const [result, setResult] = useState<Result>()
+  const [saving, setSaving] = useState(false)
+  const changed = who !== now.who || two !== now.two
+  const save = async () => {
+    setResult(undefined)
+    setSaving(true)
+    let sent = false
     try {
-      await window.api.setReviewBy(teamId, value)
-      setWho(value)
+      if (who !== now.who) {
+        await window.api.setReviewBy(teamId, who)
+        sent = true
+        setNow((was) => ({ ...was, who }))
+      }
+      if (two !== now.two) {
+        await window.api.setSecondPerson(teamId, two)
+        setNow((was) => ({ ...was, two }))
+      }
+      setResult({ ok: true, text: 'Saved.' })
     } catch (e) {
-      setError(cleanError(e))
+      setResult({ ok: false, text: `${sent ? 'Not all changes were saved' : 'Not saved'}: ${cleanError(e)}` })
+    } finally {
+      setSaving(false)
     }
   }
   return (
-    <>
+    <form className="settings-card" onSubmit={(e) => (e.preventDefault(), void save())}>
       <h3>
         <Icon name="bulb" size={15} />
         Approving lessons
       </h3>
       <p className="muted">
-        A lesson an AI agent writes waits as a suggestion until a person approves it. {who === 'members' ? 'Every member of this team can approve, edit or reject suggestions.' : 'Only the admins and the creator can approve, edit or reject suggestions.'}
+        A lesson an AI agent writes waits as a suggestion until a person approves it. {now.who === 'members' ? 'Every member of this team can approve, edit or reject suggestions.' : 'Only the admins and the creator can approve, edit or reject suggestions.'}
       </p>
       {owner ? (
-        <select aria-label="Who approves suggested lessons" value={who} onChange={(e) => void change(e.target.value as 'admin' | 'members')}>
-          <option value="admin">Only admins and the creator</option>
-          <option value="members">Every member</option>
-        </select>
+        <label className="setting">
+          <span className="setting-text">
+            <span className="setting-label">Who approves suggested lessons</span>
+          </span>
+          <select aria-label="Who approves suggested lessons" value={who} onChange={(e) => (setWho(e.target.value as 'admin' | 'members'), setResult(undefined))}>
+            <option value="admin">Only admins and the creator</option>
+            <option value="members">Every member</option>
+          </select>
+        </label>
       ) : (
         <p className="muted">Only the team’s creator can change this.</p>
       )}
       {second !== undefined && (
         <label className="check-row">
-          <input
-            type="checkbox"
-            checked={two}
-            disabled={!owner}
-            onChange={(e) => {
-              const on = e.target.checked
-              setError('')
-              window.api.setSecondPerson(teamId, on).then(
-                () => setTwo(on),
-                (err) => setError(cleanError(err))
-              )
-            }}
-          />
+          <input type="checkbox" checked={two} disabled={!owner} onChange={(e) => (setTwo(e.target.checked), setResult(undefined))} />
           <span>A lesson a person saves also waits, and somebody else approves it</span>
         </label>
       )}
-      {error && <div className="error">{error}</div>}
-    </>
+      {owner && <SaveRow disabled={!changed || saving} result={result} />}
+    </form>
   )
 }
 
-const LIMIT_FIELDS: { name: LessonLimit; label: string }[] = [
-  { name: 'lessonsPerMinute', label: 'Lessons a person can add a minute' },
-  { name: 'lessonsPerDay', label: 'Lessons a person can add a day' },
-  { name: 'suggestionsWaiting', label: 'Suggestions a person can have waiting for review' }
+type Result = { ok: boolean; text: string }
+
+/** A form's Save button, and how saving went: green once saved, red with the reason when not. */
+function SaveRow({ disabled, result, label = 'Save changes' }: { disabled: boolean; result: Result | undefined; label?: string }) {
+  return (
+    <div className="save-row">
+      <button type="submit" className="primary" disabled={disabled}>
+        {label}
+      </button>
+      {result && (
+        <span className={`save-result ${result.ok ? 'ok' : 'bad'}`} role="status">
+          {result.text}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const SERVER_LIMITS: { name: ServerSettingName; label: string; hint: string }[] = [
+  { name: 'lessonsPerMinute', label: 'Lessons a person can add a minute', hint: 'Stops a burst from a loop.' },
+  { name: 'lessonsPerDay', label: 'Lessons a person can add a day', hint: 'The most one person adds in a day.' },
+  { name: 'suggestionsWaiting', label: 'Suggestions waiting for review', hint: 'How many of one person’s suggestions can wait at once.' }
+]
+const SERVER_HISTORY = { name: 'historyDays' as const, label: 'Days of activity history', hint: 'Standard applies to teams that chose nothing.' }
+const KINDS = ['defaults', 'maximums'] as const
+
+/** What the server's owner sets for every team. Nothing is sent until Save. */
+function WholeServerSettings({ teamId, initial, onSaved }: { teamId: string; initial: ServerSettings; onSaved: (now: ServerSettings) => void }) {
+  const filled = (s: ServerSettings) => ({
+    help: !!s.help,
+    values: Object.fromEntries(KINDS.flatMap((kind) => [...SERVER_LIMITS, SERVER_HISTORY].map(({ name }) => [`${kind}.${name}`, String(s[kind][name] ?? '')]))) as Record<string, string>
+  })
+  const [now, setNow] = useState(initial)
+  const [form, setForm] = useState(() => filled(initial))
+  const [result, setResult] = useState<Result>()
+  const [saving, setSaving] = useState(false)
+  // Saving a number that deletes history takes a second press.
+  const [sure, setSure] = useState(false)
+  const was = filled(now)
+  const change: ServerSettingsChange = {}
+  for (const kind of KINDS) {
+    for (const { name } of [...SERVER_LIMITS, SERVER_HISTORY]) {
+      const typed = form.values[`${kind}.${name}`]!
+      if (typed !== was.values[`${kind}.${name}`]) change[kind] = { ...change[kind], [name]: typed === '' ? null : Number(typed) }
+    }
+  }
+  if (form.help !== was.help) change.help = form.help
+  // Only a shorter time than before deletes anything.
+  const shorter = KINDS.flatMap((kind) => {
+    const next = change[kind]?.historyDays
+    return next && next < (now[kind].historyDays ?? Infinity) ? [next] : []
+  })
+  const edit = (next: typeof form) => {
+    setForm(next)
+    setResult(undefined)
+    setSure(false)
+  }
+  const save = async () => {
+    setResult(undefined)
+    if (shorter.length && !sure) return setSure(true)
+    setSure(false)
+    setSaving(true)
+    try {
+      const saved = await window.api.setServerSettings(teamId, change)
+      setNow(saved)
+      setForm(filled(saved))
+      setResult({ ok: true, text: 'Saved.' })
+      onSaved(saved)
+      // The Help tab reads the teams again when the window gets the focus: do so now, not in half a minute.
+      if (change.help !== undefined) window.dispatchEvent(new Event('focus'))
+    } catch (e) {
+      setResult({ ok: false, text: `Not saved: ${cleanError(e)}` })
+    } finally {
+      setSaving(false)
+    }
+  }
+  const rows = (fields: { name: ServerSettingName; label: string; hint: string }[]) => (
+    <>
+      <div className="server-pair head" aria-hidden="true">
+        <span />
+        <span>Standard</span>
+        <span>Maximum</span>
+      </div>
+      {fields.map(({ name, label, hint }) => (
+        <div className="server-pair" key={name}>
+          <span className="setting-text">
+            <span className="setting-label">{label}</span>
+            <span className="setting-hint">{hint}</span>
+          </span>
+          {KINDS.map((kind) => (
+            <input
+              key={kind}
+              type="number"
+              min={1}
+              max={now.most[name]}
+              placeholder={name === 'historyDays' ? 'All' : 'Built in'}
+              aria-label={`${label}: ${kind === 'defaults' ? 'standard' : 'maximum'}`}
+              value={form.values[`${kind}.${name}`]}
+              onChange={(e) => edit({ ...form, values: { ...form.values, [`${kind}.${name}`]: e.target.value } })}
+            />
+          ))}
+        </div>
+      ))}
+    </>
+  )
+  return (
+    <form className="server-settings" onSubmit={(e) => (e.preventDefault(), void save())}>
+      {now.help !== undefined && (
+        <section className="settings-card">
+          <h3>
+            <Icon name="users" size={15} />
+            Team help
+          </h3>
+          <p className="muted">Someone asks the team for help, a teammate offers, and their agent does that part of the task. A person approves every step.</p>
+          <label className="check-row">
+            <input type="checkbox" checked={form.help} onChange={(e) => edit({ ...form, help: e.target.checked })} />
+            <span>Turn on team help for every team</span>
+          </label>
+          <p className="setting-hint">While it is off, nobody sees Help in the app or on the web page, and agents have no help tools.</p>
+        </section>
+      )}
+      <section className="settings-card">
+        <h3>
+          <Icon name="gear" size={15} />
+          Lesson limits
+        </h3>
+        <p className="muted">These slow down a runaway agent. A team starts on the standard value, and its admins can change it up to the maximum. An empty box uses the built-in value.</p>
+        {rows(SERVER_LIMITS)}
+      </section>
+      <section className="settings-card">
+        <h3>
+          <Icon name="clock" size={15} />
+          Activity history
+        </h3>
+        <p className="muted">How long teams keep their activity feed. Older entries are deleted. Lessons and decisions are always kept. An empty box keeps everything.</p>
+        {rows([SERVER_HISTORY])}
+        {shorter.length > 0 && (
+          <p className="warn" role="alert">
+            Teams can lose activity older than {Math.min(...shorter)} days within an hour. This cannot be undone.
+          </p>
+        )}
+      </section>
+      <SaveRow disabled={!Object.keys(change).length || saving} result={result} label={shorter.length && sure ? 'Delete older activity: sure?' : 'Save changes'} />
+    </form>
+  )
+}
+
+const LIMIT_FIELDS: { name: LessonLimit; label: string; hint: string }[] = [
+  { name: 'lessonsPerMinute', label: 'Lessons a person can add a minute', hint: 'Stops a burst from a loop.' },
+  { name: 'lessonsPerDay', label: 'Lessons a person can add a day', hint: 'The most one person adds in a day.' },
+  { name: 'suggestionsWaiting', label: 'Suggestions a person can have waiting for review', hint: 'Further ones are refused until some are reviewed.' }
 ]
 
 /**
@@ -1137,7 +1305,7 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
   const [now, setNow] = useState<TeamLimits>()
   const [form, setForm] = useState<Record<LessonLimit | 'historyDays', string>>()
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
+  const [result, setResult] = useState<Result>()
   // Saving a number that deletes history takes a second press.
   const [sure, setSure] = useState(false)
   const show = (t: TeamLimits) => {
@@ -1166,52 +1334,54 @@ function TeamLimitsSettings({ teamId, owner }: { teamId: string; owner: boolean 
   const after = change.historyDays === null ? now.standardHistoryDays : change.historyDays
   const deletes = !!after && allowed(after) && (!kept.length || after < Math.min(...kept))
   const edit = (name: keyof typeof form, value: string) => {
-    setSaved(false)
+    setResult(undefined)
     setSure(false)
-    setError('')
     setForm({ ...form, [name]: value })
   }
   return (
     <form
-      className="team-limits"
+      className="team-limits settings-card"
       onSubmit={(e) => {
         e.preventDefault()
-        setError('')
+        setResult(undefined)
         if (deletes && !sure) return setSure(true)
         setSure(false)
         window.api.setTeamLimits(teamId, change).then(
           (t) => {
             show(t)
-            setSaved(true)
+            setResult({ ok: true, text: 'Saved.' })
           },
-          (err) => setError(cleanError(err))
+          (err) => setResult({ ok: false, text: `Not saved: ${cleanError(err)}` })
         )
       }}
     >
       <h3>
         <Icon name="gear" size={15} />
-        Limits
+        Lesson limits and history
       </h3>
-      <p className="muted">These slow down a runaway agent. Empty a box to go back to the standard value.</p>
-      {LIMIT_FIELDS.map(({ name, label }) => (
-        <label key={name}>
-          {label} <input type="number" min={1} max={now.maximums[name]} value={form[name]} onChange={(e) => edit(name, e.target.value)} />
+      <p className="muted">The limits slow down a runaway agent. Empty a box to go back to the standard value.</p>
+      {LIMIT_FIELDS.map(({ name, label, hint }) => (
+        <label key={name} className="setting">
+          <span className="setting-text">
+            <span className="setting-label">{label}</span>
+            <span className="setting-hint">{hint}</span>
+          </span>
+          <input className="setting-number" type="number" aria-label={label} min={1} max={now.maximums[name]} value={form[name]} onChange={(e) => edit(name, e.target.value)} />
         </label>
       ))}
-      <label>
-        Days of activity history to keep{' '}
-        <input type="number" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
+      <label className="setting">
+        <span className="setting-text">
+          <span className="setting-label">Days of activity history to keep</span>
+          <span className="setting-hint">Older activity is deleted.</span>
+        </span>
+        <input className="setting-number" type="number" aria-label="Days of activity history to keep" min={now.minHistoryDays} max={now.hostHistoryDays ?? 36_500} placeholder={now.hostHistoryDays ? String(now.hostHistoryDays) : 'All'} value={form.historyDays} disabled={!owner} onChange={(e) => edit('historyDays', e.target.value)} />
       </label>
       <p className="muted">
         {now.hostHistoryDays ? `This server keeps at most ${now.hostHistoryDays} days.` : 'Left at All, nothing is deleted.'} Lessons and the decision history are always kept.
         {owner ? '' : ' Only the team’s creator can change the days.'}
       </p>
       {deletes && <p className="warn" role="alert">Activity older than {after} days will be deleted within an hour. This cannot be undone.</p>}
-      <button type="submit" disabled={!Object.keys(change).length}>
-        {deletes ? (sure ? 'Delete older activity: sure?' : 'Save and delete older activity') : 'Save limits'}
-      </button>
-      {saved && <span className="muted" role="status"> Saved.</span>}
-      {error && <div className="error">{error}</div>}
+      <SaveRow disabled={!Object.keys(change).length} result={result} label={deletes ? (sure ? 'Delete older activity: sure?' : 'Save and delete older activity') : 'Save changes'} />
     </form>
   )
 }

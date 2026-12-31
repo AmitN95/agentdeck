@@ -11,7 +11,7 @@ import { mkdirSync } from 'node:fs'
 import { basename, isAbsolute, join, sep } from 'node:path'
 import { BrowserWindow, Menu, Notification, app, clipboard, dialog, ipcMain, safeStorage, session as electronSession, shell, nativeTheme, screen } from 'electron'
 import { mayUse, windowPatch } from './permissions'
-import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange } from '../shared/types'
+import type { AgentId, AppCommand, BranchState, TeamToolsView, LoginSupport, NewSessionInput, SkillsView, TeamSkill, TeamSkillsView, Session, Settings, ToolDraft, ToolImportChoice, Ticket, TicketScope, LessonDetails, TeamLimitsChange, ServerSettingsChange } from '../shared/types'
 import { sessionMetrics } from './metrics'
 import { CLAUDE_MODELS, ollamaModels, ollamaEnv } from './commands'
 import { atomicDown } from './atomic'
@@ -1142,6 +1142,8 @@ ipcMain.handle('review:by', (_e, id: string, who: 'admin' | 'members') => teams.
 ipcMain.handle('review:second', (_e, id: string, on: boolean) => teams.get(id).setSecondPerson(on === true))
 ipcMain.handle('team:limits', (_e, id: string) => teams.get(id).limits())
 ipcMain.handle('team:setLimits', (_e, id: string, change: TeamLimitsChange) => teams.get(id).setLimits(change))
+ipcMain.handle('team:serverSettings', (_e, id: string) => teams.get(id).serverSettings())
+ipcMain.handle('team:setServerSettings', (_e, id: string, change: ServerSettingsChange) => teams.get(id).setServerSettings(change))
 ipcMain.handle('review:list', () => sessions.review())
 ipcMain.handle('review:erase', (_e, teamId: string, repo: string, kind: 'lesson' | 'history', id: string) => sessions.erase(teamId, repo, kind, id))
 ipcMain.handle('review:decide', (_e, teamId: string, repo: string, id: string, action: 'approve' | 'reject', text?: string, details?: LessonDetails, read?: string, readDetails?: LessonDetails) => sessions.decide(teamId, repo, id, action, text, details, read, readDetails))

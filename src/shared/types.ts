@@ -1093,6 +1093,9 @@ export interface Api {
   /** A team server's lesson limits and history retention, for its admins. */
   teamLimits(teamId: string): Promise<TeamLimits>
   setTeamLimits(teamId: string, change: TeamLimitsChange): Promise<TeamLimits>
+  /** For the owner of a team server: what holds for every team. null where there is nothing to set. */
+  serverSettings(teamId: string): Promise<ServerSettings | null>
+  setServerSettings(teamId: string, change: ServerSettingsChange): Promise<ServerSettings>
   /** Whether a lesson a person saves waits for somebody else (team creator only). */
   setSecondPerson(teamId: string, on: boolean): Promise<void>
   /** Erases a lesson's or a history entry's words for good; the record of it stays. */
@@ -1259,6 +1262,26 @@ export interface TeamLimits {
 
 /** null goes back to the standard limit, or to keeping everything. */
 export type TeamLimitsChange = Partial<Record<LessonLimit, number | null>> & { historyDays?: number | null }
+
+/** A setting a team server can hold for every team it has. */
+export type ServerSettingName = LessonLimit | 'historyDays'
+
+/** What a server's owner sets for all its teams. A name that is absent uses the built-in value. */
+export interface ServerSettings {
+  defaults: Partial<Record<ServerSettingName, number>>
+  maximums: Partial<Record<ServerSettingName, number>>
+  /** The highest number each box accepts. */
+  most: Record<ServerSettingName, number>
+  /** Team help is on; absent on a server older than the switch. */
+  help?: boolean
+}
+
+/** null goes back to the built-in value. */
+export interface ServerSettingsChange {
+  defaults?: Partial<Record<ServerSettingName, number | null>>
+  maximums?: Partial<Record<ServerSettingName, number | null>>
+  help?: boolean
+}
 
 export interface TeamInfo {
   team: string
