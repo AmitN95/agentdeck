@@ -526,9 +526,21 @@ html[data-platform='win32'] body { font-family: 'Segoe UI Variable', 'Segoe UI',
 .modal > .row.end:last-child, .modal > form > .row.end:last-child { position: sticky; bottom: -22px; z-index: 1; flex: none; background: linear-gradient(var(--glass-strong), var(--glass-strong)), var(--panel); margin: auto -24px -22px; padding: 12px 24px 22px; border-top: 1px solid var(--line); border-radius: 0 0 21px 21px; }
 .check-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-weight: 500; }
 .check-row input { margin-top: 3px; }
-.team-limits label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
-.team-limits label input { flex: none; width: 110px; }
-.team-limits button { margin-top: 12px; align-self: flex-start; width: fit-content; display: block; }
+.settings-stack, .server-settings { display: flex; flex-direction: column; gap: 12px; }
+.settings-card { display: flex; flex-direction: column; gap: 8px; flex: none; margin: 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; }
+.settings-card h3, .settings-card p { margin: 0; }
+.settings-card .setting { padding: 5px 0; }
+.settings-card .check-row .setting-hint { display: block; margin-top: 2px; }
+.server-pair { display: grid; grid-template-columns: 1fr 96px 96px; gap: 10px; align-items: center; padding: 5px 0; }
+.server-pair input { width: 100%; }
+.server-pair.head { font-size: 12px; color: var(--muted); padding: 0; }
+.unsaved { color: var(--t-amber); font-size: 12px; font-weight: 560; margin: 0; }
+.settings-card p.unsaved, .server-settings p.unsaved { color: var(--t-amber); }
+.save-row { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.save-row button { flex: none; }
+.save-result { font-weight: 560; font-size: 13px; }
+.save-result.ok { color: var(--t-green); }
+.save-result.bad { color: var(--t-red); }
 /* A checkbox or radio keeps its natural size: the field rule (width 100%, padding, inset shadow) must not stretch it. */
 input[type='checkbox']:not(.switch), input[type='radio'] { width: 16px; height: 16px; flex: none; padding: 0; box-shadow: none; accent-color: var(--accent); }
 .check-row { align-items: flex-start; gap: 10px; }

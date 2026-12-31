@@ -242,6 +242,7 @@ function showSignIn(message) {
   for (const id of ['repo-menu', 'people-menu', 'team-switch']) delete $(id).dataset.drawn
   for (const id of ['search', 'invitee', 'help-add', 'repo-pattern', 'team-name', 'team-slug']) $(id).value = ''
   for (const id of ['limits', 'server-settings']) $(id).reset()
+  for (const note of document.querySelectorAll('.unsaved')) note.remove()
   for (const id of ['code-box', 'notify-new', 'app-ask', 'app-done']) $(id).hidden = true
   sessionStorage.removeItem(key('board'))
   sessionStorage.removeItem(key('refresh'))
@@ -931,6 +932,58 @@ async function set(path, body, near) {
   return done
 }
 
+const UNSAVED = 'Not saved yet. It takes effect only once you save.'
+
+/** A warning under each setting that was changed and not saved, so a ticked box is never taken for one in force. */
+function markUnsaved(form, changed) {
+  for (const row of $(form).querySelectorAll('.setting')) {
+    const note = row.nextElementSibling?.classList.contains('unsaved') ? row.nextElementSibling : null
+    if (!changed.some((control) => row.contains(control))) note?.remove()
+    else if (!note) {
+      const added = el('p', 'unsaved', UNSAVED)
+      added.setAttribute('role', 'status')
+      row.after(added)
+    }
+  }
+}
+
+/** The line beside a Save button: green once saved, red with the reason when not. */
+function saved(id, message = '', ok = true) {
+  const line = $(id)
+  line.textContent = message
+  line.className = `result ${message ? (ok ? 'ok' : 'bad') : ''}`.trim()
+}
+
+/**
+ * Sends what one form changed, and says how it went beside its button. Refused or offline, what was chosen stays on
+ * screen to correct or try again.
+ */
+async function saveSettings(form, requests) {
+  refused()
+  saved(`${form}-saved`)
+  let sent = 0
+  try {
+    for (const [path, body] of requests) {
+      await api(path, 'POST', body)
+      sent++
+    }
+    await loadSettings()
+    // The saved form shows what is now in force, so an emptied box shows the standard value.
+    for (const control of $(FORMS[form]).querySelectorAll('input, select')) delete control.dataset.filled
+    if (form === 'limits') filled = {}
+    if (form === 'server') serverFilled = {}
+    drawSettings()
+    saved(`${form}-saved`, 'Saved.')
+    return true
+  } catch (error) {
+    await loadSettings().catch(() => {})
+    drawSettings()
+    saved(`${form}-saved`, `${sent ? 'Not all changes were saved' : 'Not saved'}: ${inWords(error.message)}`, false)
+    return false
+  }
+}
+const FORMS = { review: 'review', limits: 'limits', savers: 'savers-form', server: 'server-settings' }
+
 /** `limitsToo` refills the limits form: on opening the tab and after saving it, never while something is typed in it. */
 function drawSettings(limitsToo = false) {
   $('settings-loading').hidden = !!settings
@@ -951,16 +1004,40 @@ function drawSettings(limitsToo = false) {
     })
   redraw($('repo-rules'), () => $('repo-rules').replaceChildren(...ruleRows()))
 
-  $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change who approves lessons.'
-  $('review-by').value = me.reviewBy
-  $('second-person').checked = !!me.secondPerson
-  $('personal-data').value = me.personalData ?? 'warn'
+  $('review-note').textContent = me.owner ? 'A lesson an AI agent writes waits as a suggestion until a person approves it.' : 'Only the team’s creator can change these.'
+  showUnlessChanged($('review-by'), me.reviewBy, !limitsToo)
+  showUnlessChanged($('second-person'), !!me.secondPerson, !limitsToo)
+  showUnlessChanged($('personal-data'), me.personalData ?? 'warn', !limitsToo)
   $('personal-data').closest('.setting').hidden = !me.personalData
   $('review-by').disabled = $('second-person').disabled = $('personal-data').disabled = !me.owner
+  $('save-review').hidden = !me.owner
+  reviewChanged()
 
   fillLimits(!limitsToo)
   drawServer(!limitsToo)
-  drawSavers()
+  drawSavers(!limitsToo)
+}
+
+/** A control somebody changed and has not saved keeps what they chose; the others show what is in force. */
+function showUnlessChanged(control, value, keepTyped) {
+  const field = control.type === 'checkbox' ? 'checked' : 'value'
+  if (!keepTyped || control.dataset.filled === undefined || String(control[field]) === control.dataset.filled) control[field] = value
+  control.dataset.filled = String(value)
+}
+
+function reviewChange() {
+  const change = {}
+  if ($('review-by').value !== me.reviewBy) change.reviewBy = $('review-by').value
+  if ($('second-person').checked !== !!me.secondPerson) change.secondPerson = $('second-person').checked
+  if (me.personalData && $('personal-data').value !== me.personalData) change.personalData = $('personal-data').value
+  return change
+}
+
+function reviewChanged() {
+  const change = reviewChange()
+  const controls = { reviewBy: $('review-by'), secondPerson: $('second-person'), personalData: $('personal-data') }
+  markUnsaved('review', Object.keys(change).map((name) => controls[name]))
+  $('save-review').disabled = !Object.keys(change).length
 }
 
 /** What each box was last filled with: a box that differs from it was typed in. */
@@ -971,7 +1048,7 @@ function fillLimits(keepTyped) {
   const { limits } = settings
   const form = $('limits').elements
   const put = (name, value) => {
-    if (!keepTyped || form[name].value === filled[name]) form[name].value = value
+    if (!keepTyped || !(name in filled) || form[name].value === filled[name]) form[name].value = value
     filled[name] = String(value)
   }
   for (const name of LIMIT_NAMES) {
@@ -989,7 +1066,7 @@ function fillLimits(keepTyped) {
 }
 
 /** Boxes are kept between redraws, so the keyboard stays where it was. */
-function drawSavers() {
+function drawSavers(keepTyped) {
   const on = settings.savers
   const ids = Object.keys({ ...SAVER_TITLES, ...Object.fromEntries(on.map((id) => [id, id])) })
   if (ids.join() !== [...$('savers').querySelectorAll('input')].map((i) => i.value).join()) {
@@ -998,12 +1075,22 @@ function drawSavers() {
         const box = el('input')
         box.type = 'checkbox'
         box.value = id
-        box.addEventListener('change', () => void set('v1/savers', { id, on: box.checked }, $('savers')))
         return el('label', 'setting check', box, el('span', '', SAVER_TITLES[id] ?? id))
       })
     )
   }
-  for (const box of $('savers').querySelectorAll('input')) box.checked = on.includes(box.value)
+  for (const box of $('savers').querySelectorAll('input')) showUnlessChanged(box, on.includes(box.value), keepTyped)
+  saversChanged()
+}
+
+function saversChange() {
+  return [...$('savers').querySelectorAll('input')].filter((box) => box.checked !== settings.savers.includes(box.value)).map((box) => ({ id: box.value, on: box.checked }))
+}
+
+function saversChanged() {
+  const changed = saversChange().map((change) => change.id)
+  markUnsaved('savers-form', [...$('savers').querySelectorAll('input')].filter((box) => changed.includes(box.value)))
+  $('save-savers').disabled = !changed.length
 }
 
 /** What the limits form would change: only what differs, so an untouched limit keeps following the standard one. */
@@ -1014,7 +1101,7 @@ function drawServer(keepTyped) {
   $('teams-panel').hidden = $('server-settings').hidden = !server?.teams
   if (!server?.teams) return
   drawTeamMenu(server)
-  $('help-on').checked = !!server.help
+  showUnlessChanged($('help-on'), !!server.help, keepTyped)
   const teamRows = () =>
     server.teams.map((t) => {
       const close = () => set('v1/server/teams/close', { slug: t.slug, closed: !t.closed }, $('teams'))
@@ -1034,7 +1121,7 @@ function drawServer(keepTyped) {
     for (const name of [...LIMIT_NAMES, 'historyDays']) {
       const box = `${kind}.${name}`
       const value = String(server[kind][name] ?? '')
-      if (!keepTyped || form[box].value === serverFilled[box]) form[box].value = value
+      if (!keepTyped || !(box in serverFilled) || form[box].value === serverFilled[box]) form[box].value = value
       serverFilled[box] = value
       form[box].max = server.most[name]
       form[box].placeholder = name === 'historyDays' ? 'All' : 'Built in'
@@ -1053,6 +1140,7 @@ function serverChange() {
       change[kind] = { ...change[kind], [name]: typed === '' ? null : Number(typed) }
     }
   }
+  if ($('help-on').checked !== !!settings.server.help) change.help = $('help-on').checked
   return change
 }
 
@@ -1069,7 +1157,12 @@ function serverChanged() {
   })
   $('server-warning').textContent = days.length ? `Teams can lose activity older than ${Math.min(...days)} days within an hour. This cannot be undone.` : ''
   $('server-warning').hidden = !days.length
-  $('save-server').textContent = 'Save for every team'
+  const boxes = $('server-settings').elements
+  markUnsaved('server-settings', [
+    ...['defaults', 'maximums'].flatMap((kind) => Object.keys(change[kind] ?? {}).map((name) => boxes[`${kind}.${name}`])),
+    ...(change.help === undefined ? [] : [$('help-on')])
+  ])
+  $('save-server').textContent = 'Save changes'
   $('save-server').disabled = !Object.keys(change).length
 }
 
@@ -1097,7 +1190,8 @@ function limitsChanged() {
   const deletes = !!days && Number.isInteger(days) && days >= minHistoryDays && days <= (hostHistoryDays ?? 36_500) && (!kept.length || days < Math.min(...kept))
   $('history-warning').textContent = deletes ? `Activity older than ${days} days will be deleted within an hour. This cannot be undone.` : ''
   $('history-warning').hidden = !deletes
-  $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save limits'
+  $('save-limits').textContent = deletes ? 'Save and delete older activity' : 'Save changes'
+  markUnsaved('limits', Object.keys(change).map((name) => $('limits').elements[name]))
   $('save-limits').disabled = !Object.keys(change).length
   return deletes
 }
@@ -1911,13 +2005,15 @@ $('help-settings').addEventListener('submit', (e) => {
 onSubmit('add-repo', async () => {
   if (await set('v1/repos', { pattern: $('repo-pattern').value.trim() }, $('add-repo'))) $('repo-pattern').value = ''
 })
-$('review-by').addEventListener('change', () => void set('v1/settings/review', { reviewBy: $('review-by').value }, $('review-by').closest('.setting')))
-$('personal-data').addEventListener('change', () => void set('v1/settings/review', { personalData: $('personal-data').value }, $('personal-data').closest('.setting')))
-$('second-person').addEventListener('change', () => void set('v1/settings/review', { secondPerson: $('second-person').checked }, $('second-person').closest('.setting')))
+onSubmit('review', () => saveSettings('review', [['v1/settings/review', reviewChange()]]))
+onSubmit('savers-form', () => saveSettings('savers', saversChange().map((change) => ['v1/savers', change])))
+for (const [form, changed, line] of [['review', reviewChanged, 'review-saved'], ['savers-form', saversChanged, 'savers-saved']]) {
+  for (const type of ['input', 'change']) $(form).addEventListener(type, () => (saved(line), changed()))
+}
 onSubmit('add-team', async () => {
   if (await set('v1/server/teams', { slug: $('team-slug').value.trim(), name: $('team-name').value.trim() }, $('add-team'))) $('add-team').reset()
 })
-$('server-settings').addEventListener('input', () => (($('server-saved').textContent = ''), serverChanged()))
+for (const type of ['input', 'change']) $('server-settings').addEventListener(type, () => (saved('server-saved'), serverChanged()))
 onSubmit('server-settings', async () => {
   if (sureForAll && Date.now() - sureForAll < TOO_SOON) return
   if (!sureForAll && !$('server-warning').hidden) {
@@ -1925,32 +2021,22 @@ onSubmit('server-settings', async () => {
     $('save-server').textContent = 'Delete older activity: sure?'
     return
   }
-  if (await set('v1/server/settings', serverChange(), $('save-server').parentElement)) $('server-saved').textContent = 'Saved.'
-})
-$('help-on').addEventListener('change', async () => {
-  if (!(await set('v1/server/settings', { help: $('help-on').checked }, $('help-on').closest('.setting')))) return
+  const change = serverChange()
+  if (!(await saveSettings('server', [['v1/server/settings', change]]))) return
+  if (change.help === undefined) return
   // What this server offers changed: ask again, so the tabs follow without a reload.
   me = await api('v1/whoami').catch(() => me)
   showHelpTabs()
 })
-$('limits').addEventListener('input', () => (($('limits-saved').textContent = ''), limitsChanged()))
+for (const type of ['input', 'change']) $('limits').addEventListener(type, () => (saved('limits-saved'), limitsChanged()))
 onSubmit('limits', async () => {
-  refused()
   if (sureToDelete && Date.now() - sureToDelete < TOO_SOON) return
   if (!sureToDelete && !$('history-warning').hidden) {
     sureToDelete = Date.now()
     $('save-limits').textContent = 'Delete older activity: sure?'
     return
   }
-  // A refusal leaves what was typed in the boxes, to correct.
-  try {
-    await api('v1/settings/limits', 'POST', limitsChange())
-    await loadSettings()
-    drawSettings(true)
-    $('limits-saved').textContent = 'Saved.'
-  } catch (error) {
-    refused(error.message, $('save-limits').parentElement)
-  }
+  await saveSettings('limits', [['v1/settings/limits', limitsChange()]])
 })
 onSubmit('invite', async () => {
   const name = $('invitee').value.trim()

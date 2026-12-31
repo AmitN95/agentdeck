@@ -19,6 +19,7 @@ let room = Infinity
 let paced = 0
 let refusal = 'more than 30 lessons in a minute; try again in a minute'
 let settings: unknown
+let serverSettings: unknown
 let lessons: Learning[] = []
 let presence: Array<Record<string, unknown>> = []
 let hits = 0
@@ -49,6 +50,8 @@ beforeAll(async () => {
       if (u.pathname === '/v1/presence' && req.method === 'DELETE') return (presence = presence.filter((p) => !body.includes(p.id))), reply(200, { ok: true })
       if (u.pathname === '/v1/presence') return reply(200, presence)
       if (u.pathname === '/v1/repos') return reply(200, { rules: [] })
+      if (u.pathname === '/v1/server') return serverSettings === 'none' ? reply(404, { error: 'not found' }) : reply(200, { saved: serverSettings })
+      if (u.pathname === '/v1/server/settings') return (serverSettings = body), reply(200, { saved: body })
       if (u.pathname === '/v1/settings/limits') return req.method === 'POST' ? ((settings = body), reply(200, {})) : reply(200, { saved: settings })
       reply(404, { error: 'not found' })
     })
@@ -123,6 +126,17 @@ describe('a team server that goes offline', () => {
     await t.setLimits({ lessonsPerDay: 5 })
     expect(await t.limits()).toEqual({ saved: { lessonsPerDay: 5 } })
     await expect(new Team(dirs()).limits()).rejects.toThrow('Only a team server')
+  })
+
+  it('reads and changes what a team server holds for every team', async () => {
+    const t = member()
+    await t.setServerSettings({ help: true })
+    expect(await t.serverSettings()).toEqual({ saved: { help: true } })
+    // An older server, or a further team, has nothing for every team.
+    serverSettings = 'none'
+    expect(await t.serverSettings()).toBeNull()
+    expect(await new Team(dirs()).serverSettings()).toBeNull()
+    await expect(new Team(dirs()).setServerSettings({ help: true })).rejects.toThrow('Only a team server')
   })
 
   it('restores what the server takes and keeps the rest to send later', async () => {

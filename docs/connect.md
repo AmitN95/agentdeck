@@ -87,7 +87,8 @@ teams from there; removing one also ends their sign-ins in every team.
 
 An agent that cannot do part of a task (say, change a Figma file) asks the team, and a teammate's agent does that part
 and reports back. Self-hosted team servers only, without the app or with it. It is off until the server's owner turns it
-on for every team: on the web page, under **Teams & server**, in **For every team**. Everything waits on a person, who
+on for every team and saves: on the web page under **Teams & server** → **Team help**, or in AgentDeck under **Team** →
+**Whole server**. Everything waits on a person, who
 answers on the team's web page, on AgentDeck's **Help** screen or, if they turn it on, in their assistant's app:
 
 1. Each person who wants to help opens **My account** on the team's web page (`<server>/board`). Their agent reports
@@ -112,7 +113,7 @@ answers on the team's web page, on AgentDeck's **Help** screen or, if they turn 
 
 **Help** in the sidebar shows the same requests, offers, skills, settings and notification token as the web page, for
 each team whose server has help on. The app only follows the server: installing or connecting it turns nothing on, and
-there is no switch for help in the app. To approve from it, press **Allow approvals** once on each computer: the web page opens
+the only switch for help is the server owner’s. To approve from it, press **Allow approvals** once on each computer: the web page opens
 and you sign in there with your own code (the admin code, or a new invite code) or a passkey. The page then shows a
 code: allow it only if it is the code the app shows. That code is for comparing, not for signing in. Without that, the
 app only reads, and shows no more than your agent sees.

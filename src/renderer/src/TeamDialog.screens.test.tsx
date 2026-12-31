@@ -11,7 +11,7 @@ const acme = { id: 't1', name: 'Acme', backend: 'selfhosted', user: 'Amit', ok: 
 const view = { user: 'Amit', teams: [personal, acme] } as TeamsView
 const pre = { docker: true, dockerRunning: true, terraform: false, gcloud: false, aws: false, railway: false, node: true }
 
-let at: 'now' | 'people' | 'rules' | 'setup' | undefined
+let at: 'now' | 'people' | 'rules' | 'server' | 'setup' | undefined
 beforeEach(() => void (at = undefined))
 const open = (api: Record<string, unknown> = {}, initial?: Parameters<typeof TeamDialog>[0]['initial']) => {
   const calls = stubApi({
@@ -246,12 +246,18 @@ describe('Team screen: repositories and remote agents', () => {
     team({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner: true, name: 'Amit', team: 'Acme', secondPerson: false })), repoRules: vi.fn(() => Promise.resolve([])), setSecondPerson })
     const box = (await screen.findByRole('checkbox', { name: /somebody else approves it/ })) as HTMLInputElement
     await userEvent.click(box)
+    // Nothing is sent until Save.
+    expect(setSecondPerson).not.toHaveBeenCalled()
+    await click('Save changes')
     expect(setSecondPerson).toHaveBeenCalledWith('t1', true)
-    await waitFor(() => expect(box.checked).toBe(true))
+    expect((await screen.findByText('Saved.')).className).toContain('ok')
     setSecondPerson.mockRejectedValueOnce(new Error('403: only the creator'))
     await userEvent.click(box)
-    expect(await screen.findByText(/only the creator/)).toBeTruthy()
-    expect(box.checked).toBe(true)
+    await click('Save changes')
+    const refused = await screen.findByText(/Not saved: .*only the creator/)
+    expect(refused.className).toContain('bad')
+    // What was chosen stays, to try again.
+    expect(box.checked).toBe(false)
   })
 
   const limits = { limits: { lessonsPerMinute: 30, lessonsPerDay: 1000, suggestionsWaiting: 200 }, maximums: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000 }, historyDays: null, hostHistoryDays: null, minHistoryDays: 30 }
@@ -262,7 +268,8 @@ describe('Team screen: repositories and remote agents', () => {
     const setTeamLimits = vi.fn(() => Promise.resolve({ ...limits, limits: { ...limits.limits, lessonsPerDay: 50 }, historyDays: 90 }))
     withLimits(true, { teamLimits: vi.fn(() => Promise.resolve(limits)), setTeamLimits })
     const day = (await screen.findByLabelText('Lessons a person can add a day')) as HTMLInputElement
-    expect((screen.getByRole('button', { name: 'Save limits' }) as HTMLButtonElement).disabled).toBe(true)
+    // Each card has its own Save button; this one belongs to the limits.
+    expect((within(day.closest('form')!).getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true)
     await userEvent.clear(day)
     await userEvent.type(day, '50')
     await userEvent.type(screen.getByLabelText('Days of activity history to keep'), '90')
@@ -279,8 +286,9 @@ describe('Team screen: repositories and remote agents', () => {
     withLimits(false, { teamLimits: vi.fn(() => Promise.resolve({ ...limits, historyDays: 60, hostHistoryDays: 90 })), setTeamLimits })
     expect(((await screen.findByLabelText('Days of activity history to keep')) as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText(/keeps at most 90 days/)).toBeTruthy()
-    await userEvent.clear(screen.getByLabelText('Lessons a person can add a minute'))
-    await click('Save limits')
+    const minute = screen.getByLabelText('Lessons a person can add a minute')
+    await userEvent.clear(minute)
+    await userEvent.click(within(minute.closest('form')!).getByRole('button', { name: 'Save changes' }))
     expect(setTeamLimits).toHaveBeenCalledWith('t1', { lessonsPerMinute: null })
     expect(await screen.findByText(/must be a whole number/)).toBeTruthy()
   })
@@ -459,6 +467,8 @@ describe('Team screen: who approves suggested lessons', () => {
     expect(select.value).toBe('admin')
     expect(screen.getByText(/Only the admins and the creator can approve/)).toBeTruthy()
     await userEvent.selectOptions(select, 'members')
+    expect(setReviewBy).not.toHaveBeenCalled()
+    await click('Save changes')
     expect(setReviewBy).toHaveBeenCalledWith('t1', 'members')
     expect(await screen.findByText(/Every member of this team can approve/)).toBeTruthy()
   })
@@ -468,7 +478,8 @@ describe('Team screen: who approves suggested lessons', () => {
     const select = (await screen.findByLabelText('Who approves suggested lessons')) as HTMLSelectElement
     expect(select.value).toBe('members')
     await userEvent.selectOptions(select, 'admin')
-    expect(await screen.findByText(/only the team’s creator can change/)).toBeTruthy()
+    await click('Save changes')
+    expect(await screen.findByText(/Not saved: .*only the team’s creator can change/)).toBeTruthy()
     expect(screen.getByText(/Every member of this team can approve/)).toBeTruthy()
   })
 
@@ -476,5 +487,52 @@ describe('Team screen: who approves suggested lessons', () => {
     open2({ role: 'admin', owner: false })
     expect(await screen.findByText('Only the team’s creator can change this.')).toBeTruthy()
     expect(screen.queryByLabelText('Who approves suggested lessons')).toBeNull()
+  })
+})
+
+describe('Team screen: what the server’s owner sets for every team', () => {
+  beforeEach(() => void (at = 'server'))
+  const settings = { defaults: { historyDays: 365 }, maximums: {}, most: { lessonsPerMinute: 1000, lessonsPerDay: 100000, suggestionsWaiting: 5000, historyDays: 36500 }, help: false }
+  const openServer = (api: Record<string, unknown>, owner = true) =>
+    open({ teamInfo: vi.fn(() => Promise.resolve({ ok: true, role: 'admin', owner, name: 'Amit', team: 'Acme' })), members: vi.fn(() => Promise.resolve([])), mcpEndpoint: vi.fn(() => Promise.resolve(null)), ...api }, { name: 'team', id: 't1' })
+
+  it('turns team help on only once saved, and says so', async () => {
+    const setServerSettings = vi.fn(() => Promise.resolve({ ...settings, help: true }))
+    openServer({ serverSettings: vi.fn(() => Promise.resolve(settings)), setServerSettings })
+    const box = (await screen.findByRole('checkbox', { name: /Turn on team help/ })) as HTMLInputElement
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(screen.queryByText(/Not saved yet/)).toBeNull()
+    await userEvent.click(box)
+    expect(setServerSettings).not.toHaveBeenCalled()
+    // The warning sits right under what was changed, and goes once it is saved.
+    expect(box.closest('label')!.nextElementSibling!.textContent).toMatch(/Not saved yet/)
+    await userEvent.click(save)
+    expect(setServerSettings).toHaveBeenCalledWith('t1', { help: true })
+    expect((await screen.findByText('Saved.')).className).toContain('ok')
+    expect(screen.queryByText(/Not saved yet/)).toBeNull()
+    expect(save.disabled).toBe(true)
+  })
+
+  it('warns before history is deleted, takes a second press, and shows a refusal in place', async () => {
+    const setServerSettings = vi.fn(() => Promise.reject(new Error('400: the standard cannot be above the maximum')))
+    openServer({ serverSettings: vi.fn(() => Promise.resolve(settings)), setServerSettings })
+    const days = await screen.findByLabelText('Days of activity history: standard')
+    await userEvent.clear(days)
+    await userEvent.type(days, '90')
+    await userEvent.type(screen.getByLabelText('Lessons a person can add a day: maximum'), '10')
+    expect(screen.getByText(/older than 90 days within an hour/)).toBeTruthy()
+    await click('Save changes')
+    expect(setServerSettings).not.toHaveBeenCalled()
+    await click('Delete older activity: sure?')
+    expect(setServerSettings).toHaveBeenCalledWith('t1', { defaults: { historyDays: 90 }, maximums: { lessonsPerDay: 10 } })
+    expect((await screen.findByText(/Not saved: .*cannot be above the maximum/)).className).toContain('bad')
+  })
+
+  it('is not there for someone who is not the owner, or a server without it', async () => {
+    const serverSettings = vi.fn(() => Promise.resolve(null))
+    openServer({ serverSettings }, true)
+    await waitFor(() => expect(serverSettings).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'Whole server' })).toBeNull()
   })
 })

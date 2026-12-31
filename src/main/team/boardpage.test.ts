@@ -509,7 +509,7 @@ describe('the Settings tab', () => {
     field(name).dispatchEvent(new Event('input', { bubbles: true }))
   }
   const fire = async (id: string, event = 'change'): Promise<void> => {
-    $(id).dispatchEvent(new Event(event, { cancelable: true }))
+    $(id).dispatchEvent(new Event(event, { bubbles: true, cancelable: true }))
     await settle()
     await settle()
   }
@@ -573,11 +573,17 @@ describe('the Settings tab', () => {
     await fire('second-person')
     all('#savers input')[1].click()
     await settle()
+    // Nothing is saved until its Save button, and each changed setting says so.
+    const warned = () => all('.unsaved').map((note) => note.previousElementSibling!.querySelector('input, select')!.id || (note.previousElementSibling!.querySelector('input') as HTMLInputElement).value)
+    expect(warned()).toEqual(['review-by', 'second-person', 'files'])
+    expect(posted().filter(([path]) => path !== 'v1/repos' && path !== 'v1/repos/remove')).toEqual([])
+    await fire('review', 'submit')
+    await fire('savers-form', 'submit')
+    expect([$('review-saved').textContent, $('savers-saved').textContent]).toEqual(['Saved.', 'Saved.'])
     expect(posted()).toEqual([
       ['v1/repos', { pattern: 'gitlab.com/acme/*' }],
       ['v1/repos/remove', { pattern: 'github.com/acme/app' }],
-      ['v1/settings/review', { reviewBy: 'members' }],
-      ['v1/settings/review', { secondPerson: true }],
+      ['v1/settings/review', { reviewBy: 'members', secondPerson: true }],
       ['v1/savers', { id: 'files', on: true }]
     ])
   })
@@ -627,15 +633,16 @@ describe('the Settings tab', () => {
     server.fail['v1/settings/limits'] = 400
     enter('lessonsPerDay', '7')
     await fire('limits', 'submit')
-    expect($('settings-error').textContent).toBe('no')
+    expect([$('limits-saved').textContent, $('limits-saved').className]).toEqual(['Not saved: no', 'result bad'])
     await tick()
-    expect($('settings-error').hidden).toBe(false)
+    expect($('limits-saved').textContent).toBe('Not saved: no')
     expect(field('lessonsPerDay').value).toBe('7')
     server.fail = { 'v1/settings/review': 403 }
     $<HTMLSelectElement>('review-by').value = 'members'
     await fire('review-by')
-    expect($('settings-error').textContent).toBe('no')
-    expect($<HTMLSelectElement>('review-by').value).toBe('admin')
+    await fire('review', 'submit')
+    expect($('review-saved').textContent).toBe('Not saved: no')
+    expect($<HTMLSelectElement>('review-by').value).toBe('members')
   })
 
   it('keeps typed limits and the same boxes through another change', async () => {
@@ -644,8 +651,7 @@ describe('the Settings tab', () => {
     enter('lessonsPerDay', '50')
     const box = all('#savers input')[1]
     box.click()
-    await settle()
-    await settle()
+    await fire('savers-form', 'submit')
     expect(field('lessonsPerDay').value).toBe('50')
     expect($<HTMLButtonElement>('save-limits').disabled).toBe(false)
     expect(all('#savers input')[1]).toBe(box)
@@ -657,8 +663,7 @@ describe('the Settings tab', () => {
     enter('lessonsPerMinute', '10')
     server.more['v1/settings/limits'] = { ...LIMITS, limits: { ...LIMITS.limits, lessonsPerDay: 500 }, historyDays: 60 }
     all('#savers input')[1].click()
-    await settle()
-    await settle()
+    await fire('savers-form', 'submit')
     expect(field('lessonsPerDay').value).toBe('500')
     expect(field('historyDays').value).toBe('60')
     expect(field('lessonsPerMinute').value).toBe('10')
@@ -741,7 +746,10 @@ describe('the Settings tab', () => {
     const box = document.getElementById('help-on') as HTMLInputElement
     box.checked = true
     box.dispatchEvent(new Event('change'))
+    expect(posted()).toEqual([])
+    await fire('server-settings', 'submit')
     for (let i = 0; i < 8; i++) await settle()
+    expect($('server-saved').textContent).toBe('Saved.')
     expect(posted()).toContainEqual(['v1/server/settings', { help: true }])
     expect([tab('help').hidden, box.checked]).toEqual([false, true])
   })
@@ -825,10 +833,9 @@ describe('the Settings tab', () => {
     server.fail = { 'v1/savers': 'offline', 'v1/whoami': 'offline' }
     const box = all('#savers input')[1] as HTMLInputElement
     box.click()
-    await settle()
-    await settle()
-    expect(box.checked).toBe(false)
-    expect($('settings-error').hidden).toBe(false)
+    await fire('savers-form', 'submit')
+    expect($('savers-saved').className).toBe('result bad')
+    expect($('savers-saved').textContent).toContain('Not saved: ')
   })
 
   it('shows nothing to change until the settings are read, and says why they could not be', async () => {
@@ -1505,8 +1512,7 @@ describe('what a review of the pages found', () => {
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => (init.method === 'POST' ? { ok: false, status: 400, json: async () => ({ error: 'the standard historyDays cannot be above the maximum' }) } : was(path, init)))
     submit('limits')
     await long()
-    expect($('settings-error').textContent).toBe('the standard “Days of activity history” cannot be above the maximum')
-    expect($('settings-error').previousElementSibling!.contains($('save-limits'))).toBe(true)
+    expect($('limits-saved').textContent).toBe('Not saved: the standard “Days of activity history” cannot be above the maximum')
   })
 
   it('shows who only reads and whose code ran out', async () => {
