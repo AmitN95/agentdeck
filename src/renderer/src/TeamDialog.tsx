@@ -1274,10 +1274,12 @@ function WholeServerSettings({ teamId, initial, onSaved }: { teamId: string; ini
           <p className="muted">Someone asks the team for help, a teammate offers, and their agent does that part of the task. A person approves every step.</p>
           <label className="check-row">
             <input type="checkbox" checked={form.help} onChange={(e) => edit({ ...form, help: e.target.checked })} />
-            <span>Turn on team help for every team</span>
+            <span>
+              Turn on team help for every team
+              <span className="setting-hint">While it is off, nobody sees Help in the app or on the web page, and agents have no help tools.</span>
+            </span>
           </label>
           <Unsaved when={change.help !== undefined} />
-          <p className="setting-hint">While it is off, nobody sees Help in the app or on the web page, and agents have no help tools.</p>
         </section>
       )}
       <section className="settings-card">
